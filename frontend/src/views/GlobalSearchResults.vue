@@ -191,6 +191,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { resolveDocumentCorrespondent } from '../workspaces/documents/documentListMeta.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
@@ -201,7 +202,6 @@ import { formatSearchSnippet } from '../utils/searchSnippet.js';
 import { centerOnMatch, highlightParts } from '../utils/searchHighlight.js';
 import { authedUrl, getBaseUrl } from '../api/client.js';
 import { useNotesStore } from '../stores/notes.js';
-import { useSettingsStore } from '../stores/settings.js';
 
 const props = defineProps({
   query: { type: String, default: '' },
@@ -249,7 +249,7 @@ const resultCountLine = computed(() => {
 });
 // ── Darstellung der Treffer (Titel, Metazeile, Vorschaubild) ────────────────
 const notesStore = useNotesStore();
-const settingsStore = useSettingsStore();
+const { formatTitle: documentTitle } = useDocumentTitles();
 const thumbnailErrors = reactive({});
 const highlight = (value) => highlightParts(value, normalizedQuery.value);
 const shortDate = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -260,14 +260,6 @@ function parseDate(value) {
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
   const date = dateOnly ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3])) : new Date(raw);
   return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function documentTitle(document) {
-  const displayName = String(document?.display_name || '').trim();
-  if (displayName) return displayName;
-  const filename = String(document?.original_filename || '').trim();
-  if (settingsStore.settings.ui.showFilenameSuffix !== false) return filename;
-  return filename.replace(/\.[A-Za-z][A-Za-z0-9]{0,7}$/, '');
 }
 
 function documentMeta(document) {

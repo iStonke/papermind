@@ -101,6 +101,7 @@ export {
   mdiDownloadOutline,
   mdiUploadOutline,
   mdiDrag,
+  mdiDragVertical,
   mdiEmailOutline,
   mdiEraser,
   mdiEye,

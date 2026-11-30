@@ -194,6 +194,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useTheme } from 'vuetify';
@@ -213,6 +214,7 @@ import {
 } from '../api/jobs.js';
 import { useNotifications } from '../stores/notifications.js';
 
+const { formatFilename } = useDocumentTitles();
 const props = defineProps({
   presentation: {
     type: String,
@@ -307,7 +309,7 @@ function announceAutoEndedJobs() {
     changed = true;
     notifications.notify({
       type: 'warning',
-      title: `„${job.document_title || 'Dokument'}" automatisch beendet`,
+      title: `„${formatFilename(job.document_title) || 'Dokument'}" automatisch beendet`,
       message: (job.error_message || `${typeLabel(job.type)} wurde automatisch beendet.`).replace(/^Automatisch beendet:\s*/, ''),
       timeoutMs: 12000,
       action: {
@@ -333,7 +335,7 @@ const groups = computed(() => {
   for (const job of jobs.value) {
     const key = job.document_id;
     if (!byDoc.has(key)) {
-      byDoc.set(key, { documentId: key, documentTitle: job.document_title || 'Ohne Titel', jobs: [] });
+      byDoc.set(key, { documentId: key, documentTitle: formatFilename(job.document_title) || 'Ohne Titel', jobs: [] });
     }
     byDoc.get(key).jobs.push(job);
   }

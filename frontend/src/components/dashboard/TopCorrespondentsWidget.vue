@@ -7,7 +7,7 @@
   <article class="dash-card dash-rank">
     <h2 class="dash-card__title">Top-Korrespondenten</h2>
     <div v-if="topCorrespondents.length" ref="rankListEl" v-list-reveal="{ selector: '.dash-rank__row' }" class="dash-rank__list">
-      <div v-for="(c, i) in visibleTopCorrespondents" :key="c.name" class="dash-rank__row">
+      <button v-for="(c, i) in visibleTopCorrespondents" :key="c.name" type="button" class="dash-rank__row dash-rank__link" :aria-label="`Korrespondent ${correspondentDisplayName(c)} öffnen`" @click="actions.openCorrespondent(c)">
         <div class="dash-rank__meta">
           <span class="dash-rank__name" :title="c.name">{{ correspondentDisplayName(c) }}</span>
           <span class="dash-rank__count">{{ formatInt(c.count) }}</span>
@@ -18,7 +18,7 @@
             :style="{ width: `${rankPct(c.count)}%`, background: rampColor(i, topCorrespondents.length) }"
           />
         </div>
-      </div>
+      </button>
     </div>
     <p v-else class="dash-card__empty">Noch keine Korrespondenten zugeordnet.</p>
   </article>
@@ -30,9 +30,10 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useDashboardStore } from '../../stores/dashboard.js';
 import { correspondentDisplayName } from '../../utils/correspondentHierarchy.js';
-import { formatInt, rampColor } from './dashboardShared.js';
+import { formatInt, rampColor, useDashboardActions } from './dashboardShared.js';
 import './dashboard.css';
 
+const actions = useDashboardActions();
 const dashboardStore = useDashboardStore();
 const { overview } = storeToRefs(dashboardStore);
 
@@ -80,3 +81,9 @@ onBeforeUnmount(() => {
   rankResizeObserver?.disconnect();
 });
 </script>
+
+<style scoped>
+.dash-rank__link { width: 100%; padding: 4px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.dash-rank__link:hover { background: rgba(var(--v-theme-primary), .06); }
+.dash-rank__link:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+</style>

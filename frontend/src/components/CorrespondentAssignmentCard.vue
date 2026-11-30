@@ -167,6 +167,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { resolveDocumentCorrespondent } from '../workspaces/documents/documentListMeta.js';
 import { computed, nextTick, ref, watch } from 'vue';
 import DocumentMetadataFields from './DocumentMetadataFields.vue';
@@ -218,7 +219,8 @@ const isCollectionMode = computed(() => props.mode === 'collection');
 const isCreating = computed(() => action.value === 'create' || action.value === 'create-untyped');
 const isPending = computed(() => Boolean(props.pendingAction));
 const ignoreLabel = computed(() => (isCollectionMode.value ? 'Bei der Sammlung lassen' : 'Bewusst ohne Korrespondent'));
-const title = computed(() => props.item.title || props.item.original_filename || 'Ohne Titel');
+const { formatTitle } = useDocumentTitles();
+const title = computed(() => formatTitle(props.item, 'Ohne Titel'));
 const documentDate = computed(() => formatDocumentDateInputFromIso(props.item.document_date));
 const collectionId = computed(() => (isCollectionMode.value ? props.item.correspondent_id || null : null));
 const collectionName = computed(() => (isCollectionMode.value
@@ -320,21 +322,6 @@ defineExpose({ focus: () => cardEl.value?.focus({ preventScroll: true }), el: ca
 </script>
 
 <style scoped>
-.assign-card {
-  position: relative;
-  display: grid;
-  grid-template-columns: 68px minmax(0, 1fr);
-  align-items: start;
-  gap: 14px;
-  padding: 14px 16px;
-  border: 1px solid var(--pm-divider);
-  border-radius: 12px;
-  background: var(--pm-app-surface);
-  outline: none;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-.assign-card:focus-visible,
-.assign-card:focus-within { border-color: color-mix(in srgb, var(--pm-text) 22%, transparent); }
 .assign-card.is-pending { opacity: 0.7; }
 /* Erfolg: Rahmen und Fläche leuchten kurz in der Zustandsfarbe, der Knopf wird zum Häkchen. */
 .assign-card.is-success {
@@ -365,58 +352,8 @@ defineExpose({ focus: () => cardEl.value?.focus({ preventScroll: true }), el: ca
 .assign-card.is-hidden .assign-card__head { align-items: center; }
 .assign-card__restore.v-btn { flex: none; letter-spacing: 0; text-transform: none; }
 
-/* Vorschaubild: das Blatt selbst, ohne Kasten dahinter. Klick öffnet die Vorschau. */
-.assign-card__thumb {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 68px;
-  height: 88px;
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--pm-text) 10%, transparent);
-  border-radius: 3px;
-  background: #fff;
-  box-shadow: 0 1px 3px color-mix(in srgb, #000 14%, transparent);
-  color: color-mix(in srgb, #000 30%, #fff);
-  cursor: zoom-in;
-  overflow: hidden;
-  transition: transform 160ms ease, box-shadow 160ms ease;
-}
-.assign-card__thumb:hover { transform: translateY(-2px); box-shadow: 0 4px 10px color-mix(in srgb, #000 18%, transparent); }
-.assign-card__thumb:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; }
-.assign-card__thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
-
-.assign-card__body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.assign-card__head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.assign-card__heading { flex: 1; min-width: 0; }
-.assign-card__title {
-  margin: 0;
-  overflow: hidden;
-  color: var(--pm-list-title, var(--pm-text));
-  font-size: 0.98rem;
-  font-weight: 650;
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.assign-card__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 0;
-  margin: 3px 0 0;
-  color: var(--pm-muted);
-  font-size: 0.8rem;
-}
-.assign-card__meta-part { display: inline-flex; align-items: center; gap: 4px; }
-.assign-card__meta-part + .assign-card__meta-part::before {
-  content: '·';
-  margin: 0 8px;
-  color: color-mix(in srgb, var(--pm-muted) 70%, transparent);
-}
 .assign-card__more { flex: none; margin: -4px -6px 0 0; }
 
-.assign-card__editor { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 10px; }
 .assign-card__editor :deep(.pm-metadata-row) { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'value'; gap: 0; }
 .assign-card__editor :deep(.pm-metadata-label) {
   position: absolute;
@@ -452,16 +389,6 @@ defineExpose({ focus: () => cardEl.value?.focus({ preventScroll: true }), el: ca
 .assign-card__similar-chip:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; }
 @media (pointer: coarse) { .assign-card__similar-chip { min-height: 44px; } }
 .assign-card__suggestion.v-chip { flex-shrink: 0; margin-inline: 6px; font-weight: 400; letter-spacing: 0; }
-.assign-card__submit.v-btn {
-  max-width: 100%;
-  height: auto;
-  min-height: 36px;
-  padding-block: 6px;
-  border-radius: 8px;
-  text-transform: none;
-  letter-spacing: 0;
-}
-.assign-card__submit :deep(.v-btn__content) { white-space: normal; }
 .assign-card__link {
   min-height: 32px;
   padding: 0 4px;
@@ -476,11 +403,6 @@ defineExpose({ focus: () => cardEl.value?.focus({ preventScroll: true }), el: ca
 .assign-card__link:disabled { opacity: .55; cursor: default; }
 .assign-card__link:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 1px; }
 
-@container (max-width: 560px) {
-  .assign-card { grid-template-columns: 52px minmax(0, 1fr); gap: 10px; }
-  .assign-card__thumb { width: 52px; height: 68px; }
-  .assign-card__editor { grid-template-columns: minmax(0, 1fr); }
-}
 @media (pointer: coarse) {
   .assign-card__link, .assign-card__submit.v-btn { min-height: 44px; }
 }
@@ -490,3 +412,4 @@ defineExpose({ focus: () => cardEl.value?.focus({ preventScroll: true }), el: ca
 :global(.pm-no-animations) .assign-card,
 :global(.pm-no-animations) .assign-card__thumb { transition: none; }
 </style>
+<style scoped src="../theme/documentReviewCard.css"></style>

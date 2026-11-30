@@ -24,7 +24,8 @@ class DocumentMetadataSuggestionTest(unittest.TestCase):
             ocr_quality_status="good",
             ocr_confidence_score=91.0,
         )
-        service = DocumentService(db)
+        owner_id = uuid.uuid4()
+        service = DocumentService(db, owner_id)
         captured_kwargs = {}
 
         def fake_classification(doc, **_kwargs):
@@ -50,7 +51,10 @@ class DocumentMetadataSuggestionTest(unittest.TestCase):
                     )
                 ),
             ),
-            patch("app.services.documents.load_active_document_type_vocab", return_value=[]),
+            patch(
+                "app.services.documents.load_active_document_type_vocab",
+                return_value=[("Rechnung", "Rechnungsnummer und Zahlungsziel")],
+            ) as load_vocab,
             patch("app.services.documents.apply_ollama_classification", side_effect=fake_classification),
         ):
             with self.assertRaises(APIError) as raised:
@@ -63,6 +67,8 @@ class DocumentMetadataSuggestionTest(unittest.TestCase):
         self.assertEqual(captured_kwargs["base_url"], "http://ollama.test:11434")
         self.assertEqual(captured_kwargs["model"], "test-model")
         self.assertEqual(captured_kwargs["timeout_seconds"], 12.5)
+        load_vocab.assert_called_once_with(db, owner_id)
+        self.assertEqual(captured_kwargs["document_type_hints"], {"Rechnung": "Rechnungsnummer und Zahlungsziel"})
 
     def test_raises_conflict_when_no_ocr_text_is_available(self) -> None:
         db = _FakeDb()

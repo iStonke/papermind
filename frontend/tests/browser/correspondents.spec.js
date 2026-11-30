@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { syntheticDocumentPdf } from './fixtures/syntheticDocumentPdf.js';
+import { documentTypeAreas } from '../../src/utils/documentTypeAreas.js';
 
 const clubId = '30000000-0000-4000-8000-000000000001';
 const utilityId = '30000000-0000-4000-8000-000000000002';
@@ -13,7 +14,7 @@ function collectApplicationErrors(page) {
   return errors;
 }
 
-async function prepareWorkspace(page, { failUtilityOnce = false, themeMode = 'light', reorderDetailTags = false, includeUntyped = false } = {}) {
+async function prepareWorkspace(page, { failUtilityOnce = false, themeMode = 'light', reorderDetailTags = false, includeUntyped = false, extraDocuments = [], showFilenameSuffix = true, correspondents, documentTypes = [], retentionRules = [], retentionEnabled = false, mutateDocumentTypes, mutateSettings, areas = documentTypeAreas.map((area, index) => ({ key: area.value, name: area.label, sort_order: index })), mutateAreas } = {}) {
   await page.addInitScript(() => localStorage.setItem('pm.dev.preferences.v1', JSON.stringify({ showOnboardingLauncher: false })));
   const user = { id: '20000000-0000-4000-8000-000000000001', username: 'review', is_admin: true, is_active: true };
   let loggedIn = false;
@@ -41,6 +42,7 @@ async function prepareWorkspace(page, { failUtilityOnce = false, themeMode = 'li
     display_name: 'Dokument ohne Typ', document_type: null, correspondent_id: utilityId,
     correspondent_name: 'Stadtwerke Leipzig', document_date: '2025-03-01',
   }));
+  extraDocuments.forEach((doc, index) => documents.push(makeDocument(56 + index, doc)));
   const tokens = () => ({ user,
     access_token: `test.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.test`,
     token_type: 'bearer', expires_in: 3600,
@@ -56,10 +58,13 @@ async function prepareWorkspace(page, { failUtilityOnce = false, themeMode = 'li
     if (path === '/api/auth/me') return loggedIn ? json(user) : route.fulfill({ status: 401, json: {} });
     if (path === '/api/auth/refresh' || path === '/api/auth/renew') return loggedIn ? json(tokens()) : route.fulfill({ status: 401, json: {} });
     if (path === '/api/auth/file-token') return json({ token: 'file-token', expires_in: 300 });
-    if (path === '/api/settings') return json({
-      ui: { start_view: 'all', drawer_remember_state: true, theme_mode: themeMode, correspondent_prefer_short_name: false },
-      retention: { enabled: false },
-    });
+    if (path === '/api/settings') {
+      const settings = {
+        ui: { start_view: 'all', drawer_remember_state: true, theme_mode: themeMode, correspondent_prefer_short_name: false, showFilenameSuffix },
+        retention: { enabled: retentionEnabled, rules: retentionRules },
+      };
+      return request.method() === 'PATCH' && mutateSettings ? mutateSettings({ route, request, settings }) : json(settings);
+    }
     if (path === '/api/documents') {
       requests.push(Object.fromEntries(params));
       let matches = documents.filter(doc => {
@@ -111,12 +116,20 @@ async function prepareWorkspace(page, { failUtilityOnce = false, themeMode = 'li
     const viewed = documents.find(entry => path === `/api/documents/${entry.id}/mark-viewed`);
     if (viewed) { viewed.is_unread = false; return json({ ok: true }); }
     if (path === '/api/sidebar/counts') return json({ all_documents: 54, total_count: 54, all_count: 54 });
-    if (path === '/api/correspondents') return json({ items: [
+    if (path === '/api/correspondents') return json({ items: correspondents ?? [
       { id: clubId, name: 'Kieler Männer-Turnverein', short_name: 'KMTV' },
       { id: utilityId, name: 'Stadtwerke Leipzig' },
     ] });
     if (path.endsWith('/statuses')) return json({ items: [] });
-    if (path.startsWith('/api/notes') || ['/api/tags', '/api/document-types', '/api/saved-searches', '/api/smart-folders', '/api/scanners'].includes(path)) return json([]);
+    if (path.startsWith('/api/document-types/areas')) {
+      if (request.method() !== 'GET' && mutateAreas) return mutateAreas({ route, request, path, areas, documentTypes });
+      return json({ items: areas });
+    }
+    if (path.startsWith('/api/document-types') && request.method() !== 'GET' && mutateDocumentTypes) {
+      return mutateDocumentTypes({ route, request, path, documents });
+    }
+    if (path === '/api/document-types') return json({ items: documentTypes });
+    if (path.startsWith('/api/notes') || ['/api/tags', '/api/saved-searches', '/api/smart-folders', '/api/scanners'].includes(path)) return json([]);
     if (path.includes('/annotations')) return json([]);
     if (path.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' });
     return json({});
@@ -134,6 +147,1093 @@ async function prepareWorkspace(page, { failUtilityOnce = false, themeMode = 'li
   await expect(page.locator('.doc-groups__group')).toHaveCount(3);
   return { requests, utility };
 }
+
+test('document types workspace groups the registry and opens a PDF and the matching document list', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 940 });
+  const errors = collectApplicationErrors(page);
+  const { requests, utility } = await prepareWorkspace(page, {
+    showFilenameSuffix: false,
+    documentTypes: [
+      { id: 'receipt', name: 'Beleg', area: 'finance', usage_count: 1 },
+      { id: 'invoice', name: 'Rechnung', area: 'finance', usage_count: 1 },
+      { id: 'proof', name: 'Bescheinigung', area: null, usage_count: 52 },
+      { id: 'policy', name: 'Police', area: 'insurance', usage_count: 0, is_active: false },
+    ],
+  });
+  await page.route(`**/api/documents/${utility.id}/file?*`, route =>
+    route.fulfill({ contentType: 'application/pdf', body: syntheticDocumentPdf() }));
+
+  const entry = page.locator('.sidebar-item--document-types');
+  await entry.click();
+  const workspace = page.getByRole('region', { name: 'Dokumenttypen', exact: true });
+  const emptyProfile = workspace.getByRole('status', { name: /^Kein Dokumenttyp ausgewählt/ });
+  const sketch = emptyProfile.locator('svg');
+  await expect(sketch).toBeVisible();
+  await expect(sketch.locator('.outline')).toHaveCount(2);
+  await sketch.screenshot({ path: testInfo.outputPath('document-types-empty-profile.png'), animations: 'disabled' });
+  const search = workspace.getByRole('textbox', { name: 'Dokumenttypen durchsuchen' });
+  await search.fill('Unbekannter Suchbegriff');
+  await expect(workspace.getByRole('status').filter({ hasText: 'Keine passenden Dokumenttypen' }))
+    .toContainText('Passe die Suche oder die Filter an.');
+  await search.clear();
+  const finance = workspace.getByRole('region', { name: 'Finanzen', exact: true });
+  await expect(finance.getByRole('button', { name: /Beleg/ })).toBeVisible();
+  const certificates = workspace.getByRole('region', { name: 'Sonstiges' }).getByRole('button', { name: /Bescheinigung/ });
+  await expect(certificates).toContainText('52');
+  await expect(workspace.getByRole('region', { name: 'Versicherungen' })).toContainText('Police');
+
+  await certificates.click();
+  await expect(emptyProfile).toBeHidden();
+  const documentRail = workspace.getByRole('list', { name: 'Dokumente vom Typ Bescheinigung' });
+  await expect(documentRail.getByRole('listitem')).toHaveCount(12);
+  await documentRail.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await expect(documentRail.getByRole('listitem')).toHaveCount(24);
+  expect(requests.some(query => query.document_type === 'Bescheinigung' && query.offset === '12')).toBe(true);
+
+  await search.fill('rechn');
+  await expect(finance.locator('[data-type-id]')).toHaveCount(1);
+  const invoice = finance.getByRole('button', { name: /Rechnung/ });
+  await invoice.press('Enter');
+  await expect(invoice).toHaveAttribute('aria-pressed', 'true');
+  await expect(workspace.getByRole('heading', { name: 'Rechnung', exact: true })).toBeVisible();
+  const tile = workspace.getByRole('button', { name: 'Jahresabrechnung Strom groß anzeigen' });
+  await expect(tile).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('document-types-profile.png') });
+  await tile.click();
+  const preview = workspace.getByRole('region', { name: 'Vorschau: Jahresabrechnung Strom' });
+  await expect(preview.locator('.pdf-preview__page')).toHaveCount(2);
+  await preview.getByRole('button', { name: 'Vorschau schließen' }).click();
+  await expect(tile).toBeFocused();
+
+  await workspace.getByRole('button', { name: 'Alle Dokumente anzeigen' }).click();
+  await expect(workspace).toBeHidden();
+  await expect(page.locator('.doc-groups__group')).toHaveCount(1);
+  await expect(page.locator('.doc-groups__group')).toContainText('Stadtwerke Leipzig');
+  expect(requests.some(query => query.document_type === 'Rechnung' && query.include_correspondent_groups === 'true')).toBe(true);
+
+  await entry.click();
+  await page.setViewportSize({ width: 430, height: 780 });
+  await expect(workspace.getByRole('heading', { name: 'Rechnung', exact: true })).toBeVisible();
+  await workspace.getByRole('button', { name: 'Dokumenttypen', exact: true }).click();
+  await expect(invoice).toBeFocused();
+  await expect(workspace.getByRole('heading', { name: 'Rechnung', exact: true })).toBeHidden();
+  expect(await workspace.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(430);
+  await page.screenshot({ path: testInfo.outputPath('document-types-mobile.png') });
+  expect(errors).toEqual([]);
+});
+
+test('switching document types keeps the profile stable while loading and discards superseded responses', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 940 });
+  await prepareWorkspace(page, {
+    documentTypes: [
+      { id: 'invoice', name: 'Rechnung', area: 'finance', usage_count: 1 },
+      { id: 'receipt', name: 'Beleg', area: 'finance', usage_count: 1 },
+      { id: 'empty', name: 'Merkblatt', area: 'other', usage_count: 0 },
+    ],
+  });
+  let releaseReceipt;
+  const receiptGate = new Promise(resolve => { releaseReceipt = resolve; });
+  let receiptRequested = false;
+  let receiptFinished = false;
+  let failInvoice = false;
+  await page.route('**/api/documents?*', async route => {
+    const type = new URL(route.request().url()).searchParams.get('document_type');
+    if (type === 'Beleg') {
+      receiptRequested = true;
+      await receiptGate;
+      await route.fallback();
+      receiptFinished = true;
+      return;
+    }
+    if (type === 'Rechnung' && failInvoice) return route.fulfill({ status: 503, json: {} });
+    return route.fallback();
+  });
+
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  const profile = workspace.locator('.document-types__profile-view');
+  const heading = profile.locator('h1');
+  await workspace.locator('[data-type-id="invoice"]').click();
+  await expect(heading).toHaveText('Rechnung');
+  const properties = profile.locator('.type-properties').first();
+  const propertiesTop = (await properties.boundingBox()).y;
+
+  await workspace.locator('[data-type-id="receipt"]').click();
+  await expect.poll(() => receiptRequested).toBe(true);
+  await expect(profile).toHaveAttribute('aria-busy', 'true');
+  await expect(heading).toHaveText('Rechnung');
+  await expect(profile.getByText('Jahresabrechnung Strom', { exact: true })).toBeVisible();
+  await expect(profile.locator('.cdg-doc--skeleton')).toHaveCount(0);
+  expect((await properties.boundingBox()).y).toBe(propertiesTop);
+
+  await workspace.locator('[data-type-id="empty"]').click();
+  await expect(heading).toHaveText('Merkblatt');
+  await expect(profile).toHaveAttribute('aria-busy', 'false');
+  await expect(profile.getByText('Keine Dokumente zugeordnet', { exact: true })).toBeVisible();
+  releaseReceipt();
+  await expect.poll(() => receiptFinished).toBe(true);
+  await expect(heading).toHaveText('Merkblatt');
+  await expect(profile.locator('.cdg-doc')).toHaveCount(0);
+
+  failInvoice = true;
+  await workspace.locator('[data-type-id="invoice"]').click();
+  await expect(heading).toHaveText('Rechnung');
+  await expect(profile.getByRole('alert')).toContainText('Dokumente konnten nicht geladen werden.');
+  failInvoice = false;
+  await profile.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+  await expect(profile.getByRole('button', { name: /Jahresabrechnung Strom groß anzeigen/ })).toBeVisible();
+});
+
+test('document type area headings collapse independently and search reveals matching types', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await prepareWorkspace(page, { documentTypes: [
+    { id: 'invoice', name: 'Rechnung', area: 'finance', usage_count: 1 },
+    { id: 'receipt', name: 'Beleg', area: 'finance', usage_count: 1 },
+    { id: 'policy', name: 'Police', area: 'insurance', usage_count: 0 },
+  ] });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  const finance = workspace.getByRole('region', { name: 'Finanzen', exact: true });
+  const insurance = workspace.getByRole('region', { name: 'Versicherungen', exact: true });
+  const toggle = finance.getByRole('button', { name: 'Finanzen', exact: true });
+  const invoice = workspace.locator('[data-type-id="invoice"]');
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(invoice).toBeHidden();
+  await expect(workspace.locator('[data-type-id="policy"]')).toBeVisible();
+  await toggle.press('Space');
+  await expect(invoice).toBeVisible();
+  await invoice.click();
+  await toggle.click();
+  await insurance.getByRole('button', { name: 'Versicherungen', exact: true }).click();
+  await expect(workspace.getByRole('heading', { name: 'Rechnung', exact: true })).toBeVisible();
+  const search = workspace.getByRole('textbox', { name: 'Dokumenttypen durchsuchen' });
+  await search.fill('Rechnung');
+  await expect(invoice).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await search.clear();
+  await expect(insurance.getByRole('button', { name: 'Versicherungen', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await expect(workspace.locator('[data-type-id="policy"]')).toBeHidden();
+});
+
+test('Sonstiges cannot be deleted individually or in a mixed selection', async ({ page }) => {
+  const types = [
+    { id: 'other', name: 'Sonstiges', area: 'other', usage_count: 0 },
+    { id: 'memo', name: 'Merkblatt', area: 'other', usage_count: 0 },
+  ];
+  const deleted = [];
+  await prepareWorkspace(page, {
+    documentTypes: types,
+    mutateDocumentTypes: ({ route, path }) => {
+      const id = path.split('/').at(-1);
+      deleted.push(id);
+      types.splice(types.findIndex(type => type.id === id), 1);
+      return route.fulfill({ json: { ok: true } });
+    },
+  });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  const protectedRow = workspace.locator('[data-type-id="other"]');
+  await protectedRow.click();
+  const profileDelete = workspace.locator('.document-types__profile-header').getByRole('button', { name: 'Löschen', exact: true });
+  await expect(profileDelete).toBeDisabled();
+  await expect(profileDelete).toHaveAttribute('title', 'Der Dokumenttyp „Sonstiges“ kann nicht gelöscht werden.');
+  await workspace.getByRole('button', { name: 'Auswählen', exact: true }).click();
+  await workspace.getByRole('button', { name: 'Alle auswählen', exact: true }).click();
+  const batch = workspace.getByRole('toolbar', { name: 'Batch-Aktionen' });
+  await expect(batch.getByRole('button', { name: 'Löschen', exact: true })).toBeDisabled();
+  expect(deleted).toEqual([]);
+  await protectedRow.click();
+  await batch.getByRole('button', { name: 'Löschen', exact: true }).click();
+  const confirmation = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Dokumenttyp löschen?', exact: true }) });
+  await confirmation.getByRole('button', { name: 'Dokumenttyp löschen', exact: true }).click();
+  await expect(confirmation).toBeHidden();
+  expect(deleted).toEqual(['memo']);
+  await expect(protectedRow).toBeVisible();
+  await expect(profileDelete).toBeDisabled();
+});
+
+test('document type areas are managed in settings and assigned from the profile', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const errors = collectApplicationErrors(page);
+  const types = [{ id: 'invoice', name: 'Rechnung', area: 'finance', usage_count: 1 }];
+  const areas = [
+    { key: 'finance', name: 'Finanzen', sort_order: 0 },
+    { key: 'health', name: 'Gesundheit', sort_order: 1 },
+    { key: 'other', name: 'Sonstiges', sort_order: 2 },
+  ];
+  const mutations = [];
+  let failCreate = true;
+  let failDelete = true;
+  await prepareWorkspace(page, {
+    documentTypes: types, areas,
+    mutateDocumentTypes: ({ route, request }) => {
+      Object.assign(types[0], request.postDataJSON());
+      return route.fulfill({ json: types[0] });
+    },
+    mutateAreas: ({ route, request, path }) => {
+      const payload = request.postDataJSON();
+      mutations.push({ path, ...payload });
+      if (path === '/api/document-types/areas') {
+        if (failCreate) { failCreate = false; return route.fulfill({ status: 503, json: { error: { message: 'Vorübergehend nicht verfügbar.' } } }); }
+        const area = { key: 'area_home', name: payload.name, sort_order: 3 };
+        areas.push(area);
+        return route.fulfill({ status: 201, json: area });
+      }
+      const key = path.split('/')[4];
+      if (path.endsWith('/delete')) {
+        if (key === 'finance' && failDelete) { failDelete = false; return route.fulfill({ status: 503, json: { error: { message: 'Vorübergehend nicht verfügbar.' } } }); }
+        types.filter(type => type.area === key).forEach(type => { type.area = payload.replacement_key; });
+        areas.splice(areas.findIndex(area => area.key === key), 1);
+        return route.fulfill({ json: { ok: true } });
+      }
+      const area = areas.find(area => area.key === key);
+      Object.assign(area, payload);
+      return route.fulfill({ json: area });
+    },
+  });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  await workspace.locator('[data-type-id="invoice"]').click();
+  await workspace.getByRole('button', { name: 'Bereich ändern: Finanzen', exact: true }).click();
+  const areaMenu = page.getByRole('menu', { name: 'Bereich auswählen' });
+  await expect(areaMenu.getByText('Ohne Bereich', { exact: true })).toHaveCount(0);
+  await areaMenu.screenshot({ path: testInfo.outputPath('document-type-area-menu.png'), animations: 'disabled' });
+  await areaMenu.getByRole('menuitem', { name: 'Bereiche verwalten' }).click();
+  const settings = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Einstellungen', exact: true }) });
+  await expect(settings.getByRole('tab', { name: 'Dokumenttypen', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(settings.getByRole('button', { name: 'Zu den Dokumenttypen' })).toHaveCount(0);
+  await settings.getByRole('button', { name: 'Bereich hinzufügen', exact: true }).click();
+  const create = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Bereich hinzufügen', exact: true }) });
+  const name = create.getByRole('textbox', { name: 'Bereichsname' });
+  await name.fill('finanzen');
+  await create.getByRole('button', { name: 'Hinzufügen', exact: true }).click();
+  await expect(create.getByRole('alert')).toContainText('existiert bereits');
+  expect(mutations).toHaveLength(0);
+  await name.fill('Haus & Garten');
+  await create.getByRole('button', { name: 'Hinzufügen', exact: true }).click();
+  await expect(create.getByRole('alert')).toContainText('Vorübergehend nicht verfügbar.');
+  await expect(name).toHaveValue('Haus & Garten');
+  await create.getByRole('button', { name: 'Hinzufügen', exact: true }).click();
+  await expect(create).toBeHidden();
+  await settings.getByRole('button', { name: 'Finanzen umbenennen', exact: true }).click();
+  const rename = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Bereich umbenennen', exact: true }) });
+  await rename.getByRole('textbox', { name: 'Bereichsname' }).fill('Geld');
+  await rename.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await expect(rename).toBeHidden();
+  expect(types[0].area).toBe('finance');
+  await page.screenshot({ path: testInfo.outputPath('document-type-area-settings.png'), animations: 'disabled' });
+
+  await settings.getByRole('button', { name: 'Geld löschen', exact: true }).click();
+  const deletion = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Bereich löschen?', exact: true }) });
+  const confirmDelete = deletion.getByRole('button', { name: 'Bereich löschen', exact: true });
+  await expect(confirmDelete).toBeDisabled();
+  await deletion.screenshot({ path: testInfo.outputPath('document-type-area-delete.png'), animations: 'disabled' });
+  await deletion.getByRole('combobox', { name: 'Dokumenttypen verschieben nach' }).press('Enter');
+  await page.getByRole('option', { name: 'Haus & Garten', exact: true }).click();
+  await confirmDelete.click();
+  await expect(deletion.getByRole('alert')).toContainText('Vorübergehend nicht verfügbar.');
+  await expect(deletion.getByText('Haus & Garten', { exact: true })).toBeVisible();
+  await confirmDelete.click();
+  await expect(deletion).toBeHidden();
+  expect(types[0].area).toBe('area_home');
+  await expect(settings.getByRole('button', { name: 'Geld löschen', exact: true })).toHaveCount(0);
+  await settings.getByRole('button', { name: 'Gesundheit löschen', exact: true }).click();
+  await expect(deletion.getByRole('combobox')).toHaveCount(0);
+  await confirmDelete.click();
+  await expect(deletion).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const areaList = settings.getByRole('list', { name: 'Bereiche verwalten' });
+  expect(await areaList.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('document-type-area-settings-mobile.png'), animations: 'disabled' });
+  await settings.getByRole('button', { name: 'Dialog schließen' }).click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await workspace.getByRole('button', { name: 'Bereich ändern: Haus & Garten', exact: true }).click();
+  await expect(areaMenu.getByRole('menuitemradio', { name: 'Haus & Garten' })).toHaveAttribute('aria-checked', 'true');
+  await expect(areaMenu.getByRole('menuitemradio')).toHaveCount(2);
+  await areaMenu.getByRole('menuitemradio', { name: 'Sonstiges', exact: true }).click();
+  await expect.poll(() => types[0].area).toBe('other');
+  await page.reload();
+  await page.locator('.sidebar-item--document-types').click();
+  await workspace.locator('[data-type-id="invoice"]').click();
+  await workspace.getByRole('button', { name: 'Bereich ändern: Sonstiges', exact: true }).click();
+  await expect(areaMenu.getByRole('menuitemradio', { name: 'Haus & Garten', exact: true })).toBeVisible();
+  await expect(areaMenu.getByRole('menuitemradio', { name: 'Finanzen', exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('document type editing opens from document details and retries drafts by ID', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('pm.settings.activeCategory', 'categories'));
+  const documentTypes = [
+    { id: 'invoice', name: 'Rechnung', area: 'finance', naming_template: null, prompt_hint: 'Rechnungsnummer vorhanden', usage_count: 1 },
+    { id: 'receipt', name: 'Beleg', area: 'finance', naming_template: null, usage_count: 1 },
+  ];
+  const patches = [];
+  let failInvoice = false;
+  const { requests, utility } = await prepareWorkspace(page, {
+    themeMode: 'dark',
+    documentTypes,
+    retentionRules: [{ document_type: 'RECHNUNG', paper_original: 'scan_sufficient', period_years: 10, basis: 'Hinterlegte Hausregel' }],
+    mutateDocumentTypes: async ({ route, request, path, documents }) => {
+      const id = path.split('/').at(-1);
+      const payload = request.postDataJSON();
+      patches.push({ id, ...payload });
+      if (id === 'invoice' && failInvoice) return route.fulfill({ status: 409, json: { error: { message: 'Name bereits vergeben' } } });
+      const target = documentTypes.find(type => type.id === id);
+      const previousName = target.name;
+      Object.assign(target, payload);
+      documents.filter(doc => doc.document_type === previousName).forEach(doc => { doc.document_type = target.name; });
+      return route.fulfill({ json: { ...target, usage_count: null } });
+    },
+  });
+  await page.route(`**/api/documents/${utility.id}/file?*`, route =>
+    route.fulfill({ contentType: 'application/pdf', body: syntheticDocumentPdf() }));
+  const errors = collectApplicationErrors(page);
+  await page.getByRole('button', { name: 'Einstellungen', exact: true }).click();
+  const settings = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Einstellungen', exact: true }) });
+  await expect(settings.getByRole('tab', { name: 'Dokumenttypen', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(settings.getByRole('button', { name: 'Zu den Dokumenttypen' })).toHaveCount(0);
+  await settings.getByRole('button', { name: 'Dialog schließen' }).click();
+  await expect(settings).toBeHidden();
+  await page.locator('.sidebar-item--document-types').click();
+
+  const workspace = page.locator('.panel-document-types');
+  const row = name => workspace.getByRole('button', { name: new RegExp('^' + name) });
+  const properties = workspace.getByRole('region', { name: 'Dateiname', exact: true });
+  await row('Rechnung').click();
+  const recognition = workspace.getByRole('region', { name: 'KI-Erkennung' });
+  const hint = recognition.getByRole('textbox', { name: 'Erkennungshinweis' });
+  const retention = workspace.getByRole('region', { name: 'Aufbewahrung', exact: true });
+  await expect(recognition.getByRole('button', { name: 'Rechnungsnummer vorhanden', exact: true })).toBeVisible();
+  await expect(retention).toContainText('Scan reicht');
+  await expect(retention).toContainText('10 Jahre');
+  await expect(retention).toContainText('Hinterlegte Hausregel');
+  await expect(retention).toContainText('KI-Aufbewahrungsbewertung ist deaktiviert');
+  await retention.getByRole('button', { name: 'Aufbewahrungseinstellungen' }).click();
+  await expect(settings.getByRole('tab', { name: 'Aufbewahrung', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await settings.getByRole('button', { name: 'Dialog schließen' }).click();
+  await expect(settings).toBeHidden();
+  await recognition.getByRole('button', { name: 'Rechnungsnummer vorhanden', exact: true }).click();
+  await hint.fill('Rechnungsnummer,\n Gesamtbetrag und Zahlungsziel');
+  await hint.press('Control+Enter');
+  await expect(recognition.getByRole('button', { name: 'Rechnungsnummer, Gesamtbetrag und Zahlungsziel', exact: true })).toBeVisible();
+  failInvoice = true;
+  const templateOptions = properties.getByRole('button', { name: 'Optionen für den Dateinamen' });
+  await templateOptions.click();
+  await page.getByText('Als Text bearbeiten', { exact: true }).click();
+  const template = properties.getByRole('textbox', { name: 'Dateinamen-Vorlage', exact: true });
+  await template.fill('{betreff} {datum:yyyy} {unbekannt}');
+  await expect(properties.getByText('Rechnung 2024', { exact: false })).toBeVisible();
+  await expect(properties.getByRole('status').filter({ hasText: 'keine Beispieldaten' })).toContainText('unbekannt');
+  await row('Beleg').click();
+  await expect.poll(() => patches.some(patch => patch.id === 'invoice' && patch.naming_template?.includes('{unbekannt}'))).toBe(true);
+  await expect(workspace.getByRole('heading', { name: 'Beleg', exact: true })).toBeVisible();
+  await expect(recognition.getByRole('button', { name: 'Erkennungshinweis hinzufügen', exact: true })).toBeVisible();
+  await expect(retention).toContainText('Keine Regel hinterlegt');
+  await expect(properties.getByText('Keine Vorlage gesetzt.')).toHaveCount(0);
+  await expect(workspace.locator('[data-type-id="invoice"]')).toContainText('Rechnung');
+
+  await row('Rechnung').click();
+  await expect(template).toHaveValue('{betreff} {datum:yyyy} {unbekannt}');
+  await expect(recognition.getByRole('button', { name: 'Rechnungsnummer, Gesamtbetrag und Zahlungsziel', exact: true })).toBeVisible();
+  await expect(properties.getByRole('status').filter({ hasText: 'Dein Entwurf bleibt erhalten' })).toBeVisible();
+  failInvoice = false;
+  await properties.getByRole('button', { name: 'Erneut speichern' }).click();
+  await expect.poll(() => documentTypes[0].naming_template).toBe('{betreff} {datum:yyyy} {unbekannt}');
+  await expect(properties.locator('.record-save-status')).toHaveCount(0);
+  await workspace.getByRole('heading', { name: 'Rechnung', exact: true }).getByRole('button').click();
+  const rename = workspace.getByRole('textbox', { name: 'Name des Dokumenttyps' });
+  await rename.fill('Zahlungsbeleg');
+  await rename.press('Enter');
+  await expect(workspace.getByRole('heading', { name: 'Zahlungsbeleg', exact: true })).toBeVisible();
+  await expect(retention.getByText('Für „Rechnung“ gibt es eine globale Aufbewahrungsregel.', { exact: false })).toBeVisible();
+  await expect.poll(() => requests.some(query => query.document_type === 'Zahlungsbeleg')).toBe(true);
+
+  const profileHeader = workspace.locator('.document-types__profile-header');
+  await expect(properties.getByRole('combobox', { name: 'Bereich', exact: true })).toHaveCount(0);
+  await profileHeader.getByRole('button', { name: 'Bereich ändern: Finanzen', exact: true }).press('Enter');
+  const areaMenu = page.getByRole('menu', { name: 'Bereich auswählen', exact: true });
+  await expect(areaMenu.getByRole('menuitemradio', { name: 'Finanzen', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(areaMenu.getByRole('menuitemradio', { name: 'Ohne Bereich', exact: true })).toHaveCount(0);
+  await areaMenu.getByRole('menuitemradio', { name: 'Sonstiges', exact: true }).click();
+  await expect.poll(() => documentTypes[0].area).toBe('other');
+  const areaButton = profileHeader.getByRole('button', { name: 'Bereich ändern: Sonstiges', exact: true });
+  await expect(areaButton).toBeVisible();
+  await areaButton.press('Enter');
+  await areaMenu.getByRole('menuitemradio', { name: 'Versicherungen', exact: true }).press('Enter');
+  await expect(workspace.getByRole('region', { name: 'Versicherungen', exact: true })).toContainText('Zahlungsbeleg');
+  await expect.poll(() => documentTypes[0].area).toBe('insurance');
+  await expect(profileHeader.getByRole('button', { name: 'Bereich ändern: Versicherungen', exact: true })).toBeFocused();
+  await expect(properties.locator('.record-save-status')).toHaveCount(0);
+  expect(documentTypes[0]).toMatchObject({
+    name: 'Zahlungsbeleg',
+    area: 'insurance',
+    naming_template: '{betreff} {datum:yyyy} {unbekannt}',
+    prompt_hint: 'Rechnungsnummer, Gesamtbetrag und Zahlungsziel',
+  });
+  await page.screenshot({ path: testInfo.outputPath('document-type-edit-dark.png'), animations: 'disabled' });
+
+  await template.fill('{korrespondent}');
+  await workspace.getByRole('button', { name: 'Alle Dokumente anzeigen' }).click();
+  await expect.poll(() => documentTypes[0].naming_template).toBe('{korrespondent}');
+  const group = page.locator('.doc-groups__group');
+  await group.getByRole('button', { name: /Stadtwerke Leipzig/ }).first().click();
+  await group.getByRole('button', { name: /Jahresabrechnung Strom/ }).click();
+  await expect(page.locator('.pdf-preview__page')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Dokumentdetails öffnen', exact: true }).click();
+  const manage = page.getByRole('button', { name: 'Dokumenttypen verwalten' });
+  await manage.click();
+  await expect(workspace.getByRole('heading', { name: 'Zahlungsbeleg', exact: true })).toBeVisible();
+  await templateOptions.click();
+  await page.getByText('Als Text bearbeiten', { exact: true }).click();
+  await expect(template).toHaveValue('{korrespondent}');
+  await recognition.getByRole('button', { name: 'Rechnungsnummer, Gesamtbetrag und Zahlungsziel', exact: true }).click();
+  await hint.clear();
+  await hint.press('Control+Enter');
+  await expect.poll(() => documentTypes[0].prompt_hint).toBeNull();
+  expect(errors).toEqual([]);
+});
+
+test('recognition hints open like notes, cancel edits and keep saves attached to their document type', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const types = [
+    { id: 'invoice', name: 'Rechnung', area: 'finance', prompt_hint: null, usage_count: 1 },
+    { id: 'receipt', name: 'Beleg', area: 'finance', prompt_hint: 'Hinweis für Belege', usage_count: 1 },
+  ];
+  const patches = [];
+  let failSave = true;
+  let releaseSave;
+  const pendingSave = new Promise(resolve => { releaseSave = resolve; });
+  let waitingForSave = false;
+  await prepareWorkspace(page, {
+    documentTypes: types,
+    mutateDocumentTypes: async ({ route, request, path }) => {
+      const id = path.split('/').at(-1);
+      const patch = request.postDataJSON();
+      patches.push({ id, ...patch });
+      if (failSave) {
+        failSave = false;
+        return route.fulfill({ status: 503, json: { error: { message: 'Vorübergehend nicht verfügbar.' } } });
+      }
+      if (patch.prompt_hint === 'Hinweis nur Rechnung') {
+        waitingForSave = true;
+        await pendingSave;
+      }
+      const target = types.find(type => type.id === id);
+      Object.assign(target, patch);
+      return route.fulfill({ json: target });
+    },
+  });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  await workspace.locator('[data-type-id="invoice"]').click();
+  const recognition = workspace.getByRole('region', { name: 'KI-Erkennung', exact: true });
+  const add = recognition.getByRole('button', { name: 'Erkennungshinweis hinzufügen', exact: true });
+  const input = recognition.getByRole('textbox', { name: 'Erkennungshinweis', exact: true });
+  await expect(add).toHaveCSS('border-top-style', 'dashed');
+  await add.click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveCSS('border-top-style', 'solid');
+  await input.fill('Abgebrochener Entwurf');
+  await input.press('Escape');
+  await expect(add).toBeFocused();
+  expect(patches).toEqual([]);
+
+  await add.click();
+  await input.fill('Rechnungsnummer vorhanden');
+  await recognition.getByRole('heading', { name: 'KI-Erkennung' }).click();
+  await expect(input).not.toHaveAttribute('readonly', '');
+  await expect(input).toHaveValue('Rechnungsnummer vorhanden');
+  await expect.poll(() => patches.length).toBe(1);
+  await input.press('Control+Enter');
+  const saved = recognition.getByRole('button', { name: 'Rechnungsnummer vorhanden', exact: true });
+  await expect(saved).toBeFocused();
+  await expect(saved).toHaveCSS('border-top-style', 'solid');
+  await saved.click();
+  await input.fill('Diesen Entwurf verwerfen');
+  await input.press('Escape');
+  await expect(saved).toBeFocused();
+  expect(patches).toHaveLength(2);
+
+  await saved.click();
+  await input.clear();
+  await input.press('Meta+Enter');
+  await expect(add).toBeFocused();
+  expect(types[0].prompt_hint).toBeNull();
+  await page.screenshot({ path: testInfo.outputPath('document-type-recognition-placeholder.png'), animations: 'disabled' });
+
+  await add.click();
+  await input.fill('Hinweis nur Rechnung');
+  await workspace.locator('[data-type-id="receipt"]').click();
+  await expect.poll(() => waitingForSave).toBe(true);
+  await expect(workspace.getByRole('heading', { name: 'Beleg', exact: true })).toBeVisible();
+  const receiptHint = recognition.getByRole('button', { name: 'Hinweis für Belege', exact: true });
+  await expect(receiptHint).toBeVisible();
+  releaseSave();
+  await expect.poll(() => types[0].prompt_hint).toBe('Hinweis nur Rechnung');
+  await expect(receiptHint).toBeVisible();
+  await workspace.locator('[data-type-id="invoice"]').click();
+  await expect(recognition.getByRole('button', { name: 'Hinweis nur Rechnung', exact: true })).toBeVisible();
+});
+
+test('document type profile previews filenames and manages its retention rule in place', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const typeName = 'Nebenkostenabrechnung';
+  const otherRule = { document_type: 'Beleg', paper_original: 'unclear', period_years: null, basis: '' };
+  const retentionRules = [otherRule];
+  const patches = [];
+  await prepareWorkspace(page, {
+    documentTypes: [{ id: 'utilities', name: typeName, area: 'finance', naming_template: '{betreff} {jahr}', usage_count: 0 }],
+    retentionRules,
+    retentionEnabled: true,
+    mutateSettings: async ({ route, request, settings }) => {
+      const patch = request.postDataJSON();
+      patches.push(patch);
+      if (patches.length === 1 || patches.length === 4) return route.fulfill({ status: 503, json: { error: { message: 'Vorübergehend nicht verfügbar.' } } });
+      retentionRules.splice(0, retentionRules.length, ...patch.retention.rules);
+      return route.fulfill({ json: settings });
+    },
+  });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  await workspace.locator('[data-type-id="utilities"]').click();
+  const properties = workspace.getByRole('region', { name: 'Dateiname', exact: true });
+  const retention = workspace.getByRole('region', { name: 'Aufbewahrung', exact: true });
+  const recognition = workspace.getByRole('region', { name: 'KI-Erkennung', exact: true });
+  await expect(properties.getByText('Nebenkostenabrechnung 2024', { exact: true })).toBeVisible();
+  await expect(retention.getByText('Keine Regel hinterlegt', { exact: true })).toBeVisible();
+  expect((await properties.boundingBox()).y).toBeLessThan((await retention.boundingBox()).y);
+  expect((await retention.boundingBox()).y).toBeLessThan((await recognition.boundingBox()).y);
+  await page.screenshot({ path: testInfo.outputPath('document-type-profile-rows.png'), animations: 'disabled' });
+
+  await retention.getByRole('button', { name: 'Regel hinterlegen' }).click();
+  const createRule = page.getByRole('dialog', { name: 'Regel hinterlegen' });
+  await expect(createRule).toContainText(typeName);
+  await createRule.getByRole('combobox', { name: 'Papieroriginal' }).press('Enter');
+  await page.getByRole('option', { name: 'Scan reicht', exact: true }).click();
+  await createRule.getByRole('combobox', { name: 'Frist' }).press('Enter');
+  await page.getByRole('option', { name: '3 Jahre', exact: true }).click();
+  const basis = createRule.getByRole('textbox', { name: 'Grundlage' });
+  await basis.fill('Interne Vorgabe');
+  await createRule.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(createRule.getByRole('alert')).toHaveText('Vorübergehend nicht verfügbar.');
+  await expect(basis).toHaveValue('Interne Vorgabe');
+  await createRule.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(createRule).toBeHidden();
+  await expect(retention).toContainText('Scan reicht');
+  await expect(retention).toContainText('3 Jahre');
+  await expect(retention).toContainText('Interne Vorgabe');
+  expect(patches[1].retention.rules).toEqual([otherRule, {
+    document_type: typeName, paper_original: 'scan_sufficient', period_years: 3, basis: 'Interne Vorgabe',
+  }]);
+
+  await retention.getByRole('button', { name: 'Regel bearbeiten' }).click();
+  const editRule = page.getByRole('dialog', { name: 'Regel bearbeiten' });
+  await expect(editRule.getByRole('textbox', { name: 'Grundlage' })).toHaveValue('Interne Vorgabe');
+  await editRule.getByRole('textbox', { name: 'Grundlage' }).fill('Aktualisierte Vorgabe');
+  await editRule.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(editRule).toBeHidden();
+  await expect(retention).toContainText('Aktualisierte Vorgabe');
+  expect(patches[2].retention.rules).toHaveLength(2);
+  await page.setViewportSize({ width: 360, height: 820 });
+  for (const section of [properties, retention]) {
+    await expect.poll(() => section.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  }
+  await retention.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('document-type-profile-rule-mobile.png'), animations: 'disabled' });
+
+  const deleteRule = retention.getByRole('button', { name: 'Regel löschen', exact: true });
+  await deleteRule.click();
+  const deletion = page.getByRole('dialog', { name: 'Aufbewahrungsregel löschen?' });
+  await expect(deletion).toContainText(typeName);
+  await deletion.getByRole('button', { name: 'Abbrechen' }).click();
+  await expect(deleteRule).toBeFocused();
+  expect(patches).toHaveLength(3);
+  await deleteRule.click();
+  await deletion.getByRole('button', { name: 'Regel löschen', exact: true }).click();
+  await expect(deletion.getByRole('alert')).toHaveText('Vorübergehend nicht verfügbar.');
+  expect(retentionRules).toHaveLength(2);
+  await deletion.getByRole('button', { name: 'Regel löschen', exact: true }).click();
+  await expect(deletion).toBeHidden();
+  await expect(retention.getByText('Keine Regel hinterlegt', { exact: true })).toBeVisible();
+  await expect(retention.getByRole('button', { name: 'Regel hinterlegen', exact: true })).toBeFocused();
+  expect(retentionRules).toEqual([otherRule]);
+});
+
+test('retention rules can be removed while the assessment is disabled', async ({ page }) => {
+  const otherRule = { document_type: 'Beleg', paper_original: 'unclear', period_years: null, basis: '' };
+  const retentionRules = [
+    { document_type: 'RECHNUNG', paper_original: 'keep', period_years: 10, basis: '' },
+    { document_type: ' Rechnung ', paper_original: 'unclear', period_years: null, basis: '' },
+    otherRule,
+  ];
+  await prepareWorkspace(page, {
+    documentTypes: [{ id: 'invoice', name: 'Rechnung', usage_count: 1 }],
+    retentionRules,
+    mutateSettings: ({ route, request, settings }) => {
+      retentionRules.splice(0, retentionRules.length, ...request.postDataJSON().retention.rules);
+      return route.fulfill({ json: settings });
+    },
+  });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  await workspace.locator('[data-type-id="invoice"]').click();
+  const retention = workspace.getByRole('region', { name: 'Aufbewahrung', exact: true });
+  await expect(retention).toContainText('Die KI-Aufbewahrungsbewertung ist deaktiviert.');
+  await retention.getByRole('button', { name: 'Regel löschen', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Aufbewahrungsregel löschen?' }).getByRole('button', { name: 'Regel löschen', exact: true }).click();
+  await expect(retention.getByText('Keine Regel hinterlegt', { exact: true })).toBeVisible();
+  expect(retentionRules).toEqual([otherRule]);
+});
+
+test('filename templates can be built without typing placeholder syntax', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const legacyTemplate = 'Archiv {subject:short}_{date:dd.mm.yyyy} {unbekannt}';
+  const types = [
+    { id: 'invoice', name: 'Rechnung', area: 'finance', naming_template: null, usage_count: 1 },
+    { id: 'legacy', name: 'Altbeleg', area: 'finance', naming_template: legacyTemplate, usage_count: 0 },
+  ];
+  const saved = [];
+  await prepareWorkspace(page, {
+    documentTypes: types,
+    mutateDocumentTypes: ({ route, request }) => {
+      const patch = request.postDataJSON();
+      saved.push(patch);
+      Object.assign(types[0], patch);
+      return route.fulfill({ json: types[0] });
+    },
+  });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  await workspace.locator('[data-type-id="invoice"]').click();
+  const builder = workspace.getByRole('group', { name: 'Dateiname', exact: true });
+  const options = builder.getByRole('button', { name: 'Optionen für den Dateinamen' });
+  await expect(builder.getByRole('textbox')).toHaveCount(0);
+  await options.click();
+  await page.getByText('Betreff und Datum', { exact: true }).click();
+  await expect(builder.getByText('Rechnung 01.01.2024', { exact: true })).toBeVisible();
+  await builder.getByRole('button', { name: 'Datum bearbeiten, Position 2' }).click();
+  await page.getByText('2024-01-01', { exact: true }).click();
+  const parts = builder.getByRole('list', { name: 'Bausteine in Reihenfolge' });
+  const subject = parts.getByRole('button', { name: 'Betreff bearbeiten, Position 1' });
+  const date = parts.getByRole('button', { name: 'Datum bearbeiten, Position 2' });
+  const grip = date.locator('.filename-template__grip');
+  await grip.scrollIntoViewIfNeeded();
+  const from = await grip.boundingBox();
+  const to = await subject.boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 4, to.y + to.height / 2, { steps: 12 });
+  await page.mouse.up();
+  const reordered = builder.getByText('2024-01-01 Rechnung', { exact: true });
+  await expect(reordered).toBeVisible();
+  await expect.poll(() => types[0].naming_template).toBe('{datum} {betreff}');
+  expect((await reordered.boundingBox()).y).toBeGreaterThan((await parts.boundingBox()).y + (await parts.boundingBox()).height);
+
+  await parts.getByRole('button', { name: 'Datum bearbeiten, Position 1' }).press('Alt+ArrowRight');
+  await expect(builder.getByText('Rechnung 2024-01-01', { exact: true })).toBeVisible();
+  await date.click();
+  await page.getByText('Nach links', { exact: true }).click();
+
+  await builder.getByRole('button', { name: 'Baustein hinzufügen' }).click();
+  await page.getByText('Korrespondent', { exact: true }).click();
+  await options.click();
+  await page.getByText('Unterstrich', { exact: true }).click();
+  await expect(builder.getByText('2024-01-01_Rechnung_Muster GmbH', { exact: true })).toBeVisible();
+  await builder.getByRole('button', { name: 'Korrespondent bearbeiten, Position 3' }).click();
+  await page.getByText('Entfernen', { exact: true }).click();
+  await expect.poll(() => types[0].naming_template).toBe('{datum}_{betreff}');
+  await page.screenshot({ path: testInfo.outputPath('document-type-filename-builder.png'), animations: 'disabled' });
+
+  await builder.getByRole('button', { name: 'Baustein hinzufügen' }).click();
+  const addMenu = page.getByRole('menu', { name: 'Baustein auswählen' });
+  await expect(addMenu.getByRole('menuitem', { name: /^Betreff/ })).toHaveCount(0);
+  await expect(addMenu.getByRole('menuitem', { name: /^Datum/ })).toHaveCount(0);
+  await expect(addMenu.getByRole('menuitem')).toHaveCount(6);
+  await page.keyboard.press('Escape');
+  await builder.getByRole('button', { name: 'Datum bearbeiten, Position 1' }).click();
+  await page.getByText('Entfernen', { exact: true }).click();
+  await builder.getByRole('button', { name: 'Baustein hinzufügen' }).click();
+  await expect(addMenu.getByRole('menuitem', { name: /^Datum/ })).toBeVisible();
+  await addMenu.getByRole('menuitem', { name: /^Jahr/ }).click();
+  await expect(builder.getByText('Rechnung_2024', { exact: true })).toBeVisible();
+  await expect.poll(() => types[0].naming_template).toBe('{betreff}_{jahr}');
+
+  await workspace.locator('[data-type-id="legacy"]').click();
+  await expect(builder.getByRole('textbox', { name: 'Dateinamen-Vorlage' })).toHaveValue(legacyTemplate);
+  await expect(builder.getByRole('status').filter({ hasText: 'keine Beispieldaten' })).toContainText('unbekannt');
+  expect(saved.at(-1).naming_template).toBe('{betreff}_{jahr}');
+  expect(types[1].naming_template).toBe(legacyTemplate);
+});
+
+test('duplicate filename fields can be repaired and cannot be saved through aliases or text editing', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const types = [
+    { id: 'invoice', name: 'Rechnung', area: 'finance', naming_template: '{betreff} {datum:dd.MM.yyyy} {subject}', usage_count: 1 },
+    { id: 'memo', name: 'Merkblatt', area: 'finance', naming_template: null, usage_count: 0 },
+  ];
+  const saved = [];
+  await prepareWorkspace(page, {
+    documentTypes: types,
+    mutateDocumentTypes: ({ route, request, path }) => {
+      const type = types.find(item => path.endsWith(`/${item.id}`));
+      const patch = request.postDataJSON();
+      saved.push({ id: type.id, ...patch });
+      Object.assign(type, patch);
+      return route.fulfill({ json: type });
+    },
+  });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  await workspace.locator('[data-type-id="invoice"]').click();
+  const builder = workspace.getByRole('group', { name: 'Dateiname', exact: true });
+  await expect(builder.getByRole('alert')).toContainText('Betreff');
+  expect(saved).toEqual([]);
+  await builder.getByRole('button', { name: 'Doppelte entfernen', exact: true }).click();
+  await expect.poll(() => types[0].naming_template).toBe('{betreff} {datum:dd.MM.yyyy}');
+  await expect(builder.getByRole('alert')).toHaveCount(0);
+
+  await builder.getByRole('button', { name: 'Optionen für den Dateinamen' }).click();
+  await page.getByText('Als Text bearbeiten', { exact: true }).click();
+  const template = builder.getByRole('textbox', { name: 'Dateinamen-Vorlage' });
+  await template.fill('{subject} {betreff}');
+  await expect(builder.getByRole('alert')).toContainText('Betreff');
+  await workspace.locator('[data-type-id="memo"]').click();
+  await expect(workspace.getByRole('heading', { name: 'Merkblatt', exact: true })).toBeVisible();
+  expect(saved).toHaveLength(1);
+  expect(types[0].naming_template).toBe('{betreff} {datum:dd.MM.yyyy}');
+  await workspace.locator('[data-type-id="invoice"]').click();
+  await builder.getByRole('button', { name: 'Optionen für den Dateinamen' }).click();
+  await page.getByText('Als Text bearbeiten', { exact: true }).click();
+  await expect(template).toHaveValue('{subject} {betreff}');
+  await page.screenshot({ path: testInfo.outputPath('document-type-filename-duplicates.png'), animations: 'disabled' });
+  await builder.getByRole('button', { name: 'Doppelte entfernen', exact: true }).click();
+  await expect.poll(() => types[0].naming_template).toBe('{subject}');
+  await expect(template).toHaveValue('{subject}');
+  expect(saved).toHaveLength(2);
+  expect(saved.every(patch => patch.id === 'invoice')).toBe(true);
+
+  await builder.getByRole('button', { name: 'Optionen für den Dateinamen' }).click();
+  await page.getByText('Bausteine verwenden', { exact: true }).click();
+  await builder.getByRole('button', { name: 'Baustein hinzufügen' }).click();
+  const addMenu = page.getByRole('menu', { name: 'Baustein auswählen' });
+  await expect(addMenu.getByRole('menuitem', { name: /^Betreff/ })).toHaveCount(0);
+  for (const [index, label] of ['Datum', 'Korrespondent', 'Dokumenttyp', 'Jahr', 'Monat', 'Betrag', 'Absender'].entries()) {
+    if (index) await builder.getByRole('button', { name: 'Baustein hinzufügen' }).click();
+    await addMenu.getByRole('menuitem', { name: new RegExp(`^${label}`) }).click();
+    await expect(page.locator('[role="menu"][aria-label="Baustein auswählen"]')).toHaveCount(0);
+  }
+  await expect(builder.getByRole('button', { name: 'Baustein hinzufügen' })).toHaveCount(0);
+  await expect(builder.getByRole('button', { name: 'Absender bearbeiten, Position 8' })).toBeFocused();
+});
+
+test('document types can be created with retry and deleted together from the directory', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 430, height: 820 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const documentTypes = [{ id: 'memo', name: 'Merkblatt', area: 'finance', usage_count: 0 }];
+  const deletes = [];
+  const creates = [];
+  let releaseCreate;
+  await prepareWorkspace(page, {
+    documentTypes,
+    mutateDocumentTypes: async ({ route, request, path }) => {
+      if (request.method() === 'POST') {
+        const payload = request.postDataJSON();
+        creates.push(payload);
+        if (creates.length === 1) {
+          await new Promise(resolve => { releaseCreate = resolve; });
+          return route.fulfill({ status: 503, json: { error: { message: 'Vorübergehend nicht verfügbar' } } });
+        }
+        const created = { id: 'created', ...payload, area: 'other', naming_template: null, usage_count: 0 };
+        documentTypes.push(created);
+        return route.fulfill({ status: 201, json: created });
+      }
+      const id = path.split('/').at(-1);
+      deletes.push(id);
+      documentTypes.splice(documentTypes.findIndex(type => type.id === id), 1);
+      return route.fulfill({ json: { ok: true } });
+    },
+  });
+
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  await workspace.getByRole('button', { name: 'Alle Bereiche' }).click();
+  await page.getByText('Sonstiges', { exact: true }).click();
+  await expect(workspace.locator('[data-type-id="memo"]')).toHaveCount(0);
+  await workspace.getByRole('textbox', { name: 'Dokumenttypen durchsuchen' }).fill('Neue Bescheinigung');
+  await workspace.getByRole('button', { name: 'Neuer Dokumenttyp' }).click();
+  const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Dokumenttyp erstellen', exact: true }) });
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true });
+  await expect(name).toHaveValue('Neue Bescheinigung');
+  const create = dialog.getByRole('button', { name: 'Erstellen' });
+  await create.click();
+  await expect(name).toHaveAttribute('readonly', '');
+  await name.press('Enter');
+  expect(creates).toEqual([{ name: 'Neue Bescheinigung' }]);
+  releaseCreate();
+  await expect(create).toBeEnabled();
+  await expect(name).toHaveValue('Neue Bescheinigung');
+  await create.click();
+  await expect(workspace.getByRole('heading', { name: 'Neue Bescheinigung', exact: true })).toBeVisible();
+  const documentsSection = workspace.getByRole('region', { name: 'Dokumente', exact: true });
+  const emptyDocuments = documentsSection.locator('.pm-inline-empty-state');
+  await expect(emptyDocuments).toHaveText('Keine Dokumente zugeordnet');
+  await expect(emptyDocuments.locator('.pm-inline-empty-state__badge svg')).toBeVisible();
+  const profile = workspace.getByRole('region', { name: 'Dateiname', exact: true });
+  const profileHeader = workspace.locator('.document-types__profile-header');
+  const areaButton = profileHeader.getByRole('button', { name: 'Bereich ändern: Sonstiges', exact: true });
+  await expect(areaButton).toBeVisible();
+  await areaButton.press('Enter');
+  await expect(page.getByRole('menuitemradio', { name: 'Sonstiges', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(areaButton).toBeFocused();
+  await expect(profile.getByText('Keine Vorlage gesetzt.', { exact: true })).toHaveCount(0);
+  expect(await profile.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  const recognitionHint = workspace.getByRole('button', { name: 'Erkennungshinweis hinzufügen', exact: true });
+  await recognitionHint.scrollIntoViewIfNeeded();
+  await expect(recognitionHint).toBeInViewport();
+  const retention = workspace.getByRole('region', { name: 'Aufbewahrung', exact: true });
+  await retention.scrollIntoViewIfNeeded();
+  await expect(retention).toBeInViewport();
+  await expect(retention.getByText('Keine Regel hinterlegt', { exact: true })).toBeVisible();
+  await expect(retention.locator('.type-retention__icon svg')).toBeVisible();
+  expect(await retention.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('document-type-edit-mobile.png'), animations: 'disabled' });
+
+  await workspace.getByRole('button', { name: 'Dokumenttypen', exact: true }).click();
+  await workspace.getByRole('button', { name: 'Auswählen', exact: true }).click();
+  await workspace.getByRole('button', { name: 'Alle auswählen', exact: true }).click();
+  const batch = workspace.getByRole('toolbar', { name: 'Batch-Aktionen' });
+  await expect(batch).toContainText('2 Dokumenttypen ausgewählt');
+  await batch.getByRole('button', { name: 'Löschen', exact: true }).click();
+  await page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Dokumenttypen löschen?', exact: true }) }).getByRole('button', { name: 'Dokumenttypen löschen' }).click();
+  await expect(workspace.locator('[data-type-id="memo"], [data-type-id="created"]')).toHaveCount(0);
+  const formerType = workspace.getByRole('region', { name: 'Typnamen außerhalb des Verzeichnisses' }).getByRole('button', { name: /^Beleg/ });
+  await formerType.click();
+  const noTargets = workspace.getByRole('region', { name: 'Dokumente mit Typ „Beleg“' }).locator('.pm-inline-empty-state');
+  await expect(noTargets).toHaveText('Lege im Verzeichnis zuerst einen aktiven Dokumenttyp an.');
+  await expect(noTargets.locator('.pm-inline-empty-state__badge svg')).toBeVisible();
+  await workspace.getByRole('button', { name: 'Dokumenttypen', exact: true }).click();
+  await workspace.getByRole('textbox', { name: 'Dokumenttypen durchsuchen' }).fill('Unbekannter Suchbegriff');
+  await expect(workspace.getByRole('status').filter({ hasText: 'Noch keine Dokumenttypen' }))
+    .toContainText('Lege über das Plus einen Dokumenttyp an.');
+  expect(deletes).toEqual(['memo', 'created']);
+});
+
+test('document types workspace assigns individual and grouped documents and refreshes the counts', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const errors = collectApplicationErrors(page);
+  const assignments = [];
+  const types = [
+    { id: 'invoice', name: 'Rechnung', area: 'finance', usage_count: 1 },
+    { id: 'old', name: 'Archivtyp', area: null, usage_count: 1, is_active: false },
+    { id: 'cert', name: 'Bescheinigung', area: null, usage_count: 52 },
+    { id: 'receipt', name: 'Beleg', area: null, usage_count: 1 },
+  ];
+  const fixture = await prepareWorkspace(page, {
+    documentTypes: types,
+    includeUntyped: true,
+    showFilenameSuffix: false,
+    extraDocuments: [
+      { display_name: 'Ein weiterer Beleg ohne Typ', document_type: '  ' },
+      { display_name: 'Alter Reisekostenbeleg', document_type: 'Altbeleg' },
+      { display_name: 'Alte Abrechnung', document_type: ' altbeleg ' },
+      { display_name: 'Archiviertes Schreiben', document_type: 'Archivtyp' },
+    ],
+    mutateDocumentTypes: async ({ route, request, path, documents }) => {
+      if (path !== '/api/document-types/assign') return route.fulfill({ status: 404, json: {} });
+      const payload = request.postDataJSON();
+      assignments.push(payload);
+      if (assignments.length === 1) return route.fulfill({ status: 409, json: { error: { message: 'Zuordnung momentan nicht möglich.' } } });
+      const target = types.find(type => type.id === payload.target_id);
+      for (const doc of documents.filter(item => payload.document_ids.includes(item.id))) doc.document_type = target.name;
+      for (const type of types) type.usage_count = documents.filter(doc => doc.document_type === type.name).length;
+      return route.fulfill({ json: { ok: true } });
+    },
+  });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  const untyped = workspace.getByRole('button', { name: /^Ohne Dokumenttyp/ });
+  const legacy = workspace.getByRole('region', { name: 'Typnamen außerhalb des Verzeichnisses' });
+  await expect(legacy.getByRole('button')).toHaveCount(1);
+  await expect(legacy.getByRole('button', { name: /^Altbeleg/i })).toContainText('2');
+  await expect(workspace.getByRole('button', { name: /^Archivtyp/ })).toBeVisible();
+  await expect(untyped).toContainText('2');
+  await expect(untyped.locator('.corr-inbox__subtitle')).toHaveText('Dokumente zum Zuordnen');
+  await expect(untyped.locator('.corr-inbox__count')).toHaveText('2');
+  const baseColor = await untyped.evaluate(row => getComputedStyle(row).backgroundColor);
+  const reviewDocument = '10000000-0000-4000-8000-000000000055';
+  await page.route(`**/api/documents/${reviewDocument}/file?*`, route =>
+    route.fulfill({ contentType: 'application/pdf', body: syntheticDocumentPdf() }));
+  await untyped.press('Enter');
+  const assignment = workspace.getByRole('region', { name: 'Dokumente ohne Dokumenttyp', exact: true });
+  const title = assignment.getByRole('heading', { name: 'Ohne Dokumenttyp', exact: true });
+  await expect(title).toBeFocused();
+  await expect(untyped).toHaveAttribute('aria-pressed', 'true');
+  expect(await untyped.evaluate(row => getComputedStyle(row).backgroundColor)).not.toBe(baseColor);
+  await expect(assignment.getByText('2 Dokumente · zuordnen', { exact: true })).toBeVisible();
+  expect((await assignment.boundingBox()).x).toBeGreaterThan((await untyped.boundingBox()).x);
+  const card = assignment.getByRole('listitem', { name: 'Dokument ohne Typ', exact: true });
+  await expect(card.locator('.assign-card__meta')).toContainText('Stadtwerke Leipzig');
+  const thumbnail = card.getByRole('button', { name: 'Dokument ohne Typ groß anzeigen' });
+  await thumbnail.click();
+  const preview = workspace.getByRole('region', { name: 'Vorschau: Dokument ohne Typ' });
+  await expect(preview.locator('.pdf-preview__page')).toHaveCount(2);
+  await expect(untyped).toBeVisible();
+  await preview.getByRole('button', { name: 'Vorschau schließen' }).click();
+  await expect(thumbnail).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('document-type-assignment.png'), animations: 'disabled' });
+
+  const target = card.getByRole('combobox', { name: 'Dokumenttyp', exact: true });
+  async function expectFieldCentered(content) {
+    const field = await card.locator('.type-assignment__field').boundingBox();
+    const text = await content.boundingBox();
+    const arrow = await card.locator('.v-autocomplete__menu-icon').boundingBox();
+    const center = ({ y, height }) => y + height / 2;
+    expect(Math.abs(center(text) - center(field))).toBeLessThanOrEqual(1);
+    expect(Math.abs(center(arrow) - center(field))).toBeLessThanOrEqual(1);
+  }
+  await expectFieldCentered(target);
+  await target.fill('Rechnung');
+  await expectFieldCentered(target);
+  await page.getByRole('option', { name: 'Rechnung', exact: true }).click();
+  const submit = card.getByRole('button', { name: 'Zuordnen', exact: true });
+  await submit.focus();
+  await expectFieldCentered(card.locator('.v-autocomplete__selection'));
+  await submit.click();
+  await expect(assignment.getByRole('alert')).toContainText('Zuordnung momentan nicht möglich');
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(assignment.getByRole('status').filter({ hasText: '1 Dokument zugeordnet.' })).toHaveText('1 Dokument zugeordnet.');
+  await expect(card).toHaveCount(0);
+  await expect(untyped.locator('.corr-inbox__count')).toHaveText('1');
+  await expect(workspace.locator('[data-type-id="invoice"]')).toContainText('2');
+  expect(assignments[0]).toEqual(assignments[1]);
+  expect(assignments[1]).toMatchObject({ source_document_type: null, target_id: 'invoice' });
+  expect(fixture.requests.some(query => query.without_document_type === 'true')).toBe(true);
+
+  await legacy.getByRole('button', { name: /^Altbeleg/i }).click();
+  const legacyAssignment = workspace.getByRole('region', { name: /Dokumente mit Typ „Altbeleg“/i });
+  await expect(legacyAssignment.getByRole('listitem')).toHaveCount(2);
+  await legacyAssignment.getByRole('button', { name: 'Mehrere Dokumente zuordnen' }).click();
+  const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Mehrere Dokumente zuordnen', exact: true }) });
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(2);
+  const bulkTarget = dialog.getByRole('combobox', { name: 'Gemeinsamer Dokumenttyp' });
+  await bulkTarget.fill('Rechnung');
+  await page.getByRole('option', { name: 'Rechnung', exact: true }).click();
+  await dialog.getByRole('button', { name: '2 Dokumente zuordnen', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const completedReview = legacyAssignment.getByRole('status').filter({ hasText: 'Keine offenen Zuordnungen.' });
+  await expect(completedReview).toBeVisible();
+  await expect(completedReview).toContainText('Neue Fälle erscheinen hier automatisch.');
+  await expect(legacy).toHaveCount(0);
+  await expect(workspace.locator('[data-type-id="invoice"]')).toContainText('4');
+  expect(assignments[2].source_document_type.toLowerCase()).toBe('altbeleg');
+  expect(assignments[2].document_ids).toHaveLength(2);
+  await page.setViewportSize({ width: 430, height: 810 });
+  await workspace.getByRole('button', { name: 'Dokumenttypen', exact: true }).click();
+  await untyped.click();
+  await expect(assignment.getByRole('listitem')).toHaveCount(1);
+  expect(await assignment.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('document-type-assignment-mobile.png'), animations: 'disabled' });
+  expect(errors).toEqual([]);
+});
+
+test('document type names edit inline and assigned types must be unlinked before deletion', async ({ page }) => {
+  const documentTypes = [{ id: 'invoice', name: 'Rechnung', area: 'finance', usage_count: 1 }];
+  const mutations = [];
+  let failUnlink = true;
+  await prepareWorkspace(page, {
+    documentTypes,
+    mutateDocumentTypes: async ({ route, request, path, documents }) => {
+      const method = request.method();
+      mutations.push(method === 'PATCH' ? request.postDataJSON() : `${method} ${path}`);
+      const target = documentTypes[0];
+      const assigned = documents.filter(doc => doc.document_type === target.name);
+      if (method === 'PATCH') {
+        target.name = request.postDataJSON().name;
+        assigned.forEach(doc => { doc.document_type = target.name; });
+        return route.fulfill({ json: target });
+      }
+      if (method === 'POST') {
+        if (failUnlink) {
+          failUnlink = false;
+          return route.fulfill({ status: 503, json: { error: { message: 'Vorübergehend nicht verfügbar.' } } });
+        }
+        assigned.forEach(doc => { doc.document_type = null; });
+        target.usage_count = 0;
+        return route.fulfill({ json: { ok: true, count: assigned.length } });
+      }
+      documentTypes.length = 0;
+      return route.fulfill({ json: { ok: true } });
+    },
+  });
+  await page.locator('.sidebar-item--document-types').click();
+  const workspace = page.locator('.panel-document-types');
+  await workspace.locator('[data-type-id="invoice"]').click();
+  const heading = name => workspace.getByRole('heading', { name, exact: true });
+  const rename = workspace.getByRole('textbox', { name: 'Name des Dokumenttyps' });
+  await heading('Rechnung').getByRole('button').click();
+  await expect(rename).toBeFocused();
+  await expect(rename).toHaveValue('Rechnung');
+  expect(await rename.evaluate(input => input.selectionEnd - input.selectionStart)).toBe('Rechnung'.length);
+  await rename.fill('Abgebrochen');
+  await rename.press('Escape');
+  await expect(heading('Rechnung').getByRole('button')).toBeFocused();
+  expect(mutations).toEqual([]);
+
+  await heading('Rechnung').getByRole('button').click();
+  await rename.fill('Zahlungsbeleg');
+  await rename.press('Tab');
+  await expect(heading('Zahlungsbeleg')).toBeVisible();
+  await expect(workspace.getByRole('list', { name: 'Dokumente vom Typ Zahlungsbeleg' }).getByRole('listitem')).toHaveCount(1);
+  expect(mutations).toEqual([{ name: 'Zahlungsbeleg' }]);
+
+  await workspace.getByRole('button', { name: 'Auswählen', exact: true }).click();
+  await workspace.getByRole('button', { name: 'Alle auswählen', exact: true }).click();
+  const batch = workspace.getByRole('toolbar', { name: 'Batch-Aktionen' });
+  await expect(batch.getByRole('button', { name: 'Löschen', exact: true })).toBeDisabled();
+
+  const unlink = workspace.getByRole('button', { name: 'Zuordnung lösen', exact: true });
+  await unlink.click();
+  const unlinkDialog = page.getByRole('dialog', { name: 'Dokumentzuordnungen lösen?' });
+  await expect(unlinkDialog).toContainText('Die Dokumente bleiben erhalten.');
+  await unlinkDialog.getByRole('button', { name: 'Abbrechen' }).click();
+  await expect(unlink).toBeFocused();
+  expect(mutations).toHaveLength(1);
+  await unlink.click();
+  const confirmUnlink = unlinkDialog.getByRole('button', { name: 'Zuordnungen lösen' });
+  await confirmUnlink.click();
+  await expect(unlinkDialog.getByRole('alert')).toHaveText('Vorübergehend nicht verfügbar.');
+  await confirmUnlink.click();
+  await expect(unlinkDialog).toBeHidden();
+  const deleteButton = workspace.locator('.document-types__profile-header').getByRole('button', { name: 'Löschen', exact: true });
+  await expect(deleteButton).toBeFocused();
+  await expect(workspace.getByText('Keine Dokumente zugeordnet')).toBeVisible();
+  await deleteButton.click();
+  const deleteDialog = page.getByRole('dialog', { name: 'Dokumenttyp löschen?' });
+  await expect(deleteDialog).toContainText('„Zahlungsbeleg“ wird dauerhaft gelöscht.');
+  await deleteDialog.getByRole('button', { name: 'Löschen', exact: true }).click();
+  await expect(deleteDialog).toBeHidden();
+  await expect(workspace.getByRole('status', { name: /^Kein Dokumenttyp ausgewählt/ })).toBeVisible();
+  await expect(workspace.getByRole('textbox', { name: 'Dokumenttypen durchsuchen' })).toBeFocused();
+  await workspace.getByRole('button', { name: 'Ohne Dokumenttyp' }).click();
+  await expect(workspace.getByRole('listitem', { name: /Jahresabrechnung Strom/ })).toBeVisible();
+  expect(mutations).toEqual([
+    { name: 'Zahlungsbeleg' },
+    'POST /api/document-types/invoice/unlink-documents',
+    'POST /api/document-types/invoice/unlink-documents',
+    'DELETE /api/document-types/invoice',
+  ]);
+});
 
 test('document type view has complete counts, pagination, animated groups and correspondent metadata', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -355,6 +1455,62 @@ test('opening a document keeps its visible tags and their order stable', async (
   await expect(tags).toHaveText(initialTags);
 });
 
+for (const { directory, headingSelector, rowSelector, workspaceOptions, expectedDelays } of [
+  {
+    directory: 'correspondents',
+    headingSelector: '.corr-section__head',
+    rowSelector: '.corr-row',
+    workspaceOptions: {
+      correspondents: [
+        { id: 'collection', name: 'Sportvereine', kind: 'collection' },
+        { id: clubId, name: 'Kieler Männer-Turnverein', kind: 'organization' },
+        { id: 'person', name: 'Alex Bauer', kind: 'person' },
+        { id: 'untyped', name: 'Stadtverwaltung', kind: null },
+      ],
+    },
+    expectedDelays: [0, 44, 88, 132, 176, 220, 264, 308],
+  },
+  {
+    directory: 'document-types',
+    headingSelector: '.document-types__group-title',
+    rowSelector: '.document-types__row',
+    workspaceOptions: {
+      documentTypes: [
+        { id: 'receipt', name: 'Beleg', area: 'finance', usage_count: 1 },
+        { id: 'invoice', name: 'Rechnung', area: 'finance', usage_count: 1 },
+        { id: 'proof', name: 'Bescheinigung', area: null, usage_count: 52 },
+      ],
+    },
+    expectedDelays: [0, 44, 88, 132, 176],
+  },
+]) {
+  test(`the ${directory} directory reveals group headings and dividers before their entries`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await prepareWorkspace(page, workspaceOptions);
+
+    const [animationTimings] = await Promise.all([
+      page.waitForFunction(({ selector, count }) => {
+        const items = [...document.querySelectorAll(selector)];
+        if (items.length !== count) return false;
+        const timings = items.map(item => {
+          const fade = item.getAnimations().find(animation => animation.effect.getKeyframes().at(-1).opacity === '1');
+          const timing = fade?.effect.getTiming();
+          return timing ? { delay: timing.delay, duration: timing.duration } : null;
+        });
+        return timings.some(Boolean) && timings;
+      }, { selector: `${headingSelector}, ${rowSelector}`, count: expectedDelays.length }),
+      page.locator(`.sidebar-item--${directory}`).click(),
+    ]);
+    expect(await animationTimings.jsonValue()).toEqual(expectedDelays.map(delay => ({ delay, duration: 400 })));
+
+    const headings = page.locator(headingSelector);
+    await expect(headings.first()).toHaveCSS('border-top-width', '0px');
+    await expect(headings.nth(1)).toHaveCSS('border-top-width', '1px');
+    await expect(headings.nth(1).locator('..')).toHaveCSS('border-top-width', '0px');
+  });
+}
+
 test('the document search shows and clears the exact filter opened from a correspondent profile', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -413,12 +1569,12 @@ test('the document search shows and clears the exact filter opened from a corres
 
 test('profile documents scroll horizontally, load the next page and open in the document preview', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const { requests, utility } = await prepareWorkspace(page);
+  const { requests, utility } = await prepareWorkspace(page, { showFilenameSuffix: false });
   await page.route(`**/api/documents/${utility.id}/file?*`, route => route.fulfill({
     contentType: 'application/pdf',
     body: syntheticDocumentPdf(),
   }));
-  Object.assign(utility, { amount: '42.00', currency: 'EUR' });
+  Object.assign(utility, { amount: '42.00', currency: 'EUR', display_name: 'Jahresabrechnung Strom.PDF' });
   const correspondents = [
     { id: clubId, name: 'Kieler Männer-Turnverein', kind: 'organization', usage_count: 52 },
     { id: utilityId, name: 'Stadtwerke Leipzig', kind: 'organization', usage_count: 1 },
@@ -485,8 +1641,18 @@ test('profile documents scroll horizontally, load the next page and open in the 
   const tileButton = grid.getByRole('button', { name: 'Jahresabrechnung Strom groß anzeigen' });
   await expect(tileButton).toHaveCSS('cursor', 'zoom-in');
   await tileButton.click();
-  const overlay = page.getByRole('region', { name: 'Vorschau: Jahresabrechnung Strom' });
+  const overlay = page.getByRole('region', { name: 'Vorschau: Jahresabrechnung Strom', exact: true });
   await expect(overlay).toBeVisible();
+  await page.evaluate(async () => {
+    const { useSettingsStore } = await import('/src/stores/settings.js');
+    useSettingsStore().setDraftPatch({ ui: { showFilenameSuffix: true } });
+  });
+  await expect(page.getByRole('region', { name: 'Vorschau: Jahresabrechnung Strom.PDF', exact: true })).toBeVisible();
+  await expect(grid.getByRole('button', { name: 'Jahresabrechnung Strom.PDF groß anzeigen', exact: true })).toBeVisible();
+  await page.evaluate(async () => {
+    const { useSettingsStore } = await import('/src/stores/settings.js');
+    useSettingsStore().setDraftPatch({ ui: { showFilenameSuffix: false } });
+  });
   const pages = overlay.locator('.pdf-preview__pages');
   await expect(pages.locator('.pdf-preview__page')).toHaveCount(2);
   await expect(pages).toBeVisible();
@@ -1404,12 +2570,26 @@ test('cleanup fills in short names and deletes empty entries', async ({ page }) 
 
   const shortNames = dialog.getByRole('list', { name: 'Kurznamen nachtragen' });
   await expect(shortNames.getByRole('checkbox', { name: 'Kurzname Vodafone für Vodafone GmbH' })).toBeChecked();
+  const shortCheckbox = shortNames.getByRole('checkbox');
+  await shortCheckbox.uncheck();
+  await expect(shortCheckbox).not.toBeChecked();
+  await expect(dialog.getByRole('button', { name: '0 Kurznamen übernehmen' })).toBeDisabled();
+  await shortCheckbox.focus();
+  await page.keyboard.press('Space');
+  await expect(shortCheckbox).toBeChecked();
   await dialog.getByRole('button', { name: '1 Kurzname übernehmen' }).click();
   await expect.poll(() => patches).toEqual([[utilityId, { short_name: 'Vodafone' }]]);
   await expect(shortNames).toHaveCount(0);
 
   const empties = dialog.getByRole('list', { name: 'Ohne Dokumente' });
   await expect(empties.getByRole('checkbox')).toHaveCount(2);
+  const emptyCheckbox = empties.getByRole('checkbox', { name: 'Alte Hausverwaltung löschen', exact: true });
+  await emptyCheckbox.check();
+  await expect(emptyCheckbox).toBeChecked();
+  await dialog.getByRole('button', { name: '1 Eintrag löschen …' }).click();
+  await empties.getByText('Alte Hausverwaltung', { exact: true }).click();
+  await expect(emptyCheckbox).not.toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Löschen …', exact: true })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Alle auswählen', exact: true }).click();
   await dialog.getByRole('button', { name: '2 Einträge löschen …' }).click();
   expect(deletes).toEqual([]);

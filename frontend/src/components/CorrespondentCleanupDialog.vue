@@ -21,17 +21,19 @@
         <h3 id="corr-cleanup-short">Kurznamen nachtragen <span class="corr-cleanup__count">{{ shortNames.length }}</span></h3>
         <p class="corr-cleanup__hint">Ohne Rechtsform – so erscheinen sie in Listen, Titeln und Dateinamen.</p>
         <ul class="corr-cleanup__list" aria-label="Kurznamen nachtragen">
-          <li v-for="entry in shortNames" :key="entry.id" class="corr-cleanup__row">
-            <v-checkbox-btn
-              :model-value="pickedShortNames.has(entry.id)"
-              :disabled="busy"
-              density="compact"
-              :aria-label="`Kurzname ${entry.suggestion} für ${entry.name}`"
-              @update:model-value="toggle(pickedShortNames, entry.id, $event)"
-            />
-            <span class="corr-cleanup__text">
-              <span class="corr-cleanup__name">{{ entry.name }} <span class="corr-cleanup__arrow" aria-hidden="true">→</span> <strong>{{ entry.suggestion }}</strong></span>
-            </span>
+          <li v-for="entry in shortNames" :key="entry.id">
+            <label class="corr-cleanup__row">
+              <v-checkbox-btn
+                :model-value="pickedShortNames.has(entry.id)"
+                :disabled="busy"
+                density="compact"
+                :aria-label="`Kurzname ${entry.suggestion} für ${entry.name}`"
+                @update:model-value="toggle(pickedShortNames, entry.id, $event)"
+              />
+              <span class="corr-cleanup__text">
+                <span class="corr-cleanup__name">{{ entry.name }} <span class="corr-cleanup__arrow" aria-hidden="true">→</span> <strong>{{ entry.suggestion }}</strong></span>
+              </span>
+            </label>
           </li>
         </ul>
         <div class="corr-cleanup__actions">
@@ -45,18 +47,20 @@
         <h3 id="corr-cleanup-empty">Ohne Dokumente <span class="corr-cleanup__count">{{ empties.length }}</span></h3>
         <p class="corr-cleanup__hint">Einträge ohne Dokumente und ohne zugeordnete Personen oder Mitglieder.</p>
         <ul class="corr-cleanup__list" aria-label="Ohne Dokumente">
-          <li v-for="entry in empties" :key="entry.id" class="corr-cleanup__row">
-            <v-checkbox-btn
-              :model-value="pickedEmpties.has(entry.id)"
-              :disabled="busy"
-              density="compact"
-              :aria-label="`${correspondentDisplayName(entry)} löschen`"
-              @update:model-value="toggle(pickedEmpties, entry.id, $event)"
-            />
-            <span class="corr-cleanup__text">
-              <span class="corr-cleanup__name">{{ correspondentDisplayName(entry) }}</span>
-              <span class="corr-cleanup__meta">{{ kindLabel(entry.kind) }}<template v-if="entry.aliases?.length"> · {{ countLabel(entry.aliases.length, 'Alias', 'Aliase') }}</template></span>
-            </span>
+          <li v-for="entry in empties" :key="entry.id">
+            <label class="corr-cleanup__row">
+              <v-checkbox-btn
+                :model-value="pickedEmpties.has(entry.id)"
+                :disabled="busy"
+                density="compact"
+                :aria-label="`${correspondentDisplayName(entry)} löschen`"
+                @update:model-value="toggle(pickedEmpties, entry.id, $event)"
+              />
+              <span class="corr-cleanup__text">
+                <span class="corr-cleanup__name">{{ correspondentDisplayName(entry) }}</span>
+                <span class="corr-cleanup__meta">{{ kindLabel(entry.kind) }}<template v-if="entry.aliases?.length"> · {{ countLabel(entry.aliases.length, 'Alias', 'Aliase') }}</template></span>
+              </span>
+            </label>
           </li>
         </ul>
         <div class="corr-cleanup__actions">
@@ -113,12 +117,11 @@ watch(() => props.modelValue, open => {
 const countLabel = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const kindLabel = kind => correspondentKindLabel(kind);
 
-function toggle(set, id, on) {
-  const next = new Set(set.value);
-  if (on) next.add(id);
-  else next.delete(id);
-  set.value = next;
-  if (set === pickedEmpties) confirmDelete.value = false;
+// Template arguments are unwrapped refs, so this receives the reactive Set.
+function toggle(selection, id, on) {
+  if (on) selection.add(id);
+  else selection.delete(id);
+  if (selection === pickedEmpties.value) confirmDelete.value = false;
 }
 
 function pickAllEmpties(on) {
@@ -190,9 +193,9 @@ function close(open = false) {
   border-radius: 10px;
   list-style: none;
 }
-.corr-cleanup__row { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px 4px 6px; }
+.corr-cleanup__row { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px 4px 6px; cursor: pointer; }
 .corr-cleanup__row :deep(.v-selection-control) { flex: none; }
-.corr-cleanup__row + .corr-cleanup__row { border-top: 1px solid rgba(var(--v-theme-on-surface), .08); }
+.corr-cleanup__list > li + li { border-top: 1px solid rgba(var(--v-theme-on-surface), .08); }
 .corr-cleanup__text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; padding-inline-start: 6px; line-height: 1.3; }
 .corr-cleanup__name { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
 .corr-cleanup__arrow { color: rgb(var(--v-theme-on-surface-variant)); }

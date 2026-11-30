@@ -60,7 +60,7 @@ def update_category(
     "/{category_id}",
     response_model=OkResponse,
     summary="Delete a category",
-    responses={404: {"model": ErrorResponse}},
+    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
 )
 def delete_category(category_id: uuid.UUID, db: Session = Depends(get_db, scope="function"), user: User = Depends(get_current_user)) -> OkResponse:
     service = CategoryService(db, user.id)

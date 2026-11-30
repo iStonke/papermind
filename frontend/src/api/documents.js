@@ -1,8 +1,8 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, authedUrl, getBaseUrl } from './client.js';
 
 /** GET /api/documents?{queryString} */
-export const listDocuments = (queryString) =>
-  apiGet(`/api/documents?${queryString}`);
+export const listDocuments = (queryString, options) =>
+  apiGet(`/api/documents?${queryString}`, options);
 
 /** GET /api/smart-folders/{folderId}/documents?{queryString} */
 export const listSmartFolderDocuments = (folderId, queryString) =>

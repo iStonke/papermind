@@ -69,10 +69,11 @@ function reveal(el, state) {
   state.armed = false;
   state.resize.disconnect();
   state.intersection.disconnect();
+  const speed = state.options.speed ?? 1;
   visible.forEach((item, index) => {
-    const delay = index * LIST_REVEAL_STEP;
-    const fade = item.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LIST_REVEAL_DURATION, delay, easing: 'ease-in-out', fill: 'backwards' });
-    const move = item.animate([{ transform: 'translateY(7px)' }, { transform: 'translateY(0)' }], { duration: 360, delay, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' });
+    const delay = index * LIST_REVEAL_STEP / speed;
+    const fade = item.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LIST_REVEAL_DURATION / speed, delay, easing: 'ease-in-out', fill: 'backwards' });
+    const move = item.animate([{ transform: 'translateY(7px)' }, { transform: 'translateY(0)' }], { duration: 360 / speed, delay, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' });
     state.animations.push(fade, move);
   });
   // Install the fades before releasing their initial-frame masks, in one task.

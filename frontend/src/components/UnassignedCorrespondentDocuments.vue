@@ -169,6 +169,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { correspondentDisplayName } from '../utils/correspondentHierarchy.js';
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import ConfirmDialog from './ConfirmDialog.vue';
@@ -262,8 +263,10 @@ const subtitle = computed(() => {
   return `${count === 1 ? '1 Dokument' : `${count} Dokumente`} · ${texts.value.task}`;
 });
 
+const { formatTitle } = useDocumentTitles();
+
 function titleOf(item) {
-  return item.title || item.original_filename || 'Ohne Titel';
+  return formatTitle(item, 'Ohne Titel');
 }
 
 // ── Genannte Mitglieder (Sammlungsmodus): für Karten und Sammelaktion ──
@@ -594,55 +597,7 @@ defineExpose({ focusTitle: () => titleRef.value?.focus() });
 </script>
 
 <style scoped>
-.assign { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.assign__head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  box-sizing: border-box;
-  min-height: calc(57px + var(--notes-meta-row-height, 36px));
-  padding: 10px clamp(18px, 3vw, 40px);
-  border-bottom: 1px solid var(--pm-divider);
-  background: var(--pm-app-surface);
-}
-.assign__icon {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--pm-warning) 12%, transparent);
-  color: var(--pm-warning);
-}
-.assign__heading { flex: 1; min-width: 0; }
-.assign__head-actions { display: flex; flex: none; align-items: center; gap: 10px; }
-.assign__action { position: relative; display: inline-flex; }
-.assign__head-btn.v-btn { border-color: var(--pm-divider); color: var(--pm-muted); }
 .assign__head-btn.v-btn.is-active { border-color: var(--pm-accent); color: var(--pm-accent-text); }
-/* Zahl an der Ecke des Buttons, wie eine Plakette. */
-.assign__badge {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border: 2px solid var(--pm-app-surface);
-  border-radius: 999px;
-  background: var(--pm-muted);
-  color: var(--pm-app-surface);
-  font-size: 0.66rem;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-}
-.assign__badge--accent { background: var(--pm-accent); color: var(--pm-accent-contrast, #fff); }
-.assign__bulk-list { display: grid; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 0.86rem; }
 .assign__bulk-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .assign__bulk-list .v-icon { flex: none; color: var(--pm-muted); }
 .assign__bulk-guess {
@@ -656,50 +611,10 @@ defineExpose({ focusTitle: () => titleRef.value?.focus() });
 .assign__bulk-doc { min-width: 0; overflow: hidden; color: var(--pm-muted); text-overflow: ellipsis; white-space: nowrap; }
 .assign__bulk-target { flex: none; max-width: 50%; overflow: hidden; color: var(--pm-text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .assign__bulk-more { color: var(--pm-muted); }
-.assign__title { margin: 0; font-size: 1.5rem; font-weight: 700; line-height: 1.2; outline: none; }
-.assign__subtitle { margin: 4px 0 0; color: var(--pm-muted); font-size: 0.86rem; }
-.assign__scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 22px clamp(16px, 3vw, 40px) 40px;
-  container-type: inline-size;
-}
-.assign__list { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.assign__state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; color: var(--pm-muted); font-size: 0.86rem; }
-.assign__link {
-  min-height: 32px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: var(--pm-accent-text);
-  font: inherit;
-  font-size: 0.82rem;
-  cursor: pointer;
-}
-.assign__link:hover:not(:disabled) { text-decoration: underline; }
-.assign__link:disabled { opacity: .55; cursor: default; }
-.assign__link:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 1px; }
-
 /* Einklappen beim Erledigen per JS (onCardLeave); verschobene Karten gleiten nach. */
 .assign-card-move { transition: transform 240ms cubic-bezier(.22, 1, .36, 1); }
 :global(.pm-no-animations .assign-card-move) { transition: none; }
 
-.assign__head { position: relative; }
-.assign__progress {
-  position: absolute;
-  inset: auto 0 -1px 0;
-  height: 2px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--pm-accent) 14%, transparent);
-}
-.assign__progress-fill {
-  display: block;
-  height: 100%;
-  background: var(--pm-accent);
-  transform-origin: left center;
-  transition: transform 520ms cubic-bezier(.22, 1, .36, 1);
-}
 .assign__subtitle > span { display: inline-block; }
 .assign-tick-enter-active, .assign-tick-leave-active { transition: opacity 160ms ease, transform 200ms cubic-bezier(.22, 1, .36, 1); }
 .assign-tick-enter-from { opacity: 0; transform: translateY(6px); }
@@ -738,3 +653,4 @@ defineExpose({ focusTitle: () => titleRef.value?.focus() });
 }
 @media (pointer: coarse) { .assign__link { min-height: 44px; } }
 </style>
+<style scoped src="../theme/documentReviewPanel.css"></style>

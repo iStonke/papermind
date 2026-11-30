@@ -41,6 +41,7 @@
   </DocumentSectionCard>
 </template>
 <script setup>
+import { formatDocumentFilename } from '../utils/documentTitles.js';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import DocumentSectionCard from './DocumentSectionCard.vue';
 import { getRelatedDocuments } from '../api/documents.js';
@@ -109,8 +110,7 @@ function tagExplanation(item, compact = false) {
   return `${prefix}${tags.length ? `: ${tags.join(', ')}` : ''}${remaining ? ` (+${remaining})` : ''}`;
 }
 function formatTitle(value) {
-  const title = String(value || '').trim();
-  return props.showSuffix ? title : title.replace(/\.[A-Za-z][A-Za-z0-9]{0,7}$/, '');
+  return formatDocumentFilename(value, props.showSuffix);
 }
 function formatDate(value) { return String(value).slice(0, 10).split('-').reverse().join('.'); }
 </script>

@@ -1473,7 +1473,7 @@ def _process_ocr_job(job_id: uuid.UUID, lease_token: uuid.UUID, guard: JobGuard 
             attempt_dir = tempfile.mkdtemp(prefix=".ocr-attempt-", dir=published_path.parent)
             ocr_path = Path(attempt_dir) / "ocr.pdf"
             classification = SimpleNamespace(id=document.id, flags=dict(document.flags or {}))
-            doc_type_vocab = load_active_document_type_vocab(db)
+            doc_type_vocab = load_active_document_type_vocab(db, document.owner_id)
             runtime_settings = _load_runtime_settings(db)
             scan_cleanup_flags = dict((document.flags or {}).get("scan_cleanup") or {})
             if scan_cleanup_flags.get("applied"):

@@ -176,6 +176,19 @@
               </template>
               Korrespondenten
             </SidebarItem>
+
+            <SidebarItem
+              item-class="sidebar-item--secondary sidebar-item--document-types"
+              :active="isViewActive('categories')"
+              count-class="sidebar-item-count--quiet"
+              :count="categories.length || null"
+              @click="emit('select-view', 'categories')"
+            >
+              <template #icon>
+                <v-icon size="18">mdi-file-document-multiple-outline</v-icon>
+              </template>
+              Dokumenttypen
+            </SidebarItem>
         </div>
       </div>
     </v-list>
@@ -893,6 +906,11 @@ const flyoutRows = computed(() => {
         id: 'correspondents', icon: 'mdi-account-group-outline', label: 'Korrespondenten',
         count: correspondentsSidebarCount.value || null, active: isViewActive('correspondents'),
         run: () => emit('select-view', 'correspondents'),
+      });
+      rows.push({
+        id: 'categories', icon: 'mdi-file-document-multiple-outline', label: 'Dokumenttypen',
+        count: categories.value.length || null, active: isViewActive('categories'),
+        run: () => emit('select-view', 'categories'),
       });
       return rows;
     }

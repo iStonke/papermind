@@ -42,7 +42,9 @@
           <slot v-if="field.key === 'correspondent'" name="correspondent-suffix" />
           <v-btn v-if="manage && ['category', 'correspondent'].includes(field.key)" class="pm-metadata-manage"
             :icon="field.key === 'category' ? 'mdi-cog-outline' : 'mdi-arrow-right'" variant="text" size="x-small"
-            :aria-label="field.key === 'category' ? 'Dokumenttypen verwalten' : 'Zu Korrespondenten wechseln'" @click="emit(`manage-${field.key}`)" />
+            :aria-label="field.key === 'category' ? 'Dokumenttypen verwalten' : 'Zu Korrespondenten wechseln'"
+            :disabled="field.key === 'category' && categoryLoading"
+            @click="emit(`manage-${field.key}`)" />
         </div>
         <p v-if="errors[field.key]" :id="`${id}-${field.key}-error`" class="pm-metadata-error" role="alert">{{ errors[field.key] }}</p>
         <slot :name="`after-${field.key}`" />

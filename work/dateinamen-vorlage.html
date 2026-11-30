@@ -1,0 +1,410 @@
+<div id="pm-simple-filename" class="viz-dotted-background">
+  <article class="pm-editor" aria-labelledby="pm-simple-filename-title">
+    <header>
+      <h2 id="pm-simple-filename-title">Dateinamen-Vorlage</h2>
+      <button type="button" class="pm-more cursor-interaction" data-action="more" aria-label="Vorlagen und Trennzeichen" aria-controls="pm-filename-options" aria-expanded="false">⋯</button>
+    </header>
+    <div class="pm-sequence">
+      <ol role="list" aria-label="Bausteine in Reihenfolge" data-parts></ol>
+      <button type="button" class="pm-add cursor-interaction" data-action="add" aria-controls="pm-filename-options" aria-expanded="false">+ Baustein</button>
+    </div>
+    <div class="pm-preview">
+      <span>Beispiel-Dateiname</span>
+      <strong data-preview aria-live="polite">Kontoauszug 2024 Januar</strong>
+    </div>
+    <div id="pm-filename-options" class="pm-menu" role="group" data-menu hidden></div>
+    <div class="pm-ghost" data-ghost aria-hidden="true" hidden></div>
+    <span class="pm-sr-only" role="status" data-status></span>
+  </article>
+</div>
+<style>
+  #pm-simple-filename {
+    padding: 12px;
+    --pm-surface: light-dark(#fff, #1b2427);
+    --pm-field: light-dark(#f7f9fa, #232f33);
+    --pm-highlight: light-dark(#e6f1f2, #263d41);
+    --pm-text: light-dark(#122025, #f0f5f5);
+    --pm-muted: light-dark(#556368, #b5c4c8);
+    --pm-border: light-dark(#d5dfe1, #46585d);
+    --pm-chip-border: light-dark(#b3ced1, #54767c);
+    --pm-accent: light-dark(#075864, #a8dade);
+  }
+  #pm-simple-filename [hidden] { display: none !important; }
+  #pm-simple-filename .pm-editor {
+    position: relative;
+    display: grid;
+    gap: 12px;
+    min-inline-size: 0;
+    padding: 14px;
+    border: 1px solid var(--pm-border);
+    border-radius: 12px;
+    background: var(--pm-surface);
+    color: var(--pm-text);
+    font: 14px/1.4 system-ui, sans-serif;
+  }
+  #pm-simple-filename header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #pm-simple-filename h2 { margin: 0; color: inherit; font: 650 16px/1.4 system-ui, sans-serif; }
+  #pm-simple-filename :is(button, select) {
+    box-sizing: border-box;
+    min-block-size: 34px;
+    max-inline-size: 100%;
+    padding: 4px 9px;
+    border: 1px solid var(--pm-border);
+    border-radius: 7px;
+    background: var(--pm-surface);
+    color: var(--pm-text);
+    font: inherit;
+  }
+  #pm-simple-filename :is(button, select):focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; }
+  #pm-simple-filename button:disabled { opacity: .45; }
+  #pm-simple-filename button:enabled:hover,
+  #pm-simple-filename button[aria-expanded="true"] { border-color: var(--pm-accent); color: var(--pm-accent); }
+  #pm-simple-filename .pm-more { min-inline-size: 34px; border-color: transparent; font-weight: 650; }
+  #pm-simple-filename .pm-preview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; overflow-wrap: anywhere; }
+  #pm-simple-filename .pm-preview span,
+  #pm-simple-filename .pm-menu small { color: var(--pm-muted); font-size: 12px; }
+  #pm-simple-filename .pm-preview strong { font-size: 13px; font-weight: 500; }
+  #pm-simple-filename .pm-sequence { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  #pm-simple-filename [data-parts] { display: contents; }
+  #pm-simple-filename [data-parts] li { position: relative; display: flex; }
+  #pm-simple-filename .pm-chip,
+  #pm-simple-filename .pm-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-color: var(--pm-chip-border);
+    background: var(--pm-highlight);
+    color: var(--pm-accent);
+    font-weight: 600;
+  }
+  #pm-simple-filename .pm-chip { padding-inline-start: 6px; }
+  #pm-simple-filename .pm-grip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 17px;
+    min-block-size: 24px;
+    color: var(--pm-muted);
+    cursor: grab;
+    touch-action: none;
+  }
+  #pm-simple-filename .pm-grip span { display: inline-block; line-height: 1; }
+  #pm-simple-filename .pm-add { border-style: dashed; color: var(--pm-accent); }
+  #pm-simple-filename [data-dragging] { user-select: none; cursor: grabbing; }
+  #pm-simple-filename [data-dragging] .pm-grip { cursor: grabbing; }
+  #pm-simple-filename [data-source] { opacity: .42; }
+  #pm-simple-filename [data-drop]::after {
+    position: absolute;
+    z-index: 1;
+    inset-block: 2px;
+    inline-size: 2px;
+    border-radius: 2px;
+    background: var(--pm-accent);
+    content: "";
+  }
+  #pm-simple-filename [data-drop="before"]::after { inset-inline-start: -5px; }
+  #pm-simple-filename [data-drop="after"]::after { inset-inline-end: -5px; }
+  #pm-simple-filename .pm-ghost {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    z-index: 4;
+    padding: 5px 9px;
+    border: 1px solid var(--pm-accent);
+    border-radius: 7px;
+    pointer-events: none;
+  }
+  #pm-simple-filename .pm-menu {
+    position: absolute;
+    z-index: 3;
+    box-sizing: border-box;
+    display: grid;
+    gap: 4px;
+    inline-size: min(240px, calc(100% - 18px));
+    padding: 6px;
+    border: 1px solid var(--pm-border);
+    border-radius: 9px;
+    background: var(--pm-surface);
+    box-shadow: 0 6px 18px light-dark(#12202524, #0006);
+  }
+  #pm-simple-filename .pm-setting { display: grid; gap: 3px; padding: 4px; }
+  #pm-simple-filename .pm-menu button { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; text-align: start; }
+  #pm-simple-filename .pm-menu small { text-align: end; overflow-wrap: anywhere; }
+  #pm-simple-filename .pm-sr-only { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @media (max-width: 440px) {
+    #pm-simple-filename { padding: 8px; }
+    #pm-simple-filename .pm-editor { padding: 11px; }
+  }
+  @media (pointer: coarse) {
+    #pm-simple-filename :is(button, select) { min-block-size: 44px; }
+    #pm-simple-filename .pm-more { min-inline-size: 44px; }
+    #pm-simple-filename .pm-grip { min-block-size: 34px; min-inline-size: 24px; }
+  }
+</style>
+<script>
+  (() => {
+    const root = document.getElementById('pm-simple-filename');
+    const editor = root.querySelector('.pm-editor');
+    const list = root.querySelector('[data-parts]');
+    const preview = root.querySelector('[data-preview]');
+    const add = root.querySelector('[data-action="add"]');
+    const menu = root.querySelector('[data-menu]');
+    const ghost = root.querySelector('[data-ghost]');
+    const status = root.querySelector('[data-status]');
+    const fields = {
+      subject: ['Betreff', 'Kontoauszug'],
+      date: ['Datum', '31.01.2024'],
+      correspondent: ['Korrespondent', 'Musterbank'],
+      type: ['Dokumenttyp', 'Kontoauszug'],
+      year: ['Jahr', '2024'],
+      month: ['Monat', 'Januar'],
+      amount: ['Betrag', '87,30€'],
+      issuer: ['Absender', 'Musterbank AG']
+    };
+    const formats = ['31.01.2024', '2024-01-31', '2024'];
+    const separators = [['Leerzeichen', ' '], ['Unterstrich (_)', '_'], ['Gedankenstrich (–)', ' – '], ['Keins', '']];
+    const presets = [
+      ['Monatlicher Auszug', ['subject', 'year', 'month'], 0],
+      ['Betreff und Datum', ['subject', 'date'], 0],
+      ['Datum zuerst', ['date', 'correspondent', 'subject'], 1]
+    ];
+    let nextId = 1;
+    const makePart = (key, format = 0) => ({ key, format, id: nextId++ });
+    let parts = presets[0][1].map(key => makePart(key));
+    let separator = 0;
+    let trigger;
+    let drag;
+    let dropMarker;
+    let suppressClick = false;
+
+    const label = part => fields[part.key][0];
+    const example = part => part.key === 'date' ? formats[part.format] : fields[part.key][1];
+    const chipFor = id => list.querySelector(`[data-id="${id}"]`);
+    const options = (labels, selected) => labels.map((text, index) => `<option value="${index}" ${index === selected ? 'selected' : ''}>${text}</option>`).join('');
+
+    function render() {
+      preview.textContent = parts.map(example).join(separators[separator][1]) || 'Keine Vorlage gesetzt';
+      list.innerHTML = parts.map(part => `<li><button type="button" class="pm-chip cursor-interaction" data-action="chip" data-id="${part.id}" aria-controls="pm-filename-options" aria-expanded="false" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"><span class="pm-grip" data-grip aria-hidden="true"><span>⠿</span></span>${label(part)}</button></li>`).join('');
+    }
+
+    function positionMenu() {
+      if (!trigger) return;
+      const bounds = editor.getBoundingClientRect();
+      const anchor = trigger.getBoundingClientRect();
+      const left = trigger.dataset.action === 'more' ? anchor.right - bounds.left - menu.offsetWidth : anchor.left - bounds.left;
+      const top = bounds.height - 3;
+      menu.style.insetInlineStart = `${Math.min(Math.max(left, 8), editor.clientWidth - menu.offsetWidth - 8)}px`;
+      menu.style.insetBlockStart = `${top}px`;
+      root.style.paddingBlockEnd = `${Math.max(12, top + menu.offsetHeight + 10 - bounds.height)}px`;
+    }
+
+    function closeMenu(restoreFocus = false) {
+      if (!trigger) return;
+      trigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) trigger.focus();
+      trigger = undefined;
+      menu.hidden = true;
+      root.style.removeProperty('padding-block-end');
+    }
+
+    function openMenu(button) {
+      if (trigger === button) {
+        closeMenu(true);
+        return;
+      }
+      closeMenu();
+      trigger = button;
+      const { action, id } = button.dataset;
+      if (action === 'add') {
+        menu.setAttribute('aria-label', 'Baustein hinzufügen');
+        menu.innerHTML = Object.entries(fields).map(([key, [name, value]]) => `<button type="button" class="cursor-interaction" data-action="field" data-key="${key}"><span>${name}</span><small>${value}</small></button>`).join('');
+      } else if (action === 'more') {
+        menu.setAttribute('aria-label', 'Vorlagen und Trennzeichen');
+        menu.innerHTML = `<div class="pm-setting"><label for="pm-filename-separator">Trennzeichen</label><select id="pm-filename-separator" class="cursor-interaction" data-setting="separator">${options(separators.map(([name]) => name), separator)}</select></div>
+          <div class="pm-setting"><label for="pm-filename-preset">Vorlage wählen</label><select id="pm-filename-preset" class="cursor-interaction" data-setting="preset"><option value="" selected disabled>Vorlage wählen …</option>${options(presets.map(([name]) => name), -1)}</select></div>`;
+      } else {
+        const index = parts.findIndex(part => part.id === Number(id));
+        const part = parts[index];
+        menu.setAttribute('aria-label', `${label(part)} bearbeiten`);
+        menu.innerHTML = `${part.key === 'date' ? `<div class="pm-setting"><label for="pm-filename-format">Datumsformat</label><select id="pm-filename-format" class="cursor-interaction" data-setting="format">${options(formats, part.format)}</select></div>` : ''}
+          <button type="button" class="cursor-interaction" data-action="left" ${index === 0 ? 'disabled' : ''}>Nach links</button>
+          <button type="button" class="cursor-interaction" data-action="right" ${index === parts.length - 1 ? 'disabled' : ''}>Nach rechts</button>
+          <button type="button" class="cursor-interaction" data-action="remove">Entfernen</button>`;
+      }
+      button.setAttribute('aria-expanded', 'true');
+      menu.hidden = false;
+      positionMenu();
+      menu.querySelector('button:not(:disabled), select')?.focus();
+    }
+
+    function remember() {
+      const items = parts.map(({ key, format }) => ({ key, format }));
+      window.openai?.setWidgetState?.({ privateContent: { simpleFilename: { items, separator } } }).catch(() => {});
+    }
+
+    function movePart(id, to) {
+      const from = parts.findIndex(part => part.id === id);
+      if (from === to || to < 0 || to >= parts.length) return;
+      closeMenu();
+      const [part] = parts.splice(from, 1);
+      parts.splice(to, 0, part);
+      render();
+      chipFor(id)?.focus();
+      status.textContent = `${label(part)}, Position ${to + 1} von ${parts.length}`;
+      remember();
+    }
+
+    root.addEventListener('click', event => {
+      if (suppressClick) return;
+      const button = event.target.closest('button[data-action]');
+      if (!button) return;
+      const { action, key } = button.dataset;
+      if (['more', 'add', 'chip'].includes(action)) {
+        openMenu(button);
+        return;
+      }
+      if (action === 'field') {
+        const part = makePart(key);
+        parts.push(part);
+        closeMenu();
+        render();
+        chipFor(part.id)?.focus();
+        remember();
+        return;
+      }
+      const id = Number(trigger?.dataset.id);
+      const index = parts.findIndex(part => part.id === id);
+      if (action === 'remove') {
+        parts.splice(index, 1);
+        closeMenu();
+        render();
+        const neighbor = parts[Math.min(index, parts.length - 1)];
+        (neighbor ? chipFor(neighbor.id) : add)?.focus();
+        remember();
+      }
+      if (action === 'left' || action === 'right') movePart(id, index + (action === 'left' ? -1 : 1));
+    });
+
+    menu.addEventListener('change', event => {
+      const field = event.target;
+      const value = Number(field.value);
+      const button = trigger;
+      if (field.dataset.setting === 'separator') separator = value;
+      if (field.dataset.setting === 'preset') {
+        const [, keys, format] = presets[value];
+        parts = keys.map(key => makePart(key, key === 'date' ? format : 0));
+        separator = 0;
+      }
+      if (field.dataset.setting === 'format') parts.find(part => part.id === Number(button.dataset.id)).format = value;
+      closeMenu();
+      render();
+      (button.dataset.id ? chipFor(button.dataset.id) : button)?.focus();
+      remember();
+    });
+
+    document.addEventListener('click', event => {
+      if (trigger && !menu.contains(event.target) && !event.target.closest('button[data-action]')) closeMenu();
+    });
+    window.addEventListener('resize', positionMenu);
+    root.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        if (drag) endDrag(false);
+        else closeMenu(true);
+        return;
+      }
+      const chip = event.target.closest('[data-action="chip"]');
+      if (!chip || !event.altKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      event.preventDefault();
+      const id = Number(chip.dataset.id);
+      const index = parts.findIndex(part => part.id === id);
+      movePart(id, index + (event.key === 'ArrowLeft' ? -1 : 1));
+    });
+
+    function clearMarker() {
+      dropMarker?.removeAttribute('data-drop');
+      dropMarker = undefined;
+    }
+
+    function showDropAt(x, y) {
+      clearMarker();
+      const candidates = [...list.children].filter(item => item !== drag.item).map(item => ({ item, rect: item.getBoundingClientRect() }));
+      if (!candidates.length) return;
+      const rowTop = (candidates.find(({ rect }) => y <= rect.bottom) ?? candidates.at(-1)).rect.top;
+      const row = candidates.filter(({ rect }) => Math.abs(rect.top - rowTop) < 2);
+      const next = row.find(({ rect }) => x < rect.left + rect.width / 2);
+      const marker = next ?? row.at(-1);
+      drag.to = candidates.indexOf(marker) + (next ? 0 : 1);
+      dropMarker = marker.item;
+      dropMarker.dataset.drop = next ? 'before' : 'after';
+    }
+
+    list.addEventListener('pointerdown', event => {
+      const chip = event.target.closest('[data-action="chip"]');
+      if (!chip || drag || !event.isPrimary || event.button !== 0) return;
+      if (event.pointerType !== 'mouse' && !event.target.closest('[data-grip]')) return;
+      const id = Number(chip.dataset.id);
+      const from = parts.findIndex(part => part.id === id);
+      drag = { chip, item: chip.parentElement, id, from, to: from, pointer: event.pointerId, x: event.clientX, y: event.clientY, active: false };
+    });
+
+    document.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.pointer) return;
+      if (!drag.active) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+        closeMenu();
+        drag.active = true;
+        drag.chip.setPointerCapture(event.pointerId);
+        editor.dataset.dragging = '';
+        drag.item.dataset.source = '';
+        ghost.textContent = label(parts[drag.from]);
+        ghost.hidden = false;
+      }
+      const bounds = editor.getBoundingClientRect();
+      const left = Math.max(4, Math.min(event.clientX - bounds.left + 9, editor.clientWidth - ghost.offsetWidth - 4));
+      const top = Math.max(2, Math.min(event.clientY - bounds.top + 9, editor.clientHeight - ghost.offsetHeight - 2));
+      ghost.style.transform = `translate(${left}px, ${top}px)`;
+      showDropAt(event.clientX, event.clientY);
+    });
+
+    function endDrag(commit) {
+      const interaction = drag;
+      drag = undefined;
+      if (!interaction?.active) return;
+      if (interaction.chip.hasPointerCapture(interaction.pointer)) interaction.chip.releasePointerCapture(interaction.pointer);
+      delete editor.dataset.dragging;
+      delete interaction.item.dataset.source;
+      clearMarker();
+      ghost.hidden = true;
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
+      if (commit) movePart(interaction.id, interaction.to);
+    }
+
+    document.addEventListener('pointerup', event => {
+      if (drag?.pointer === event.pointerId) endDrag(true);
+    });
+    document.addEventListener('pointercancel', event => {
+      if (drag?.pointer === event.pointerId) endDrag(false);
+    });
+    list.addEventListener('lostpointercapture', event => {
+      if (drag?.pointer === event.pointerId && event.target === drag.chip) endDrag(false);
+    });
+
+    function restore(saved) {
+      const snapshot = saved?.simpleFilename;
+      if (!snapshot || !Array.isArray(snapshot.items) || !separators[snapshot.separator]) return;
+      if (!snapshot.items.every(part => part && Object.hasOwn(fields, part.key) && formats[part.format])) return;
+      const items = parts.map(({ key, format }) => ({ key, format }));
+      if (snapshot.separator === separator && JSON.stringify(snapshot.items) === JSON.stringify(items)) return;
+      if (drag) endDrag(false);
+      closeMenu();
+      parts = snapshot.items.map(({ key, format }) => makePart(key, format));
+      separator = snapshot.separator;
+      render();
+    }
+
+    render();
+    restore(window.openai?.widgetState?.privateContent);
+    window.addEventListener('openai:set_globals', event => restore(event.detail?.globals?.widgetState?.privateContent));
+  })();
+</script>

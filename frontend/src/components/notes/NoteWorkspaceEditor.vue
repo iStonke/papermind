@@ -309,7 +309,7 @@
                   @click="assignQuickDocument(document)"
                 >
                   <div class="note-workspace-editor__document-result-text">
-                    <span class="note-workspace-editor__document-filename" :title="documentLabel(document)">{{ formatDocumentFilename(documentLabel(document)) }}</span>
+                    <span class="note-workspace-editor__document-filename" :title="documentDisplayLabel(document)">{{ documentDisplayLabel(document) }}</span>
                     <span class="note-workspace-editor__document-result-meta">{{ documentPickerMeta(document) }}</span>
                   </div>
                   <template #prepend><v-icon size="20">mdi-file-document-outline</v-icon></template>
@@ -729,6 +729,7 @@
 </template>
 
 <script setup>
+import { formatDocumentFilename as formatFilename, getDocumentTitle } from '../../utils/documentTitles.js';
 import { resolveDocumentCorrespondent } from '../../workspaces/documents/documentListMeta.js';
 import { normalizeSpeechOptions } from '../../utils/speechSettings.js';
 import { wordCountLabel } from '../../utils/noteWordCount.js';
@@ -899,7 +900,14 @@ const aiCredentialStatus = ref({
   anthropic: { configured: false },
 });
 // Allgemeine Dokumentliste für den /beleg- und [[-Picker im Editor (M4).
-const slashDocuments = ref([]);
+const slashDocumentRecords = ref([]);
+const slashDocuments = computed(() => slashDocumentRecords.value.map((document) => ({
+  id: document.id,
+  title: documentLabel(document),
+  label: documentDisplayLabel(document),
+  type: 'document',
+  hint: documentPickerMeta(document),
+})));
 // Verweis-Ziele für /verweis und [[…]]: Dokumente + Korrespondenten + Dossiers.
 const linkTargets = computed(() => ([
   ...slashDocuments.value,
@@ -1953,16 +1961,9 @@ async function loadSlashDocuments() {
       limit: '100', offset: '0', include_total: 'false', sort: 'created_at', order: 'desc',
     });
     const payload = await listDocuments(params.toString());
-    slashDocuments.value = (payload?.items || [])
-      .filter((document) => !document.is_deleted)
-      .map((document) => ({
-        id: document.id,
-        label: documentDisplayLabel(document),
-        type: 'document',
-        hint: documentPickerMeta(document),
-      }));
+    slashDocumentRecords.value = (payload?.items || []).filter((document) => !document.is_deleted);
   } catch {
-    slashDocuments.value = [];
+    slashDocumentRecords.value = [];
   }
 }
 onMounted(() => {
@@ -2369,7 +2370,7 @@ async function exportNoteAsAudio(options) {
 }
 
 function documentLabel(document) {
-  return document.display_name || document.original_filename || 'Dokument';
+  return getDocumentTitle(document, 'Dokument');
 }
 
 function documentDisplayLabel(document) {
@@ -2377,9 +2378,7 @@ function documentDisplayLabel(document) {
 }
 
 function formatDocumentFilename(filename) {
-  const value = String(filename || '').trim();
-  if (!value || showFilenameSuffix.value) return value;
-  return value.replace(/\.[A-Za-z][A-Za-z0-9]{0,7}$/, '');
+  return formatFilename(filename, showFilenameSuffix.value);
 }
 
 function documentPickerMeta(document) {

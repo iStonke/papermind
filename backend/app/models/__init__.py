@@ -1,4 +1,5 @@
 from app.models.document_type import DocumentType
+from app.models.document_type_area import DocumentTypeArea
 from app.models.annotation import Annotation
 from app.models.backup_run import BackupRun
 from app.models.backup_source_state import BackupSourceState
@@ -43,6 +44,7 @@ from app.models.wiki import (
 
 __all__ = [
     "DocumentType",
+    "DocumentTypeArea",
     "Annotation",
     "BackupRun",
     "BackupSourceState",

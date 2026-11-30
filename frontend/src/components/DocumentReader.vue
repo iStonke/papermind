@@ -216,11 +216,11 @@
               <button
                 v-if="annot.kind === 'link'"
                 class="doc-reader__note-link"
-                :aria-label="`Verknüpftes Dokument öffnen: ${annot.target_document_title || ''}`"
+                :aria-label="`Verknüpftes Dokument öffnen: ${formatFilename(annot.target_document_title)}`"
                 @click="$emit('open-link', annot)"
               >
                 <v-icon size="14">mdi-link-variant</v-icon>
-                <span class="doc-reader__note-link-title">{{ annot.target_document_title || 'Verknüpftes Dokument' }}</span>
+                <span class="doc-reader__note-link-title">{{ formatFilename(annot.target_document_title) || 'Verknüpftes Dokument' }}</span>
                 <v-icon size="14" class="doc-reader__note-link-go">mdi-chevron-right</v-icon>
               </button>
 
@@ -261,6 +261,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useTheme } from 'vuetify';
 import Sortable from 'sortablejs';
@@ -269,6 +270,7 @@ import PdfPreview from './PdfPreview.vue';
 import { listDocumentLearnHighlights } from '../api/noteLearnHighlights.js';
 import { learnHighlightByKey } from './notes/learnHighlightColors.js';
 
+const { formatFilename } = useDocumentTitles();
 const props = defineProps({
   src:         { type: String, default: '' },
   targetPage:  { type: Number, default: null },

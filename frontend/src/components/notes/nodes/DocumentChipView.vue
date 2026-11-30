@@ -6,21 +6,23 @@
     contenteditable="false"
     role="button"
     tabindex="0"
-    :aria-label="`Beleg öffnen: ${node.attrs.title || 'Beleg'}`"
+    :aria-label="`Beleg öffnen: ${formatFilename(node.attrs.title) || 'Beleg'}`"
     :title="`Beleg öffnen: ${node.attrs.title}`"
     @click="open"
     @keydown.enter.prevent="open"
     @keydown.space.prevent="open"
   >
     <span class="pm-docchip__ic" aria-hidden="true">▢</span>
-    <span class="pm-docchip__label">{{ node.attrs.title || 'Beleg' }}</span>
+    <span class="pm-docchip__label">{{ formatFilename(node.attrs.title) || 'Beleg' }}</span>
   </node-view-wrapper>
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../../../composables/useDocumentTitles.js';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3';
 
+const { formatFilename } = useDocumentTitles();
 const props = defineProps(nodeViewProps);
 const insertedAt = Date.parse(props.node.attrs.insertedAt || '');
 const isArriving = ref(

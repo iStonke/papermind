@@ -17,7 +17,7 @@
       <button class="pm-ocrquote__src" type="button" @click="open">
         <span aria-hidden="true">▢</span>
         <span class="pm-ocrquote__source-label">
-          {{ node.attrs.docTitle }}<template v-if="node.attrs.page"> · S.&nbsp;{{ node.attrs.page }}</template>
+          {{ formatFilename(node.attrs.docTitle) }}<template v-if="node.attrs.page"> · S.&nbsp;{{ node.attrs.page }}</template>
           <span v-if="!node.attrs.rects" class="pm-ocrquote__origin">· aus Markierung übernommen</span>
         </span>
       </button>
@@ -81,9 +81,11 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../../../composables/useDocumentTitles.js';
 import { computed, nextTick, ref, watch } from 'vue';
 import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3';
 
+const { formatFilename } = useDocumentTitles();
 const props = defineProps(nodeViewProps);
 const noteExpanded = ref(Boolean(props.node.attrs.ownNoteExpanded));
 watch(() => props.node.attrs.ownNoteExpanded, expanded => {

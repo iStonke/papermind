@@ -2043,7 +2043,7 @@ function openDocumentChipPicker() {
   const ed = editor.value;
   if (!ed) return;
   openPicker('document', docPickerItems(), (item) =>
-    ed.chain().focus().insertDocumentChip({ docId: item.id, title: item.label }).run());
+    ed.chain().focus().insertDocumentChip({ docId: item.id, title: item.title || item.label }).run());
 }
 
 function openLinkTargetPicker() {
@@ -2053,7 +2053,7 @@ function openLinkTargetPicker() {
     ed.chain().focus().insertWikiLink({
       targetType: item.type,
       targetId: item.id,
-      label: item.label,
+      label: item.type === 'document' ? item.title || item.label : item.label,
     }).run());
 }
 

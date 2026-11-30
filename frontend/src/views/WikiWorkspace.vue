@@ -309,7 +309,7 @@
                   @keydown.enter="firstSource(claim) && $emit('open-document', firstSource(claim).document_id)"
                 >
                   <span class="wiki-ltable__c-fact" :title="claim.text">{{ claim.text }}</span>
-                  <span class="wiki-ltable__c-src">{{ firstSource(claim) ? (firstSource(claim).document_title || 'Dokument') : '—' }}</span>
+                  <span class="wiki-ltable__c-src">{{ firstSource(claim) ? (formatFilename(firstSource(claim).document_title) || 'Dokument') : '—' }}</span>
                   <span class="wiki-ltable__c-date">{{ claim.valid_from ? formatDateShort(claim.valid_from) : '—' }}</span>
                   <span class="wiki-ltable__c-status"><span class="wiki-spill" :class="`wiki-spill--${claim.status}`">{{ claimStatusLabel(claim.status) }}</span></span>
                 </div>
@@ -362,7 +362,7 @@
                     :class="{ 'wiki-factrow__src--invalid': !firstSource(claim).valid }"
                     :title="firstSource(claim).quote"
                     @click.prevent="$emit('open-document', firstSource(claim).document_id)"
-                  >Quelle · {{ firstSource(claim).document_title || 'Dokument' }}<template v-if="firstSource(claim).page_from">, S. {{ firstSource(claim).page_from }}</template></a>
+                  >Quelle · {{ formatFilename(firstSource(claim).document_title) || 'Dokument' }}<template v-if="firstSource(claim).page_from">, S. {{ firstSource(claim).page_from }}</template></a>
                   <span v-else class="wiki-factrow__src wiki-factrow__src--none">keine Quelle</span>
                   <span class="wiki-factrow__acts">
                     <template v-if="claim.status !== 'active'">
@@ -502,6 +502,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -521,6 +522,7 @@ import {
 
 defineEmits(['open-document', 'show-chat']);
 
+const { formatFilename } = useDocumentTitles();
 const emptyOverview = () => ({ pages: 0, active_claims: 0, review_claims: 0, disputed_claims: 0, stale_claims: 0, pending_proposals: 0, source_coverage: 0, source_total: 0 });
 const overview = ref(emptyOverview());
 const pages = ref([]);

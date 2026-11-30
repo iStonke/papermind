@@ -6,23 +6,27 @@
     contenteditable="false"
     role="button"
     tabindex="0"
-    :aria-label="`Verweis öffnen: ${node.attrs.label}`"
-    :title="`Öffnen: ${node.attrs.label}`"
+    :aria-label="`Verweis öffnen: ${label}`"
+    :title="`Öffnen: ${label}`"
     @click="open"
     @keydown.enter.prevent="open"
     @keydown.space.prevent="open"
   >
     <span class="pm-wikilink__ic" aria-hidden="true">{{ glyph }}</span>
-    <span class="pm-wikilink__label">{{ node.attrs.label }}</span>
+    <span class="pm-wikilink__label">{{ label }}</span>
   </node-view-wrapper>
 </template>
 
 <script setup>
 import { computed } from 'vue';
 import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3';
+import { useDocumentTitles } from '../../../composables/useDocumentTitles.js';
 import { targetGlyph } from '../mockData.js';
 
 const props = defineProps(nodeViewProps);
+const { formatFilename } = useDocumentTitles();
+const label = computed(() => props.node.attrs.targetType === 'document'
+  ? formatFilename(props.node.attrs.label) : props.node.attrs.label);
 const glyph = computed(() => targetGlyph(props.node.attrs.targetType));
 
 function open() {

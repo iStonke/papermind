@@ -137,7 +137,6 @@
       />
 
       <TagDialogs ref="tagDialogsRef" @tag-mutated="onTagMutated" />
-      <CategoryDialogs ref="categoryDialogsRef" @category-mutated="onCategoryMutated" />
 
       <DeleteDocumentDialog
         v-model="isDeleteDocumentDialogOpen"
@@ -194,6 +193,7 @@
           'workspace--search': activeView === 'search',
           'workspace--tag': activeView === 'tag',
           'workspace--correspondents': activeView === 'correspondents',
+          'workspace--document-types': isCategoryView,
           'workspace--dossiers': isDossierRoute,
           'workspace--wiki': isWikiRoute,
           'workspace--lernraum': isLernraumRoute,
@@ -375,6 +375,7 @@
           @open-ai="openAiView"
           @open-document="openDocumentFromDashboard"
           @attention-select="handleDashboardAttention"
+          @open-correspondent="handleDashboardCorrespondent"
           @show-all-recent="selectView('imports')"
           @search-term="runSearchFromDashboard"
           @year-select="showDocumentsFromDashboardYear"
@@ -444,6 +445,24 @@
           @documents-changed="refreshDocumentsAfterChange"
         />
 
+        <DocumentTypesWorkspace
+          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && isCategoryView"
+          v-model:selected-id="activeDocumentTypeId"
+          :editor="documentTypeEditor"
+          :assign-documents="assignReviewedDocumentTypes"
+          :assignments-revision="documentTypeAssignmentsRevision"
+          :previous-retention-type="previousRetentionType"
+          :retention="appSettings.retention"
+          :save-retention-rule="saveDocumentTypeRetentionRule"
+          :can-manage-retention="authStore.isAdmin"
+          class="panel-document-types"
+          @show-documents="openCategoryDocuments"
+          @category-mutated="onCategoryMutated"
+          @delete-types="confirmBatchCategoryDelete"
+          @open-retention-settings="uiStore.openSettings('retention')"
+          @open-area-settings="uiStore.openSettings('categories')"
+        />
+
         <TagResultsView
           v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && activeView === 'tag'"
           class="panel panel-tag"
@@ -479,7 +498,7 @@
               <div v-else-if="resultCountLabel" class="panel-middle__count">{{ resultCountLabel }}</div>
             </div>
             <div
-              v-if="!isChatView && !isTagView && !isCategoryView"
+              v-if="!isChatView && !isTagView"
               class="pm-searchbar pm-searchbar--header"
               :class="{ 'pm-searchbar--filled': !!searchText, 'pm-searchbar--scoped': searchScope !== 'all' }"
               role="search"
@@ -585,26 +604,6 @@
                 hide-details
               />
             </div>
-            <div
-              v-else-if="isCategoryView"
-              class="pm-searchbar pm-searchbar--header"
-              :class="{ 'pm-searchbar--filled': !!categorySearchText }"
-              role="search"
-              @focusin="onHeaderSearchFocusIn"
-              @focusout="onHeaderSearchFocusOut"
-            >
-              <v-text-field
-                v-model="categorySearchText"
-                class="pm-searchbar__field"
-                prepend-inner-icon="mdi-magnify"
-                clearable
-                placeholder="Suchen …"
-                aria-label="Dokumenttypenliste durchsuchen"
-                density="compact"
-                variant="plain"
-                hide-details
-              />
-            </div>
             <div v-if="isChatView" class="panel-middle__actions panel-middle__actions--chat">
               <v-menu
                 location="bottom end"
@@ -658,7 +657,7 @@
                 <v-icon size="20">mdi-plus</v-icon>
               </v-btn>
             </div>
-            <div v-if="!isChatView && !isTagView && !isCategoryView && !isTrashView" class="panel-middle__actions">
+            <div v-if="!isChatView && !isTagView && !isTrashView" class="panel-middle__actions">
               <v-menu v-if="activeSavedSearch" location="bottom end" :offset="8" transition="fade-transition">
                 <template #activator="{ props: menuProps }">
                   <v-btn
@@ -761,7 +760,7 @@
               </v-btn>
             </div>
           </div>
-          <div v-if="!isChatView && !isTagView && !isCategoryView && searchHintMessages.length" class="document-list-search-hint" role="status">
+          <div v-if="!isChatView && !isTagView && searchHintMessages.length" class="document-list-search-hint" role="status">
             <v-icon size="14">mdi-information-outline</v-icon>
             {{ searchHintMessages[0] }}
           </div>
@@ -878,67 +877,6 @@
                   </div>
                 </div>
                 <div v-else class="panel-empty">Keine Tags verfügbar.</div>
-              </div>
-            </div>
-
-            <div v-else-if="isCategoryView" key="categories" class="panel-middle__view tags-view">
-              <ListActionToolbar
-                :actions="categoryToolbarActions"
-                :right-actions="categoryToolbarRightActions"
-                :selection-mode="isCategorySelectionMode"
-                :selection-count="selectedCategoryIds.size"
-                :selection-disabled="filteredCategories.length === 0"
-                @action-select="handleCategoryToolbarAction"
-                @right-action="handleCategoryToolbarRightAction"
-                @toggle-selection="toggleCategorySelectionMode"
-                @select-all="selectAllVisibleCategories"
-              />
-
-              <div class="tags-view-list-wrap">
-                <div v-if="filteredCategories.length > 0" v-list-reveal="{ selector: '.tag-row' }" class="tag-table">
-                  <div
-                    v-for="category in filteredCategories"
-                    :key="`cat-row-${category.id}`"
-                    class="tag-row"
-                    :class="{
-                      'tag-row--selection-mode': isCategorySelectionMode,
-                      'tag-row--selected': selectedCategoryIds.has(category.id)
-                    }"
-                    role="button"
-                    tabindex="0"
-                    @click="onCategoryRowClick(category.id)"
-                    @keydown.enter.prevent="onCategoryRowClick(category.id)"
-                    @keydown.space.prevent="onCategoryRowClick(category.id)"
-                  >
-                    <div v-if="isCategorySelectionMode" class="tag-row__checkbox" aria-hidden="true">
-                      <v-icon v-if="selectedCategoryIds.has(category.id)" size="14">mdi-check</v-icon>
-                    </div>
-                    <button type="button" class="tag-row__name" @click.stop="onCategoryRowClick(category.id)">
-                      {{ category.name }}
-                    </button>
-                    <span class="tag-row__count">{{ category.usage_count ?? 0 }}</span>
-                    <v-menu location="bottom end">
-                      <template #activator="{ props }">
-                        <v-btn icon="mdi-dots-vertical" size="small" variant="text" v-bind="props" @click.stop />
-                      </template>
-                      <v-list density="compact">
-                        <v-list-item @click.stop="categoryDialogsRef?.openRename(category)">
-                          <template #prepend>
-                            <v-icon size="16">mdi-pencil-outline</v-icon>
-                          </template>
-                          <v-list-item-title>Umbenennen</v-list-item-title>
-                        </v-list-item>
-                        <v-list-item class="menu-item--danger" @click.stop="categoryDialogsRef?.openDelete(category)">
-                          <template #prepend>
-                            <v-icon size="16">mdi-trash-can-outline</v-icon>
-                          </template>
-                          <v-list-item-title>Löschen…</v-list-item-title>
-                        </v-list-item>
-                      </v-list>
-                    </v-menu>
-                  </div>
-                </div>
-                <div v-else class="panel-empty">Keine Dokumenttypen verfügbar.</div>
               </div>
             </div>
 
@@ -1156,14 +1094,6 @@
             @merge="openBatchTagMergeDialog"
             @delete="confirmBatchTagDelete"
           />
-          <BatchActionsBar
-            v-if="isCategorySelectionMode"
-            :count="selectedCategoryIds.size"
-            singular-label="Dokumenttyp"
-            plural-label="Dokumenttypen"
-            :actions="categoryBatchActions"
-            @delete="confirmBatchCategoryDelete"
-          />
         </section>
 
         <!-- Auch Dokumenttreffer der globalen Suche nutzen dieses Panel, damit
@@ -1182,7 +1112,7 @@
           />
           <DocumentPreviewLayout
             class="panel-right__preview panel-right__preview--details-panel"
-            :show-drawer="!selectedTrashNoteId && !isTagView && !isCategoryView && Boolean(selectedDocumentDetail) && (!isChatView || chatPreviewVisible)"
+            :show-drawer="!selectedTrashNoteId && !isTagView && Boolean(selectedDocumentDetail) && (!isChatView || chatPreviewVisible)"
             :is-open="isDetailsDrawerVisuallyOpen"
             :content-key="selectedDocumentDetail?.id"
             :section-key="activeDetailsTab"
@@ -1292,105 +1222,6 @@
                   icon="mdi-tag-search-outline"
                   title="Keine Tags gefunden"
                   subtitle="Passe die Suche an oder erstelle einen neuen Tag."
-                  size="md"
-                />
-                </Transition>
-
-              </div>
-              <div
-                v-else-if="isCategoryView"
-                class="tag-focus-panel"
-              >
-                <div class="tag-focus-panel__stats" role="group" aria-label="Dokumenttyp-Filter">
-                  <button
-                    type="button"
-                    class="tag-focus-stat"
-                    :class="{ 'tag-focus-stat--active': categoryUsageFilter === 'all' }"
-                    :aria-pressed="categoryUsageFilter === 'all'"
-                    @click="setCategoryUsageFilter('all')"
-                  >
-                    <strong>{{ categoryCloudStats.total }}</strong>
-                    <span>Gesamt</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="tag-focus-stat"
-                    :class="{ 'tag-focus-stat--active': categoryUsageFilter === 'used' }"
-                    :aria-pressed="categoryUsageFilter === 'used'"
-                    @click="setCategoryUsageFilter('used')"
-                  >
-                    <strong>{{ categoryCloudStats.assigned }}</strong>
-                    <span>Genutzt</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="tag-focus-stat"
-                    :class="{ 'tag-focus-stat--active': categoryUsageFilter === 'unused' }"
-                    :aria-pressed="categoryUsageFilter === 'unused'"
-                    @click="setCategoryUsageFilter('unused')"
-                  >
-                    <strong>{{ categoryCloudStats.unused }}</strong>
-                    <span>Leer</span>
-                  </button>
-                </div>
-
-                <Transition name="tag-cloud-swap" mode="out-in">
-                <div
-                  v-if="filteredCategories.length > 0"
-                  :key="categoryUsageFilter"
-                  class="tag-focus-cloud"
-                  :class="{ 'tag-focus-cloud--selection-mode': isCategorySelectionMode }"
-                  aria-label="Dokumenttyp-Wolke"
-                >
-                  <div
-                    v-for="item in categoryCloudItems"
-                    :key="`focus-cloud-cat-${item.category.id}`"
-                    class="tag-focus-cloud__item"
-                    :class="{ 'tag-focus-cloud__item--selected': selectedCategoryIds.has(item.category.id) }"
-                    :style="item.style"
-                  >
-                    <button
-                      type="button"
-                      class="tag-focus-chip"
-                      @click="onCategoryRowClick(item.category.id)"
-                    >
-                      <span class="tag-focus-chip__name">{{ item.category.name }}</span>
-                      <span class="tag-focus-chip__count">{{ item.usage }}</span>
-                    </button>
-                    <v-menu location="bottom end">
-                      <template #activator="{ props }">
-                        <v-btn
-                          icon="mdi-dots-vertical"
-                          size="x-small"
-                          variant="text"
-                          class="tag-focus-chip__menu"
-                          aria-label="Dokumenttyp-Aktionen"
-                          v-bind="props"
-                        />
-                      </template>
-                      <v-list density="compact">
-                        <v-list-item @click.stop="categoryDialogsRef?.openRename(item.category)">
-                          <template #prepend>
-                            <v-icon size="16">mdi-pencil-outline</v-icon>
-                          </template>
-                          <v-list-item-title>Umbenennen</v-list-item-title>
-                        </v-list-item>
-                        <v-list-item class="menu-item--danger" @click.stop="categoryDialogsRef?.openDelete(item.category)">
-                          <template #prepend>
-                            <v-icon size="16">mdi-trash-can-outline</v-icon>
-                          </template>
-                          <v-list-item-title>Löschen…</v-list-item-title>
-                        </v-list-item>
-                      </v-list>
-                    </v-menu>
-                  </div>
-                </div>
-                <PmEmptyState
-                  v-else
-                  key="empty-categories"
-                  icon="mdi-file-search-outline"
-                  title="Keine Dokumenttypen gefunden"
-                  subtitle="Passe die Suche an oder erstelle einen neuen Dokumenttyp."
                   size="md"
                 />
                 </Transition>
@@ -1576,7 +1407,7 @@
                       @update:note="metadataNotes = $event" @text-blur="commitMetadataTextFields"
                       @date-blur="handleDocumentDateBlur" @date-keydown="handleDocumentDateShortcut"
                       @correspondent-blur="handleMetadataCorrespondentBlur" @correspondent-focus="correspondentStore.ensureLoaded()"
-                      @manage-category="openDocumentTypeSettings" @manage-correspondent="openCorrespondentProfile">
+                      @manage-category="openDocumentTypeProfile" @manage-correspondent="openCorrespondentProfile">
                       <template #tags>
                           <TagInlineEditor
                             ref="metadataTagsCombobox"
@@ -1674,6 +1505,11 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
+import { useDocumentTypeEditor } from '../composables/useDocumentTypeEditor.js';
+import { findDocumentTypeRetentionRule, retentionTypeKey } from '../utils/retentionRules.js';
+import { assignDocumentType } from '../api/documentTypes.js';
+import { getDocumentTitle } from '../utils/documentTitles.js';
 import { resolveDocumentCorrespondent } from '../workspaces/documents/documentListMeta.js';
 import { correspondentParentName } from '../utils/correspondentHierarchy.js';
 const documentPreviewWidth = ref(43);
@@ -1740,7 +1576,6 @@ import TagInlineEditor from '../components/TagInlineEditor.vue';
 // Ref-basiert geöffnet (ref.open()) → müssen synchron als Instanz verfügbar
 // sein, daher eager.
 import TagDialogs from '../components/TagDialogs.vue';
-import CategoryDialogs from '../components/CategoryDialogs.vue';
 import RenameDocumentDialog from '../components/RenameDocumentDialog.vue';
 import RetentionStatusBar from '../components/RetentionStatusBar.vue';
 
@@ -1753,6 +1588,7 @@ const BatchTagDialog = defineAsyncComponent(() => import('../components/BatchTag
 const SmartFolderEditor = defineAsyncComponent(() => import('../components/SmartFolderEditor.vue'));
 const DashboardView = defineAsyncComponent(() => import('./DashboardView.vue'));
 const CorrespondentsWorkspace = defineAsyncComponent(() => import('./CorrespondentsWorkspace.vue'));
+const DocumentTypesWorkspace = defineAsyncComponent(() => import('./DocumentTypesWorkspace.vue'));
 const DossierWorkspace = defineAsyncComponent(() => import('./DossierWorkspace.vue'));
 const WikiWorkspace = defineAsyncComponent(() => import('./WikiWorkspace.vue'));
 const LernraumWorkspace = defineAsyncComponent(() => import('./LernraumWorkspace.vue'));
@@ -1857,20 +1693,6 @@ const TAG_SORT_OPTIONS = Object.freeze([
 ]);
 const TAG_BATCH_ACTIONS = Object.freeze([
   { key: 'merge', label: 'Zusammenführen', icon: 'mdi-source-merge' },
-  { key: 'delete', label: 'Löschen', icon: 'mdi-trash-can-outline', color: 'error' }
-]);
-const CATEGORY_USAGE_FILTER_OPTIONS = Object.freeze([
-  { value: 'all', label: 'Alle Dokumenttypen' },
-  { value: 'used', label: 'Genutzte Dokumenttypen' },
-  { value: 'unused', label: 'Leere Dokumenttypen' }
-]);
-const CATEGORY_SORT_OPTIONS = Object.freeze([
-  { value: 'usage_desc', label: 'Meist genutzt' },
-  { value: 'usage_asc', label: 'Wenig genutzt' },
-  { value: 'name_asc', label: 'Name A–Z' },
-  { value: 'name_desc', label: 'Name Z–A' }
-]);
-const CATEGORY_BATCH_ACTIONS = Object.freeze([
   { key: 'delete', label: 'Löschen', icon: 'mdi-trash-can-outline', color: 'error' }
 ]);
 const SEARCH_SCOPE_OPTIONS = Object.freeze([
@@ -2089,7 +1911,7 @@ const theme = useTheme();
 const { notify } = useNotifications();
 const settingsStore = useSettingsStore();
 const appSettings = computed(() => settingsStore.settings);
-const showPdfSuffix = computed(() => settingsStore.settingsDraft.ui.showFilenameSuffix);
+const { formatTitle: formatDocumentTitle, showSuffix: showPdfSuffix } = useDocumentTitles();
 
 // ── Domain Stores ────────────────────────────────────────────────────────
 const uiStore = useUiStore();
@@ -2097,6 +1919,7 @@ const authStore = useAuthStore();
 const docStore     = useDocumentStore();
 const tagStore     = useTagStore();
 const categoryStore = useCategoryStore();
+const documentTypeEditor = useDocumentTypeEditor(onDocumentTypeRenamed);
 const correspondentStore = useCorrespondentStore();
 const sidebarStore = useSidebarStore();
 const dossierStore = useDossierStore();
@@ -2708,7 +2531,7 @@ const tagViewTagName = computed(
   () => tags.value.find((t) => String(t.id) === String(tagViewTagId.value))?.name || '',
 );
 // Ansichten, die Mittel- und Detailspalte selbst belegen (kein panel-middle/-right).
-const FULL_WIDTH_VIEWS = new Set(['dashboard', 'notes', 'tag', 'search', 'correspondents']);
+const FULL_WIDTH_VIEWS = new Set(['dashboard', 'notes', 'tag', 'search', 'correspondents', 'categories']);
 // Welche Dashboard-Aufmerksamkeits-Kachel gerade als gefilterte Liste offen ist.
 const activeAttention = ref(null);
 const ATTENTION_LABELS = Object.freeze({
@@ -2838,13 +2661,14 @@ const smartFolderEditorTarget = ref(null);
 const tagDialogsRef = ref(null);
 
 // ── Kategorie-Verwaltungsansicht (analog Tag-Ansicht) ──────────────────────
-const categorySearchText = ref('');
-const categoryUsageFilter = ref('all');
-const categorySortMode = ref('usage_desc');
-const isCategorySelectionMode = ref(false);
-const selectedCategoryIds = ref(new Set());
-const isBatchCategoryDeleting = ref(false);
-const categoryDialogsRef = ref(null);
+const activeDocumentTypeId = ref(null);
+const documentTypeAssignmentsRevision = ref(0);
+const previousRetentionTypes = ref(new Map());
+const previousRetentionType = computed(() => {
+  const previous = previousRetentionTypes.value.get(activeDocumentTypeId.value);
+  const current = categoryStore.findById(activeDocumentTypeId.value)?.name;
+  return previous && hasRetentionRule(previous) && !hasRetentionRule(current) ? previous : '';
+});
 
 const previewTargetPage    = ref(null);
 const previewHighlightText = ref('');
@@ -4058,88 +3882,9 @@ const tagCloudStats = computed(() => {
   };
 });
 
-// ── Kategorie-Verwaltungsansicht: abgeleiteter Zustand ──────────────────────
 const activeCategoriesForView = computed(() =>
   sortedCategories.value.filter((category) => category?.is_active !== false)
 );
-const filteredCategories = computed(() => {
-  const query = categorySearchText.value.trim().toLocaleLowerCase('de-DE');
-  return activeCategoriesForView.value
-    .filter((category) => {
-      const usage = Number(category?.usage_count || 0);
-      if (categoryUsageFilter.value === 'used' && usage <= 0) return false;
-      if (categoryUsageFilter.value === 'unused' && usage > 0) return false;
-      if (!query) return true;
-      return String(category?.name || '').toLocaleLowerCase('de-DE').includes(query);
-    })
-    .sort(compareCategoriesForCurrentSort);
-});
-const selectedCategories = computed(() => {
-  const selected = selectedCategoryIds.value;
-  return activeCategoriesForView.value.filter((category) => selected.has(category.id));
-});
-const categoryUsageFilterLabel = computed(() =>
-  CATEGORY_USAGE_FILTER_OPTIONS.find((option) => option.value === categoryUsageFilter.value)?.label || 'Alle Dokumenttypen'
-);
-const categorySortLabel = computed(() =>
-  CATEGORY_SORT_OPTIONS.find((option) => option.value === categorySortMode.value)?.label || 'Meist genutzt'
-);
-const categoryToolbarActions = computed(() => [
-  {
-    key: 'sort',
-    icon: 'mdi-sort',
-    label: categorySortLabel.value,
-    value: categorySortMode.value,
-    options: CATEGORY_SORT_OPTIONS,
-    minWidth: 170
-  },
-  {
-    key: 'usage',
-    icon: 'mdi-filter-variant',
-    label: categoryUsageFilterLabel.value,
-    value: categoryUsageFilter.value,
-    active: categoryUsageFilter.value !== 'all',
-    options: CATEGORY_USAGE_FILTER_OPTIONS,
-    minWidth: 190
-  }
-]);
-const categoryToolbarRightActions = computed(() => [
-  {
-    key: 'create',
-    label: 'Hinzufügen',
-    disabled: isCategorySelectionMode.value
-  }
-]);
-const categoryBatchActions = computed(() => CATEGORY_BATCH_ACTIONS);
-const visibleCategoryIds = computed(() => filteredCategories.value.map((category) => category.id).filter(Boolean));
-watch(filteredCategories, () => {
-  if (!isCategorySelectionMode.value || selectedCategoryIds.value.size === 0) {
-    return;
-  }
-  const visibleIds = new Set(visibleCategoryIds.value);
-  selectedCategoryIds.value = new Set([...selectedCategoryIds.value].filter((id) => visibleIds.has(id)));
-});
-const maxCategoryUsageCount = computed(() => {
-  if (!activeCategoriesForView.value.length) return 1;
-  return Math.max(...activeCategoriesForView.value.map((category) => Number(category.usage_count || 0)), 1);
-});
-const categoryCloudItems = computed(() =>
-  [...filteredCategories.value].map((category, index) => ({
-    category,
-    usage: Number(category?.usage_count || 0),
-    style: categoryCloudItemStyle(category, index)
-  }))
-);
-const categoryCloudStats = computed(() => {
-  const source = activeCategoriesForView.value;
-  const assigned = source.filter((category) => Number(category?.usage_count || 0) > 0).length;
-  return {
-    total: source.length,
-    assigned,
-    unused: Math.max(0, source.length - assigned)
-  };
-});
-
 const activeDocumentTypeFilterName = computed(() => String(documentListQuery.documentType || '').trim());
 const activeDocumentTypeFilterCount = computed(() => activeDocumentTypeFilterName.value ? 1 : 0);
 const showDocumentTypeFilterDrawer = computed(() =>
@@ -5628,7 +5373,7 @@ function canRestoreSidebarView(viewKey) {
   if (viewKey === 'favorites') return Number(sidebarCounts.value.favorites_count || 0) > 0;
   if (viewKey === 'no_text') return settingsStore.settings.ui.sidebar_show_no_text !== false;
   if (viewKey === 'tags') return isSidebarSectionVisible('tags');
-  if (viewKey === 'categories') return isSidebarSectionVisible('kategorien');
+  if (viewKey === 'categories') return isSidebarSectionVisible('dokumente') || isSidebarSectionVisible('kategorien');
   return ['dashboard', 'all', 'notes', 'trash', 'correspondents'].includes(viewKey);
 }
 
@@ -6214,8 +5959,12 @@ async function openBackupSettings() {
   uiStore.openSettings('backup');
 }
 
-function openDocumentTypeSettings() {
-  uiStore.openSettings('categories');
+async function openDocumentTypeProfile() {
+  const name = metadataDocCategory.value;
+  const documentId = selectedDocumentId.value;
+  if (name && !categoryStore.isLoaded) await categoryStore.ensureLoaded();
+  if (selectedDocumentId.value !== documentId || metadataDocCategory.value !== name) return;
+  selectView('categories', { documentTypeId: categoryStore.findByName(name)?.id ?? null });
 }
 
 function openCorrespondentProfile() {
@@ -6231,38 +5980,8 @@ function handleSystemThemeChange() {
   }
 }
 
-function formatDocumentFilename(filename) {
-  const value = String(filename || '').trim();
-  if (!value) {
-    return '';
-  }
-  if (showPdfSuffix.value) {
-    return value;
-  }
-  // Nur eine echte Dateiendung entfernen (Buchstabe + bis zu 7 alphanum.
-  // Zeichen, z. B. .pdf/.jpeg/.docx). Frühere Variante [^./\\]+ erfasste auch
-  // Leerzeichen und kappte Titel wie "Antrag a. Rückerstattung_300768" zu
-  // "Antrag a".
-  return value.replace(/\.[A-Za-z][A-Za-z0-9]{0,7}$/, '');
-}
-
 function stripPdfSuffix(filename) {
   return String(filename || '').trim().replace(/\.pdf$/i, '');
-}
-
-function getDocumentTitle(document) {
-  if (!document || typeof document !== 'object') {
-    return '';
-  }
-  const displayName = String(document.display_name || '').trim();
-  if (displayName) {
-    return displayName;
-  }
-  return String(document.original_filename || '').trim();
-}
-
-function formatDocumentTitle(document) {
-  return formatDocumentFilename(getDocumentTitle(document));
 }
 
 function normalizeDocumentName(value) {
@@ -7009,6 +6728,7 @@ function handleGlobalKeydown(event) {
   if (handleShortcut(event, SHORTCUT_ACTIONS.HELP, openShortcutsHelp)) {
     return;
   }
+  if (isCategoryView.value) return;
   if (
     handleShortcut(event, SHORTCUT_ACTIONS.TRASH, () => {
       if (selectedDocumentDetail.value && !isTrashView.value) {
@@ -8500,6 +8220,9 @@ function selectView(viewKey, options = {}) {
     return;
   }
 
+  if (viewKey === 'categories' && options.documentTypeId !== undefined) {
+    activeDocumentTypeId.value = options.documentTypeId;
+  }
   if (viewKey === 'tags' || viewKey === 'categories') {
     leaveActiveSavedSearch();
   }
@@ -8606,6 +8329,17 @@ function showDocumentsFromDashboardYear(payload) {
 }
 
 /** Aufmerksamkeits-Kachel im Dashboard: in die passende (gefilterte) Ansicht. */
+async function handleDashboardCorrespondent(correspondent) {
+  if (correspondent?.name) {
+    await correspondentStore.ensureLoaded();
+    activeCorrespondentProfileId.value = correspondent.id
+      || correspondentStore.findByName(correspondent.name)?.id || null;
+  } else {
+    activeCorrespondentProfileId.value = null;
+  }
+  selectView('correspondents');
+}
+
 function handleDashboardAttention(key) {
   if (key === 'untagged') {
     selectView('untagged');
@@ -8975,119 +8709,18 @@ function clearCorrespondentFromSearch() {
   nextTick(focusSearchFieldInput);
 }
 
-function setCategoryUsageFilter(value) {
-  categoryUsageFilter.value = CATEGORY_USAGE_FILTER_OPTIONS.some((option) => option.value === value) ? value : 'all';
-  selectedCategoryIds.value = new Set();
-}
-
-function setCategorySortMode(value) {
-  categorySortMode.value = CATEGORY_SORT_OPTIONS.some((option) => option.value === value) ? value : 'usage_desc';
-}
-
-function handleCategoryToolbarAction({ action, value }) {
-  if (action === 'sort') {
-    setCategorySortMode(value);
+function confirmBatchCategoryDelete(selected) {
+  if (categoryStore.isCategoryMutationRunning || !selected.length) return;
+  if (selected.some(type => categoryStore.isProtectedCategory(categoryStore.findById(type.id)))) {
+    notify({ type: 'warning', message: 'Der Dokumenttyp „Sonstiges“ kann nicht gelöscht werden.' });
     return;
   }
-  if (action === 'usage') {
-    setCategoryUsageFilter(value);
-  }
-}
-
-function handleCategoryToolbarRightAction(action) {
-  if (action === 'create') {
-    categoryDialogsRef.value?.openCreate();
-  }
-}
-
-function toggleCategorySelectionMode() {
-  if (!isCategorySelectionMode.value && filteredCategories.value.length === 0) {
-    return;
-  }
-  isCategorySelectionMode.value = !isCategorySelectionMode.value;
-  if (!isCategorySelectionMode.value) {
-    selectedCategoryIds.value = new Set();
-  }
-}
-
-function selectAllVisibleCategories() {
-  selectedCategoryIds.value = new Set(visibleCategoryIds.value);
-}
-
-function toggleCategorySelection(categoryId) {
-  const next = new Set(selectedCategoryIds.value);
-  if (next.has(categoryId)) {
-    next.delete(categoryId);
-  } else {
-    next.add(categoryId);
-  }
-  selectedCategoryIds.value = next;
-}
-
-function onCategoryRowClick(categoryId) {
-  if (isCategorySelectionMode.value) {
-    toggleCategorySelection(categoryId);
-    return;
-  }
-  const category = categories.value.find((item) => item.id === categoryId);
-  if (category?.name) {
-    openCategoryDocuments(category.name);
-  }
-}
-
-function compareCategoriesForCurrentSort(left, right) {
-  const leftUsage = Number(left?.usage_count || 0);
-  const rightUsage = Number(right?.usage_count || 0);
-  const nameOrder = tagNameCollator.compare(
-    normalizeTagInput(left?.name || ''),
-    normalizeTagInput(right?.name || '')
-  );
-  switch (categorySortMode.value) {
-    case 'usage_asc':
-      return (leftUsage - rightUsage) || nameOrder;
-    case 'name_asc':
-      return nameOrder;
-    case 'name_desc':
-      return -nameOrder;
-    case 'usage_desc':
-    default:
-      return (rightUsage - leftUsage) || nameOrder;
-  }
-}
-
-function categoryCloudItemStyle(category, index = 0) {
-  const usage = Number(category?.usage_count || 0);
-  const ratio = Math.min(1, usage / maxCategoryUsageCount.value);
-  const fontSizeRem = 0.82 + ratio * 0.54;
-  const opacity = 0.72 + ratio * 0.28;
-  const fontWeight = Math.round(540 + ratio * 140);
-  const accent = tagCloudAccentPalette[index % tagCloudAccentPalette.length];
-  const floatDirection = index % 2 === 0 ? 1 : -1;
-  return {
-    '--tag-accent': accent,
-    '--tag-float-offset': `${floatDirection * (2 + (index % 3))}px`,
-    '--tag-float-duration': `${10 + (index % 5)}s`,
-    '--tag-float-delay': `${-(index % 7) * 0.85}s`,
-    fontSize: `${fontSizeRem.toFixed(3)}rem`,
-    opacity: opacity.toFixed(2),
-    fontWeight: String(fontWeight)
-  };
-}
-
-async function confirmBatchCategoryDelete() {
-  if (isBatchCategoryDeleting.value || selectedCategoryIds.value.size === 0) {
-    return;
-  }
-  const selected = selectedCategories.value;
   const count = selected.length;
-  if (count === 0) {
-    return;
-  }
   const previewNames = selected.slice(0, 6).map((category) => category.name).join(', ');
   const suffix = selected.length > 6 ? ` und ${selected.length - 6} weitere` : '';
   openDestructiveConfirm({
     title: count === 1 ? 'Dokumenttyp löschen?' : 'Dokumenttypen löschen?',
-    headerSubtitle: `${count} ${count === 1 ? 'Dokumenttyp wird' : 'Dokumenttypen werden'} entfernt.`,
+    description: count === 1 ? 'Der ausgewählte Dokumenttyp wird dauerhaft gelöscht.' : 'Die ausgewählten Dokumenttypen werden dauerhaft gelöscht.',
     body: `${previewNames}${suffix}`,
     primaryText: count === 1 ? 'Dokumenttyp löschen' : 'Dokumenttypen löschen',
     onConfirm: () => executeBatchCategoryDelete(selected)
@@ -9095,28 +8728,86 @@ async function confirmBatchCategoryDelete() {
 }
 
 async function executeBatchCategoryDelete(selected) {
-  isBatchCategoryDeleting.value = true;
+  if (selected.some(type => categoryStore.isProtectedCategory(categoryStore.findById(type.id)))) {
+    throw new Error('Der Dokumenttyp „Sonstiges“ kann nicht gelöscht werden.');
+  }
+  for (const { id } of selected) documentTypeEditor.cancelScheduled(id);
   try {
-    for (const category of selected) {
-      await categoryStore.deleteCategory(category.id);
+    for (const { id } of selected) {
+      if (!categoryStore.findById(id)) continue;
+      await documentTypeEditor.waitForSave(id);
+      await categoryStore.deleteCategory(id);
+      documentTypeEditor.forget(id);
+      if (activeDocumentTypeId.value === id) activeDocumentTypeId.value = null;
     }
-    selectedCategoryIds.value = new Set();
-    isCategorySelectionMode.value = false;
-    await categoryStore.fetchCategories();
-    ensureActiveDocumentTypeFilterIsValid();
-    sidebarStore.scheduleCounts();
   } catch (error) {
-    logDevError(error, 'store-notified');
+    for (const { id } of selected) {
+      if (categoryStore.findById(id)) documentTypeEditor.schedule(id);
+    }
+    throw error;
   } finally {
-    isBatchCategoryDeleting.value = false;
+    refreshDocumentTypesAfterMutation();
   }
 }
 
-function onCategoryMutated() {
+function onCategoryMutated(change) {
+  if (change?.action === 'deleted') documentTypeEditor.forget(change.id);
+  if (change?.action === 'unlinked') refreshDocumentsAfterTypeAssignment();
+  refreshDocumentTypesAfterMutation();
+}
+
+function refreshDocumentTypesAfterMutation() {
   void categoryStore.fetchCategories().then(() => {
     ensureActiveDocumentTypeFilterIsValid();
   });
   sidebarStore.scheduleCounts();
+}
+
+function onDocumentTypeRenamed(previousName, name) {
+  documentListCache.clear();
+  if (activeDocumentTypeFilterName.value.toLocaleLowerCase('de-DE') === previousName.toLocaleLowerCase('de-DE')) {
+    patchDocumentListQuery({ documentType: name });
+  } else if (activeView.value === 'all') {
+    void fetchDocuments(selectedDocumentId.value, { silent: true });
+  }
+  sidebarStore.scheduleCounts();
+  const id = categoryStore.findByName(name)?.id;
+  if (id && hasRetentionRule(name)) previousRetentionTypes.value.delete(id);
+  else if (id && hasRetentionRule(previousName)) previousRetentionTypes.value.set(id, previousName);
+}
+
+function hasRetentionRule(name) {
+  return Boolean(findDocumentTypeRetentionRule(appSettings.value.retention?.rules, name));
+}
+
+async function saveDocumentTypeRetentionRule(documentType, values) {
+  const retention = appSettings.value.retention;
+  let rules;
+  if (values === null) {
+    const key = retentionTypeKey(documentType);
+    rules = retention.rules.filter(item => retentionTypeKey(item.document_type) !== key);
+  } else {
+    const current = findDocumentTypeRetentionRule(retention.rules, documentType);
+    const rule = { ...values, document_type: current?.document_type ?? documentType };
+    rules = current ? retention.rules.map(item => item === current ? rule : item) : [...retention.rules, rule];
+  }
+  const saved = await settingsStore.saveSettingPatch(apiBaseUrl, {
+    patch: { retention: { rules } },
+    controlKey: 'retention_rules',
+  });
+  if (!saved) throw new Error('Eine Aufbewahrungsregel wird bereits gespeichert.');
+}
+
+async function assignReviewedDocumentTypes(ids, sourceType, targetId) {
+  await assignDocumentType(ids, sourceType, targetId);
+  refreshDocumentsAfterTypeAssignment();
+  refreshDocumentTypesAfterMutation();
+}
+
+function refreshDocumentsAfterTypeAssignment() {
+  documentTypeAssignmentsRevision.value += 1;
+  documentListCache.clear();
+  if (!isCategoryView.value) void fetchDocuments(selectedDocumentId.value, { silent: true });
 }
 
 function toggleTagFilterDrawer() {
@@ -9347,6 +9038,7 @@ watch(() => uiStore.workspaceRequestSignal, () => {
   const req = uiStore.pendingWorkspace;
   if (!req) return;
   switch (req.type) {
+    case 'openDocumentTypes': handleSidebarCategoriesView(); break;
     case 'openDocument': openDocumentFromDashboard(req.payload); break;
     case 'openDocumentReader': void openDocumentReaderFromWorkspace(req.payload); break;
     case 'openNote': openLinkedNoteInWorkspace(req.payload); break;
@@ -9985,7 +9677,8 @@ const globalPreviewTypeLabel = computed(() => ({
 const globalPreviewTitle = computed(() => {
   const item = selectedGlobalResult.value?.item;
   if (!item) return '';
-  return item.display_name || item.original_filename || item.title || item.name || 'Ohne Titel';
+  if (selectedGlobalResult.value.type === 'document') return formatDocumentTitle(item, 'Ohne Titel');
+  return item.title || item.name || 'Ohne Titel';
 });
 function handleGlobalSearchInput(value) {
   leaveDossierRoute();
@@ -10026,8 +9719,7 @@ function leaveGlobalSearchForSelection(selection) {
     tagSearchText.value = item.name;
     openTagsView();
   } else if (type === 'category') {
-    categorySearchText.value = item.name;
-    openCategoriesView();
+    selectView('categories', { documentTypeId: item.id });
   } else {
     selectView('all');
   }

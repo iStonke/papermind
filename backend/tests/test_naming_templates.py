@@ -1,6 +1,6 @@
 import unittest
 
-from app.services.naming_templates import NamingTemplateService, build_legacy_filename_from_meta
+from app.services.naming_templates import NamingTemplateService, build_legacy_filename_from_meta, duplicate_filename_fields
 
 
 class _ScalarResult:
@@ -20,6 +20,32 @@ class _TemplateDb:
 
 
 class NamingTemplateServiceTest(unittest.TestCase):
+    def test_duplicate_fields_are_recognized_across_aliases_and_formats(self) -> None:
+        self.assertEqual(duplicate_filename_fields(
+            "{betreff} {subject} {datum:yyyy} {date:dd.MM.yyyy} {typ} {document_type} {dokumenttyp}"
+        ), ["subject", "date", "doc_type"])
+        self.assertEqual(duplicate_filename_fields("{korrespondent} {absender} {monat} {jahr}"), [])
+
+    def test_preview_examples_match_actual_filename_cleanup(self) -> None:
+        meta = {
+            "document_type": "Rechnung", "doc_type": "Rechnung", "subject": "Rechnung",
+            "date": "2024-01-01", "issuer": "Muster GmbH", "amount": 87.3, "currency": "EUR",
+            "correspondent": {"name": "Muster GmbH"},
+        }
+        examples = {
+            "{betreff} {datum}": "Rechnung 2024-01-01",
+            "{betreff} {datum:dd.MM.yyyy}": "Rechnung 01.01.2024",
+            "{datum:yyyy} {monat} {betrag:euro} {currency}": "2024 Januar 87,30€ EUR",
+            "A/B:C*D?E": "A B C D E",
+            "{betreff} - {korrespondent}": "Rechnung Muster GmbH",
+            "{betreff} {unbekannt} {jahr}": "Rechnung 2024",
+            "{unbekannt}": "Rechnung Muster GmbH 87,30€",
+            "😀" * 100: "😀" * 80,
+        }
+        for template, expected in examples.items():
+            with self.subTest(template=template):
+                self.assertEqual(NamingTemplateService(_TemplateDb(template)).build_filename(meta), expected)
+
     def test_legacy_fallback_subject_first_no_type(self) -> None:
         # Hausschema: Betreff zuerst, kein Dokumenttyp, Leerzeichen-getrennt.
         meta = {

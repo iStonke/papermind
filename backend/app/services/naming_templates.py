@@ -18,10 +18,35 @@ _GERMAN_MONTHS = (
 _INVALID_TITLE_CHARS = re.compile(r'[\/\\:*?"<>|]+')
 _WHITESPACE_RE = re.compile(r"\s+")
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)(?::([^{}]+))?\}")
+_PLACEHOLDER_ALIASES = {
+    "typ": "doc_type",
+    "dokumenttyp": "doc_type",
+    "korrespondent": "correspondent",
+    "absender": "issuer",
+    "aussteller": "issuer",
+    "betreff": "subject",
+    "betrag": "amount",
+    "datum": "date",
+    "jahr": "year",
+    "monat": "month",
+}
 _TRAILING_PUNCT_RE = re.compile(r"[.,;:\-–\s]+$")
 
 
 FallbackBuilder = Callable[[dict[str, object]], str]
+
+
+def duplicate_filename_fields(template: str | None) -> list[str]:
+    seen = set()
+    duplicates = []
+    for match in _PLACEHOLDER_RE.finditer(template or ""):
+        key = _PLACEHOLDER_ALIASES.get(match[1], match[1])
+        if key == "document_type":
+            key = "doc_type"
+        if key in seen and key not in duplicates:
+            duplicates.append(key)
+        seen.add(key)
+    return duplicates
 
 
 def _clean_filename_component(value: str, *, max_len: int = 80) -> str:
@@ -125,8 +150,7 @@ def build_legacy_filename_from_meta(meta: dict[str, object]) -> str:
 class NamingTemplateService:
     """Rendert deterministische Dateinamen aus Dokumenttyp-Templates.
 
-    Fehlende Felder bleiben als ``{platzhalter}`` sichtbar. So ist sofort
-    prüfbar, welche Information für einen konsistenten Namen noch fehlt.
+    Fehlende Felder werden bei der Dateinamenerzeugung ausgelassen.
     """
 
     def __init__(self, db: Session | None = None, *, fallback_builder: FallbackBuilder | None = None) -> None:
@@ -172,19 +196,7 @@ class NamingTemplateService:
 
     def _value_for_placeholder(self, key: str, meta: dict[str, object]) -> object:
         key = str(key or "").strip()
-        aliases = {
-            "typ": "doc_type",
-            "dokumenttyp": "doc_type",
-            "korrespondent": "correspondent",
-            "absender": "issuer",
-            "aussteller": "issuer",
-            "betreff": "subject",
-            "betrag": "amount",
-            "datum": "date",
-            "jahr": "year",
-            "monat": "month",
-        }
-        canonical = aliases.get(key, key)
+        canonical = _PLACEHOLDER_ALIASES.get(key, key)
         if canonical == "correspondent":
             correspondent = meta.get("correspondent")
             if isinstance(correspondent, dict):

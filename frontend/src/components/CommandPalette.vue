@@ -93,6 +93,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { computed, nextTick, ref, watch } from 'vue';
 import { matchesShortcut, SHORTCUT_ACTIONS } from '../keyboard/shortcuts';
 import { useUiStore } from '../stores/ui';
@@ -161,10 +162,10 @@ const modKeyLabel = computed(() => {
   return /Mac|iPhone|iPad|iPod/i.test(platform) ? '⌘' : 'Ctrl+';
 });
 
+const { formatTitle } = useDocumentTitles();
+
 function documentTitle(doc) {
-  return String(doc?.display_name || '').trim()
-    || String(doc?.original_filename || '').trim()
-    || 'Unbenanntes Dokument';
+  return formatTitle(doc, 'Unbenanntes Dokument');
 }
 
 function noteTitle(note) {

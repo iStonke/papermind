@@ -35,7 +35,8 @@ test('note editor wires the roving toolbar to its toolbar ref', () => {
 test('wiki link chip is keyboard operable and announced as a button', () => {
   assert.match(wikiSource, /role="button"/);
   assert.match(wikiSource, /tabindex="0"/);
-  assert.match(wikiSource, /:aria-label="`Verweis öffnen: \$\{node\.attrs\.label\}`"/);
+  assert.match(wikiSource, /:aria-label="`Verweis öffnen: \$\{label\}`"/);
+  assert.match(wikiSource, /formatFilename\(props\.node\.attrs\.label\)/);
   assert.match(wikiSource, /@keydown\.enter\.prevent="open"/);
   assert.match(wikiSource, /@keydown\.space\.prevent="open"/);
   assert.match(wikiSource, /\.pm-wikilink:focus-visible \{/);

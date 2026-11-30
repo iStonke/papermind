@@ -27,7 +27,7 @@
           <v-icon v-else size="20">mdi-file-outline</v-icon>
         </span>
         <span class="dash-doc__text">
-          <span class="dash-doc__title">{{ doc.title }}</span>
+          <span class="dash-doc__title">{{ formatTitle(doc, "Dokument") }}</span>
           <span class="dash-doc__corr">{{ correspondentDisplayName({ name: doc.correspondent, short_name: doc.correspondent_short_name }) || 'Ohne Korrespondent' }}</span>
           <span class="dash-doc__date">{{ formatDate(doc.date) }}</span>
         </span>
@@ -38,6 +38,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../../composables/useDocumentTitles.js';
 import { correspondentDisplayName } from '../../utils/correspondentHierarchy.js';
 import { vListReveal } from '../../directives/listReveal.js';
 import { reactive } from 'vue';
@@ -47,6 +48,7 @@ import { documentThumbnailUrl } from '../../api/documents.js';
 import { formatDate, useDashboardActions } from './dashboardShared.js';
 import './dashboard.css';
 
+const { formatTitle } = useDocumentTitles();
 const dashboardStore = useDashboardStore();
 const { overview } = storeToRefs(dashboardStore);
 const actions = useDashboardActions();

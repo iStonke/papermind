@@ -1,0 +1,140 @@
+<div id="pm-alias-preview" class="viz-dotted-background">
+  <div class="pm-profile-sample">
+    <section aria-labelledby="pm-alias-title">
+      <div class="pm-section-head">
+        <h2 id="pm-alias-title">Aliase</h2>
+        <button type="button" class="pm-info cursor-interaction" aria-label="Was sind Aliase?" data-tooltip="Alternative Namen, unter denen PaperMind diese Sammlung erkennt."><i data-lucide="info" aria-hidden="true"></i></button>
+      </div>
+      <div class="pm-aliases">
+        <span class="pm-chip">Fitness <button type="button" class="pm-remove cursor-interaction" aria-label="Fitness entfernen">×</button></span>
+        <span class="pm-chip">Sport <button type="button" class="pm-remove cursor-interaction" aria-label="Sport entfernen">×</button></span>
+        <span class="pm-chip">Sportstätte <button type="button" class="pm-remove cursor-interaction" aria-label="Sportstätte entfernen">×</button></span>
+        <button type="button" class="pm-action pm-placeholder pm-add-alias cursor-interaction"><span aria-hidden="true">+</span> Alias hinzufügen</button>
+      </div>
+      <form class="pm-alias-form" hidden>
+        <input aria-label="Alias" placeholder="Alias eingeben" required maxlength="60">
+        <button class="pm-action cursor-interaction">Speichern</button>
+      </form>
+    </section>
+    <section class="pm-note-section" aria-labelledby="pm-note-title">
+      <h2 id="pm-note-title">Notiz</h2>
+      <button type="button" class="pm-action pm-placeholder pm-edit-note cursor-interaction"><span aria-hidden="true">+</span> Notiz hinzufügen</button>
+      <p class="pm-note-copy" hidden></p>
+      <form class="pm-note-form" hidden>
+        <textarea aria-label="Notiz" rows="3" placeholder="Notiz schreiben"></textarea>
+        <button class="pm-action cursor-interaction">Speichern</button>
+      </form>
+    </section>
+  </div>
+</div>
+<style>
+#pm-alias-preview { padding: 16px; }
+#pm-alias-preview .pm-profile-sample {
+  color-scheme: light dark;
+  --pm-page: light-dark(#fff, #20292d);
+  --pm-ink: light-dark(#101a1e, #eef4f6);
+  --pm-muted: light-dark(#526066, #aab8bc);
+  --pm-line: light-dark(#d6dfe0, #3d4b50);
+  --pm-teal: light-dark(#006774, #79d2db);
+  background: var(--pm-page);
+  color: var(--pm-ink);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  border-radius: 12px;
+  padding: 20px clamp(14px, 4vw, 28px);
+}
+#pm-alias-preview .pm-section-head,
+#pm-alias-preview .pm-aliases,
+#pm-alias-preview .pm-alias-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#pm-alias-preview h2 { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 650; }
+#pm-alias-preview .pm-aliases { margin-top: 10px; }
+#pm-alias-preview .pm-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding-inline: 11px 5px;
+  border: 1px solid var(--pm-line); border-radius: 999px;
+}
+#pm-alias-preview button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px;
+  background: transparent; color: var(--pm-muted); border: 0; font: inherit;
+}
+#pm-alias-preview button:hover { text-decoration: underline; }
+#pm-alias-preview .pm-action { color: var(--pm-teal); padding-inline: 5px; font-weight: 550; }
+#pm-alias-preview .pm-action span { font-size: 18px; }
+#pm-alias-preview .pm-action.pm-placeholder {
+  border: 1px dashed color-mix(in srgb, var(--pm-muted) 60%, var(--pm-line));
+  color: var(--pm-muted);
+  font-weight: 400;
+  padding-inline: 11px;
+}
+#pm-alias-preview .pm-placeholder span { color: var(--pm-teal); }
+#pm-alias-preview .pm-add-alias { border-radius: 999px; }
+#pm-alias-preview .pm-note-section { margin-top: 22px; }
+#pm-alias-preview .pm-edit-note { border-radius: 8px; min-height: 38px; margin-top: 12px; }
+#pm-alias-preview form { margin-top: 10px; }
+#pm-alias-preview [hidden] { display: none; }
+#pm-alias-preview :is(input, textarea) {
+  box-sizing: border-box; max-width: 100%; color: var(--pm-ink);
+  background: var(--pm-page); border: 1px solid var(--pm-line); border-radius: 6px;
+  padding: 7px; font: inherit;
+}
+#pm-alias-preview textarea { display: block; width: 100%; }
+#pm-alias-preview .pm-note-copy { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (pointer: coarse) { #pm-alias-preview button { min-height: 44px; } }
+</style>
+<script>
+{
+  const root = document.getElementById('pm-alias-preview');
+  const addAlias = root.querySelector('.pm-add-alias');
+  const aliasForm = root.querySelector('.pm-alias-form');
+  const aliasInput = aliasForm.querySelector('input');
+  const editNote = root.querySelector('.pm-edit-note');
+  const noteForm = root.querySelector('.pm-note-form');
+  const noteInput = noteForm.querySelector('textarea');
+  const noteCopy = root.querySelector('.pm-note-copy');
+
+  addAlias.addEventListener('click', () => {
+    aliasForm.hidden = !aliasForm.hidden;
+    if (!aliasForm.hidden) aliasInput.focus();
+  });
+  aliasForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const name = aliasInput.value.trim();
+    if (!name) return;
+    const chip = document.createElement('span');
+    chip.className = 'pm-chip';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'pm-remove cursor-interaction';
+    remove.setAttribute('aria-label', name + ' entfernen');
+    remove.textContent = '×';
+    chip.append(name + ' ', remove);
+    addAlias.before(chip);
+    aliasForm.reset();
+    aliasForm.hidden = true;
+    addAlias.focus();
+  });
+  root.querySelector('.pm-aliases').addEventListener('click', event => {
+    const remove = event.target.closest('.pm-remove');
+    if (!remove) return;
+    remove.closest('.pm-chip').remove();
+    addAlias.focus();
+  });
+  editNote.addEventListener('click', () => {
+    noteForm.hidden = !noteForm.hidden;
+    if (!noteForm.hidden) {
+      noteInput.value = noteCopy.textContent;
+      noteInput.focus();
+    }
+  });
+  noteForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const note = noteInput.value.trim();
+    noteCopy.textContent = note;
+    noteCopy.hidden = !note;
+    const plus = document.createElement('span');
+    plus.setAttribute('aria-hidden', 'true');
+    plus.textContent = '+';
+    editNote.replaceChildren(...(note ? ['Notiz bearbeiten'] : [plus, ' Notiz hinzufügen']));
+    noteForm.hidden = true;
+    editNote.focus();
+  });
+}
+</script>

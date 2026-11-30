@@ -16,6 +16,7 @@ export const DASHBOARD_ACTIONS = Symbol('pm-dashboard-actions');
 const NOOP = () => {};
 
 const FALLBACK_ACTIONS = {
+  openCorrespondent: NOOP,
   openImport: NOOP,
   openDocument: NOOP,
   attentionSelect: NOOP,

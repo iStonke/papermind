@@ -135,6 +135,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { notifyError } from '../stores/notifications';
 import { SHORTCUT_ACTIONS, handleShortcut } from '../keyboard/shortcuts';
@@ -388,8 +389,10 @@ function removeAiMessage(messageId) {
 
 // ── Formatierung ─────────────────────────────────────────────────────────────
 
+const { formatFilename, formatTitle } = useDocumentTitles();
+
 function formatCitationTitle(citation) {
-  return String(citation?.document_title || citation?.display_name || citation?.original_filename || citation?.doc_id || '').trim() || 'Unbekanntes Dokument';
+  return formatFilename(citation?.document_title) || formatTitle(citation, citation?.doc_id || 'Unbekanntes Dokument');
 }
 
 function citationPageLabel(citation) {

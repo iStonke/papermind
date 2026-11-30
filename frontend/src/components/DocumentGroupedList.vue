@@ -134,6 +134,7 @@
 </template>
 
 <script setup>
+import { formatDocumentFilename, getDocumentTitle } from '../utils/documentTitles.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import { apiGet } from '../api/client.js';
@@ -365,8 +366,7 @@ async function revealImportedDocument(id) {
 }
 
 function documentTitle(doc) {
-  const title = String(doc.display_name || doc.original_filename || '').trim() || 'Ohne Titel';
-  return props.showSuffix ? title : title.replace(/\.[A-Za-z][A-Za-z0-9]{0,7}$/, '');
+  return formatDocumentFilename(getDocumentTitle(doc, 'Ohne Titel'), props.showSuffix);
 }
 const dateFormatter = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
 function documentDate(doc) {

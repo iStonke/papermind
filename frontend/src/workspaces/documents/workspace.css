@@ -2444,17 +2444,20 @@
 .global-search-preview__summary p { margin: 0; }
 
 .workspace.workspace--tag,
-.workspace.workspace--correspondents {
+.workspace.workspace--correspondents,
+.workspace.workspace--document-types {
   grid-template-columns: 288px 1fr;
 }
 .workspace.workspace--rail.workspace--tag,
-.workspace.workspace--rail.workspace--correspondents {
+.workspace.workspace--rail.workspace--correspondents,
+.workspace.workspace--rail.workspace--document-types {
   grid-template-columns: 64px 1fr;
 }
 
 .panel-notes,
 .panel-tag,
-.panel-correspondents {
+.panel-correspondents,
+.panel-document-types {
   min-width: 0;
   overflow: hidden;
   border-right: 0;
@@ -5045,6 +5048,15 @@
   .workspace.workspace--notes,
   .workspace.workspace--rail.workspace--notes {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace.workspace--document-types {
+    grid-template-columns: 260px minmax(0, 1fr);
+    height: calc(100dvh - var(--v-layout-top, 0px) - var(--v-layout-bottom, 0px));
+  }
+
+  .workspace.workspace--rail.workspace--document-types {
+    grid-template-columns: 64px minmax(0, 1fr);
   }
 
   .workspace.workspace--search,

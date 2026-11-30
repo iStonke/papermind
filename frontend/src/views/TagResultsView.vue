@@ -82,6 +82,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { resolveDocumentCorrespondent } from '../workspaces/documents/documentListMeta.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { reactive, ref, watch } from 'vue';
@@ -118,8 +119,10 @@ async function load(tagId) {
   }
 }
 
+const { formatTitle } = useDocumentTitles();
+
 function docTitle(doc) {
-  return String(doc.display_name || doc.original_filename || '').trim() || 'Ohne Titel';
+  return formatTitle(doc, 'Ohne Titel');
 }
 
 function formatDate(iso) {

@@ -113,6 +113,7 @@ export function useRecordAutosave({ items, readDraft, toPayload, validate, persi
 
   return {
     selectedId, field, select, save, schedule, forget, flush, cancelScheduled: clearTimer,
+    waitForSave: id => jobs.get(id),
     state: computed(() => records.get(selectedId.value)?.state ?? 'idle'),
     stateFor: id => records.get(id)?.state ?? 'idle',
     isDirty: (id = selectedId.value) => {

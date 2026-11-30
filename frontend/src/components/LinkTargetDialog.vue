@@ -46,6 +46,8 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
+import { getDocumentTitle } from '../utils/documentTitles.js';
 import { resolveDocumentCorrespondent } from '../workspaces/documents/documentListMeta.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { ref, watch } from 'vue';
@@ -66,9 +68,10 @@ const isLoading = ref(false);
 let searchSeq = 0;
 let debounceTimer = 0;
 
+const { formatTitle } = useDocumentTitles();
+
 function titleOf(doc) {
-  const raw = doc.display_name || doc.original_filename || 'Dokument';
-  return raw.replace(/\.pdf$/i, '');
+  return formatTitle(doc, 'Dokument');
 }
 
 async function runSearch() {
@@ -95,7 +98,7 @@ function onQueryChange() {
 }
 
 function choose(doc) {
-  emit('select', { id: doc.id, title: titleOf(doc) });
+  emit('select', { id: doc.id, title: getDocumentTitle(doc, 'Dokument') });
   close();
 }
 

@@ -1235,168 +1235,11 @@
             <SettingsInfoCard
               icon="mdi-file-document-multiple-outline"
               title="Dokumenttypen"
-              subtitle="Auswahloptionen für den Import samt Dateiname-Templates verwalten."
+              subtitle="Verwalte die Bereiche, in denen du deine Dokumenttypen organisierst."
             />
 
-            <div class="settings-category-management">
-              <VocabularySearch
-                ref="documentTypeSearchField"
-                v-model="documentTypeSearch"
-                search-label="Dokumenttypen durchsuchen"
-                create-label="Dokumenttyp hinzufügen"
-                :can-create="canCreateDocumentTypeFromSearch"
-                :creating="isCreatingDocumentType"
-                @create="addCategory"
-              />
-
-              <div class="settings-category-filter">
-                <v-chip-group
-                  v-model="documentTypeAreaFilter"
-                  mandatory
-                  selected-class="text-primary"
-                >
-                  <v-chip value="all" size="small" variant="outlined" filter>
-                    Alle {{ categoryStore.sortedCategories.length }}
-                  </v-chip>
-                  <v-chip value="unassigned" size="small" variant="outlined" filter>
-                    Nicht zugeordnet {{ unassignedDocumentTypeCount }}
-                  </v-chip>
-                </v-chip-group>
-              </div>
-
-              <div v-list-reveal="{ selector: '.settings-category-row' }" class="settings-categories">
-                <div
-                  v-for="cat in displayedDocumentTypes"
-                  :key="cat.id"
-                  class="settings-category-row"
-                  :class="{ 'settings-category-row--active': selectedCategoryId === cat.id }"
-                >
-                  <button
-                    type="button"
-                    class="settings-category-summary"
-                    :aria-expanded="selectedCategoryId === cat.id"
-                    :aria-controls="`category-editor-${cat.id}`"
-                    @click="toggleCategory(cat)"
-                  >
-                    <div class="settings-category-main">
-                      <div class="settings-category-icon" aria-hidden="true">
-                        <v-icon size="16">{{ cat.is_active === false ? 'mdi-folder-outline' : 'mdi-file-document-multiple-outline' }}</v-icon>
-                      </div>
-                      <div class="settings-category-text">
-                        <span class="settings-category-name">{{ cat.name }}</span>
-                        <span class="settings-category-meta">
-                          {{ documentTypeAreaLabel(cat.area) }}
-                        </span>
-                      </div>
-                    </div>
-                    <div class="settings-category-actions">
-                      <span v-if="['error', 'invalid'].includes(categoryEditor.stateFor(cat.id))" class="settings-record-error">Nicht gespeichert</span>
-                      <span class="settings-category-count" :title="`${cat.usage_count || 0} Dokument(e)`">
-                        {{ cat.usage_count || 0 }}
-                      </span>
-                      <v-icon size="18" class="settings-drawer-chevron" :class="{ 'settings-drawer-chevron--open': selectedCategoryId === cat.id }">mdi-chevron-down</v-icon>
-                    </div>
-                  </button>
-
-                  <div
-                    class="settings-category-editor-shell"
-                    :id="`category-editor-${cat.id}`"
-                    :class="{ 'settings-category-editor-shell--open': selectedCategoryId === cat.id }"
-                    :aria-hidden="selectedCategoryId === cat.id ? 'false' : 'true'"
-                    :inert="selectedCategoryId === cat.id ? null : true"
-                  >
-                    <Transition name="settings-drawer" :css="animationsEnabled">
-                      <div v-if="selectedCategoryId === cat.id" class="settings-drawer">
-                        <div class="settings-drawer__clip">
-                          <div class="settings-category-editor">
-                            <div class="settings-category-editor__head">
-                              <div class="settings-category-form">
-                                <v-text-field
-                                  v-model="editingCategoryName"
-                                  :maxlength="VOCAB_NAME_MAX_LENGTH"
-                                  density="compact"
-                                  variant="outlined"
-                                  hide-details="auto"
-                                  label="Name"
-                                  :rules="[(v) => (v || '').trim().length >= 2 || 'Mindestens 2 Zeichen']"
-                                  @keydown.enter.prevent="scheduleCategoryAutosave(true)"
-                                />
-                                <v-select
-                                  v-model="editingCategoryArea"
-                                  :items="documentTypeAreas"
-                                  item-title="label"
-                                  item-value="value"
-                                  density="compact"
-                                  variant="outlined"
-                                  hide-details
-                                  clearable
-                                  label="Bereich"
-                                  placeholder="Ohne Zuordnung"
-                                  @update:model-value="scheduleCategoryAutosave(true)"
-                                />
-
-                              </div>
-                              <v-btn
-                                icon
-                                variant="text"
-                                color="error"
-                                class="settings-category-action-btn settings-category-action-btn--danger"
-                                title="Dokumenttyp löschen"
-                                aria-label="Dokumenttyp löschen"
-                                :disabled="categoryStore.isCategoryMutationRunning"
-                                @click="removeCategory(cat)"
-                              >
-                                <v-icon size="18">mdi-trash-can-outline</v-icon>
-                              </v-btn>
-                            </div>
-                            <div class="settings-category-template">
-                              <v-textarea
-                                v-model="editingCategoryTemplate"
-                                density="compact"
-                                variant="outlined"
-                                hide-details
-                                rows="2"
-                                auto-grow
-                                label="Dateiname-Template"
-                                placeholder="z. B. {betreff} {datum:dd.MM.yyyy}"
-                              />
-                              <div class="settings-template-preview">
-                                <span class="settings-template-preview__label">Vorschau</span>
-                                <span class="settings-template-preview__value">
-                                  <template
-                                    v-for="(part, index) in categoryTemplatePreviewParts"
-                                    :key="`${part.text}-${index}`"
-                                  >
-                                    <span
-                                      v-if="part.missing"
-                                      class="settings-template-preview__missing"
-                                    >{{ part.text }}</span>
-                                    <span v-else>{{ part.text }}</span>
-                                  </template>
-                                </span>
-                              </div>
-                            </div>
-                            <RecordSaveStatus :state="categorySaveState" @retry="scheduleCategoryAutosave(true)" />
-                          </div>
-                        </div>
-                      </div>
-                    </Transition>
-                  </div>
-                </div>
-
-                <div
-                  v-if="categoryStore.isLoading && categoryStore.sortedCategories.length === 0"
-                  class="settings-vocab-loading"
-                >
-                  <v-progress-circular indeterminate size="24" width="2" color="primary" />
-                  <span>Dokumenttypen werden geladen…</span>
-                </div>
-                <div v-else-if="displayedDocumentTypes.length === 0" class="settings-category-empty">
-                  {{ categoryStore.sortedCategories.length === 0
-                    ? 'Noch keine Dokumenttypen angelegt.'
-                    : 'Keine Dokumenttypen für diese Auswahl gefunden.' }}
-                </div>
-              </div>
+            <div class="type-area-settings-section">
+              <DocumentTypeAreaSettings />
             </div>
           </div>
         </section>
@@ -2534,17 +2377,13 @@
 </template>
 
 <script setup>
-import { vListReveal } from '../directives/listReveal.js';
 import { useSidebarAppearance } from '../composables/useSidebarAppearance.js';
 const { lightSidebar, setLightSidebar } = useSidebarAppearance();
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { useRecordAutosave } from '../composables/useRecordAutosave.js';
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
 import { useDisplay, useTheme } from 'vuetify';
 import BaseDialog from './BaseDialog.vue';
 import DestructiveDialog from './DestructiveDialog.vue';
 import SettingsInfoCard from './SettingsInfoCard.vue';
-import RecordSaveStatus from './RecordSaveStatus.vue';
-import VocabularySearch from './VocabularySearch.vue';
 // Nur in den Admin-Tabs „Dienste"/„System" sichtbar → als eigene Chunks lazy
 // geladen, damit sie den Haupt-Chunk des Dialogs nicht aufblähen.
 const RelatedDocumentSettings = defineAsyncComponent(() => import('./RelatedDocumentSettings.vue'));
@@ -2560,6 +2399,8 @@ import { getBaseUrl } from '../api/client';
 import { useAuthStore } from '../stores/auth';
 import { useSettingsStore } from '../stores/settings';
 import { useCategoryStore } from '../stores/categories';
+import DocumentTypeAreaSettings from './DocumentTypeAreaSettings.vue';
+import { findDocumentTypeRetentionRule, retentionPaperItems, retentionPeriodItems, retentionTypeKey } from '../utils/retentionRules.js';
 import { notifyError, useNotifications } from '../stores/notifications';
 import { useTagStore } from '../stores/tags';
 import { cleanupUnusedTags } from '../api/tags';
@@ -2635,20 +2476,6 @@ const auth = useAuthStore();
 const settingsStore = useSettingsStore();
 const categoryStore = useCategoryStore();
 
-const VOCAB_NAME_MAX_LENGTH = 30;
-const documentTypeAreas = [
-  { value: 'finance', label: 'Finanzen' },
-  { value: 'contracts_law', label: 'Verträge & Recht' },
-  { value: 'insurance', label: 'Versicherungen' },
-  { value: 'government_tax', label: 'Behörden & Steuern' },
-  { value: 'employment', label: 'Personal' },
-  { value: 'health', label: 'Gesundheit' },
-  { value: 'access_it', label: 'Zugang & IT' },
-  { value: 'other', label: 'Sonstiges' },
-];
-const documentTypeAreaLabels = Object.fromEntries(
-  documentTypeAreas.map((area) => [area.value, area.label])
-);
 const tagStore = useTagStore();
 const { notify } = useNotifications();
 const settingsDraft = settingsStore.settingsDraft;
@@ -3309,22 +3136,10 @@ async function confirmDeleteArchive() {
   }
 }
 
-// Dokumenttypen werden pro Dialog-Sitzung einmal im Hintergrund geladen.
-let categoriesSectionLoaded = false;
-
-function ensureCategoriesLoaded() {
-  if (categoriesSectionLoaded) return;
-  categoriesSectionLoaded = true;
-  void categoryStore.fetchCategories();
-}
-
 function loadSectionData(value) {
   switch (value) {
-    // „Aufbewahrung" nutzt die Dokumenttypen für die Regel-Auswahl, braucht die
-    // Kategorien also ebenso wie der Kategorien-Tab selbst.
-    case 'categories':
     case 'retention':
-      ensureCategoriesLoaded();
+      void categoryStore.ensureLoaded();
       break;
     case 'backup':
       backupSetupInitialized = false; // Panel-Zustand beim Betreten neu bestimmen
@@ -4379,30 +4194,14 @@ const retentionUsageOptions = [
   { value: 'private', label: 'Privat' },
   { value: 'business', label: 'Geschäftlich' }
 ];
-const retentionPaperItems = [
-  { title: 'Unklar', value: 'unclear' },
-  { title: 'Original behalten', value: 'keep' },
-  { title: 'Scan reicht', value: 'scan_sufficient' },
-  { title: 'Kein Original nötig', value: 'not_applicable' }
-];
-const retentionPeriodItems = [
-  { title: 'Unklar', value: null },
-  { title: 'Keine Aufbewahrungspflicht', value: 0 },
-  { title: '2 Jahre', value: 2 },
-  { title: '3 Jahre', value: 3 },
-  { title: '6 Jahre', value: 6 },
-  { title: '10 Jahre', value: 10 },
-  { title: '30 Jahre', value: 30 },
-  { title: 'Unbegrenzt', value: -1 }
-];
 const newRetentionRuleType = ref(null);
 
 const availableRetentionRuleTypes = computed(() => {
   const used = new Set(
-    settingsDraft.retention.rules.map((rule) => String(rule.document_type || '').trim().toLocaleLowerCase('de-DE'))
+    settingsDraft.retention.rules.map((rule) => retentionTypeKey(rule.document_type))
   );
   return categoryStore.categoryNames.filter(
-    (name) => !used.has(String(name || '').trim().toLocaleLowerCase('de-DE'))
+    (name) => !used.has(retentionTypeKey(name))
   );
 });
 
@@ -4446,7 +4245,7 @@ async function addRetentionRule() {
   const name = String(newRetentionRuleType.value || '').trim();
   if (!name) return;
   const previous = currentRetentionRulesSnapshot();
-  if (previous.some((rule) => String(rule.document_type).toLocaleLowerCase('de-DE') === name.toLocaleLowerCase('de-DE'))) {
+  if (findDocumentTypeRetentionRule(previous, name)) {
     return;
   }
   const next = [...previous, { document_type: name, paper_original: 'unclear', period_years: null, basis: '' }];
@@ -4729,114 +4528,10 @@ function toggleScanLineAnimationFromRow() {
   settingsStore.setScanLineAnimationEnabled(!settingsStore.scanLineAnimationEnabled);
 }
 
-// ── Dokumenttypen-Verwaltung ───────────────────────────────────────────────────
-
-const documentTypeSearchField = ref(null);
-const documentTypeSearch = ref('');
-const isCreatingDocumentType = ref(false);
-const documentTypeAreaFilter = ref('all');
-const normalizeVocabText = value => String(value || '').replace(/\s+/g, ' ').trim();
-const categoryEditor = useRecordAutosave({
-  items: () => categoryStore.categories,
-  readDraft: item => ({ name: item.name || '', template: item.naming_template || '', area: item.area || null }),
-  toPayload: draft => ({ name: normalizeVocabText(draft.name), naming_template: draft.template.trim() || null, area: draft.area || null }),
-  validate: draft => normalizeVocabText(draft.name).length >= 2 && normalizeVocabText(draft.name).length <= VOCAB_NAME_MAX_LENGTH,
-  persist: async (id, payload) => (await categoryStore.updateCategory(id, payload, { silent: true })).category,
-});
-const selectedCategoryId = categoryEditor.selectedId;
-const editingCategoryName = categoryEditor.field('name');
-const editingCategoryTemplate = categoryEditor.field('template');
-const editingCategoryArea = categoryEditor.field('area', null);
-const categorySaveState = categoryEditor.state;
-const categoryEditOrder = ref([]);
-
-const unassignedDocumentTypeCount = computed(() =>
-  categoryStore.categories.filter(category => !category.area).length
-);
-
-function stableEditorOrder(items, order) {
-  const rank = new Map(order.map((id, index) => [id, index]));
-  return [...items].sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length));
-}
-
-const documentTypeSearchName = computed(() => normalizeVocabText(documentTypeSearch.value));
-const matchingDocumentTypes = computed(() => {
-  const query = documentTypeSearchName.value.toLocaleLowerCase('de-DE');
-  return categoryStore.sortedCategories.filter(category =>
-    !query || normalizeVocabText(category.name).toLocaleLowerCase('de-DE').includes(query)
-  );
-});
-const canCreateDocumentTypeFromSearch = computed(() =>
-  documentTypeSearchName.value.length >= 2 && documentTypeSearchName.value.length <= VOCAB_NAME_MAX_LENGTH &&
-  categoryStore.isLoaded && !categoryStore.isLoading && !categoryStore.isCategoryMutationRunning &&
-  !isCreatingDocumentType.value && matchingDocumentTypes.value.length === 0
-);
-
-const displayedDocumentTypes = computed(() => {
-  const matchingIds = new Set(matchingDocumentTypes.value.map(category => category.id));
-  const filter = documentTypeAreaFilter.value;
-  const items = categoryStore.sortedCategories.filter(category => {
-    if (category.id === selectedCategoryId.value) return true;
-    const matchesArea = filter === 'all' || !category.area;
-    return matchesArea && matchingIds.has(category.id);
-  });
-  return selectedCategoryId.value ? stableEditorOrder(items, categoryEditOrder.value) : items;
-});
-
-function documentTypeAreaLabel(area) {
-  return documentTypeAreaLabels[area] || 'Ohne Zuordnung';
-}
-
-const categoryTemplatePreviewParts = computed(() =>
-  renderCategoryTemplatePreviewParts(editingCategoryTemplate.value)
-);
-
-function templatePreviewValues() {
-  return {
-    korrespondent: 'HUK',
-    absender: 'HUK',
-    aussteller: 'HUK',
-    betreff: 'Kfz-Versicherung',
-    gegenstand: 'Kfz-Versicherung',
-    sparte: 'Kfz-Versicherung',
-    datum: '01.01.2024',
-    betrag: '87,30€',
-    monat: 'Januar',
-    jahr: '2024',
-  };
-}
-
-function renderCategoryTemplatePreviewParts(template) {
-  const source = String(template || '').trim();
-  if (!source) return [{ text: 'Kein Template gesetzt.', missing: false }];
-  const values = templatePreviewValues();
-  const parts = [];
-  let lastIndex = 0;
-  const placeholderPattern = /\{([a-zA-Z_][a-zA-Z0-9_]*)(?::[^{}]+)?\}/g;
-  for (const match of source.matchAll(placeholderPattern)) {
-    if (match.index > lastIndex) {
-      parts.push({ text: source.slice(lastIndex, match.index), missing: false });
-    }
-    const key = match[1];
-    if (Object.prototype.hasOwnProperty.call(values, key)) {
-      parts.push({ text: values[key], missing: false });
-    } else {
-      parts.push({ text: match[0], missing: true });
-    }
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < source.length) {
-    parts.push({ text: source.slice(lastIndex), missing: false });
-  }
-  return parts.length ? parts : [{ text: source, missing: false }];
-}
-
 watch(
   () => props.modelValue,
   (open) => {
     if (open) {
-      // Neue Sitzung: Sektionsdaten dürfen wieder frisch geladen werden.
-      categoriesSectionLoaded = false;
       const next = resolveInitialSettingsCategory(props.initialCategory);
       const unchanged = activeCategory.value === next;
       activeCategory.value = next;
@@ -4844,26 +4539,11 @@ watch(
       // Zielsektion. Bleibt sie gleich (erneutes Öffnen auf denselben Tab), feuert
       // der Watcher nicht – dann stoßen wir das Laden hier direkt an.
       if (unchanged) loadSectionData(next);
-      ensureCategoriesLoaded();
     }
   },
   { immediate: true }
 );
 
-watch(() => categoryStore.categories, items => {
-  if (selectedCategoryId.value && !items.some(item => item.id === selectedCategoryId.value)) {
-    categoryEditor.forget(selectedCategoryId.value);
-  }
-});
-watch(documentTypeAreaFilter, () => categoryEditor.select(null));
-watch(activeCategory, (next, previous) => {
-  if (previous === 'categories') void categoryEditor.flush();
-});
-watch(() => props.modelValue, open => {
-  if (!open) {
-    void categoryEditor.flush();
-  }
-});
 watch([activeCategory, () => props.modelValue, isSettingsLoading], async () => {
   await nextTick();
   const nav = settingsNavRef.value;
@@ -4871,55 +4551,6 @@ watch([activeCategory, () => props.modelValue, isSettingsLoading], async () => {
   const tab = nav.querySelector('.pm-settings-nav__item--active');
   if (tab) nav.scrollLeft += tab.getBoundingClientRect().left - nav.getBoundingClientRect().left - 16;
 }, { immediate: true });
-onBeforeUnmount(() => {
-  void categoryEditor.flush();
-});
-
-async function addCategory() {
-  if (!canCreateDocumentTypeFromSearch.value) return;
-  const name = documentTypeSearchName.value;
-  isCreatingDocumentType.value = true;
-  try {
-    const result = await categoryStore.createCategoryByName(name);
-    if (result.ok || result.reason === 'exists') {
-      const created = categoryStore.findById(result.id);
-      if (created) selectCategory(created);
-    }
-  } catch {
-    /* Fehler wird im Store als Notification gemeldet; die Eingabe bleibt erhalten. */
-  } finally {
-    isCreatingDocumentType.value = false;
-    nextTick(() => { if (props.modelValue) documentTypeSearchField.value?.focus(); });
-  }
-}
-
-async function removeCategory(category) {
-  if (categoryStore.isCategoryMutationRunning) return;
-  categoryEditor.cancelScheduled(category.id);
-  try {
-    await categoryStore.deleteCategory(category.id);
-  } catch {
-    categoryEditor.schedule(category.id);
-    /* Fehler wird im Store als Notification gemeldet */
-  }
-}
-
-function scheduleCategoryAutosave(immediate = false) {
-  void categoryEditor.schedule(selectedCategoryId.value, immediate);
-}
-
-function toggleCategory(category) {
-  if (selectedCategoryId.value === category.id) {
-    categoryEditor.select(null);
-    return;
-  }
-  selectCategory(category);
-}
-
-function selectCategory(category) {
-  categoryEditOrder.value = displayedDocumentTypes.value.map(item => item.id);
-  categoryEditor.select(category);
-}
 </script>
 
 <style scoped src="./SettingsDialog.styles.css"></style>

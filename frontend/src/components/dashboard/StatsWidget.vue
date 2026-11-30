@@ -10,9 +10,9 @@
       v-for="card in statCards"
       :key="card.key"
       class="dash-card dash-stat"
-      :class="{ 'dash-stat--clickable': card.attentionKey }"
-      :role="card.attentionKey ? 'button' : undefined"
-      :tabindex="card.attentionKey ? 0 : undefined"
+      :class="{ 'dash-stat--clickable': card.attentionKey || card.key === 'correspondents' }"
+      :role="(card.attentionKey || card.key === 'correspondents') ? 'button' : undefined"
+      :tabindex="(card.attentionKey || card.key === 'correspondents') ? 0 : undefined"
       @click="handleStatCardClick(card)"
       @keydown.enter.prevent="handleStatCardClick(card)"
       @keydown.space.prevent="handleStatCardClick(card)"
@@ -122,6 +122,10 @@ const statCards = computed(() => {
 });
 
 function handleStatCardClick(card) {
+  if (card?.key === 'correspondents') {
+    actions.openCorrespondent();
+    return;
+  }
   if (!card?.attentionKey) return;
   actions.attentionSelect(card.attentionKey);
 }

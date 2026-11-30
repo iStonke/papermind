@@ -345,6 +345,7 @@ const PDF_RANGE_CHUNK_SIZE = 262144;
 </script>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import { TextLayer } from 'pdfjs-dist';
@@ -360,6 +361,7 @@ GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC;
 
 // ─── Props & Emits ────────────────────────────────────────────────────────────
 
+const { formatFilename, showSuffix } = useDocumentTitles();
 const props = defineProps({
   src:           { type: String, default: '' },
   targetPage:    { type: Number, default: null },
@@ -2155,7 +2157,7 @@ function applyAnnotationsToPage(innerEl, pageNum) {
         if (annot.kind === 'link') el.classList.add('pm-annot-rect--link');
       }
       if (annot.comment) el.title = annot.comment;
-      else if (annot.kind === 'link' && annot.target_document_title) el.title = `→ ${annot.target_document_title}`;
+      else if (annot.kind === 'link' && annot.target_document_title) el.title = `→ ${formatFilename(annot.target_document_title)}`;
       layer.appendChild(el);
     }
   }
@@ -2205,6 +2207,7 @@ function redrawAllAnnotations() {
 
 watch(() => props.annotations, () => redrawAllAnnotations(), { deep: true });
 watch(() => props.overlayHighlights, () => redrawAllAnnotations(), { deep: true });
+watch(showSuffix, redrawAllAnnotations);
 
 function hideSelectionMenu() {
   if (selectionMenu.value.visible) selectionMenu.value = { visible: false, x: 0, y: 0, activeColor: '' };

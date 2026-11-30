@@ -10,7 +10,7 @@
     <!-- ── Übersicht ─────────────────────────────────────────────── -->
     <div
       ref="directoryRef"
-      v-list-reveal="{ selector: '.corr-row', ready: !isDirectoryLoading, maxItems: Infinity }"
+      v-list-reveal="{ selector: '.corr-section__head, .corr-row', ready: !isDirectoryLoading, maxItems: Infinity, speed: 1.25 }"
       class="corr-list"
     >
       <PmListHeader
@@ -324,7 +324,10 @@
       <div v-if="!selected && isProfileSwitching" class="corr-state corr-profile__loading" role="status" aria-label="Korrespondent wird geladen">
         <v-progress-circular indeterminate size="22" width="2" color="primary" />
       </div>
-      <CorrespondentProfileIllustration v-else-if="!selected" />
+      <ProfileEmptyIllustration
+        v-else-if="!selected"
+        label="Kein Korrespondent ausgewählt. Wähle einen Eintrag aus der Liste, um sein Profil zu öffnen."
+      />
       <template v-else>
         <header class="corr-profile__head" :inert="isProfileSwitching">
           <button ref="profileBackRef" type="button" class="corr-profile__back corr-link" @click="backToDirectory">
@@ -538,16 +541,7 @@
                 :label="`Dokumente von ${rowLabel(selected)}`"
                 show-type
                 @load-more="loadMoreDocuments"
-              >
-                <template #empty>
-                  <p class="corr-empty corr-docs-empty">
-                    <span class="corr-docs-empty__badge" aria-hidden="true">
-                      <v-icon size="16">mdi-file-document-outline</v-icon>
-                    </span>
-                    Keine Dokumente zugeordnet
-                  </p>
-                </template>
-              </CorrespondentDocumentGrid>
+              />
             </section>
 
             <section class="corr-profile-data" aria-label="Profildaten">
@@ -943,7 +937,6 @@ import { findCorrespondentSuggestions } from '../utils/correspondentSuggestions.
 import { splitLegalForm } from '../utils/legalForms.js';
 import CorrespondentConnectionMenu from '../components/CorrespondentConnectionMenu.vue';
 import CorrespondentPersonNameFields from '../components/CorrespondentPersonNameFields.vue';
-import CorrespondentProfileIllustration from '../components/CorrespondentProfileIllustration.vue';
 import CorrespondentProfileRow from '../components/CorrespondentProfileRow.vue';
 import CorrespondentDocumentGrid from '../components/CorrespondentDocumentGrid.vue';
 import CorrespondentRecognition from '../components/CorrespondentRecognition.vue';
@@ -951,6 +944,7 @@ import ListActionToolbar from '../components/ListActionToolbar.vue';
 import PmEmptyState from '../components/PmEmptyState.vue';
 import PmInfoHeading from '../components/PmInfoHeading.vue';
 import PmListHeader from '../components/PmListHeader.vue';
+import ProfileEmptyIllustration from '../components/ProfileEmptyIllustration.vue';
 import UnassignedCorrespondentDocuments from '../components/UnassignedCorrespondentDocuments.vue';
 import { listDocuments } from '../api/documents.js';
 import { addCorrespondentRelation, deleteCorrespondentRelation, getCorrespondentProfile, listCollectionDocuments, listUnresolvedCorrespondents } from '../api/correspondents.js';
@@ -2222,74 +2216,9 @@ onMounted(() => {
 }
 /* Documents without correspondent: one distinct entry instead of document rows. */
 .corr-inbox { padding: 12px 0 6px; }
-.corr-inbox__row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 56px;
-  padding: 8px 10px 8px 12px;
-  border: 1px solid var(--pm-divider);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--pm-warning) 5%, transparent);
-  color: var(--pm-list-title);
-  cursor: pointer;
-  outline: none;
-  transition:
-    background-color var(--pm-duration-normal) var(--pm-easing),
-    border-color var(--pm-duration-normal) var(--pm-easing),
-    box-shadow var(--pm-duration-normal) var(--pm-easing);
-}
-.corr-inbox__row:hover {
-  background: color-mix(in srgb, var(--pm-warning) 9%, transparent);
-  border-color: color-mix(in srgb, var(--pm-warning) 35%, var(--pm-divider));
-}
-.corr-inbox__row:focus-visible { border-color: color-mix(in srgb, var(--pm-accent) 55%, transparent); }
-.corr-inbox__row.is-selected,
-.corr-inbox__row.is-selected:hover {
-  border-color: transparent;
-  background-color: var(--pm-list-card-selected);
-  box-shadow: var(--pm-list-card-shadow);
-}
-.corr-inbox__row.is-selected::before {
-  content: '';
-  position: absolute;
-  inset: 9px auto 9px 4px;
-  width: 3px;
-  border-radius: 4px;
-  background: var(--pm-list-accent);
-  pointer-events: none;
-}
-.corr-inbox__icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  color: var(--pm-error);
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
-}
-.corr-inbox__text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; line-height: 1.25; }
-.corr-inbox__title { font-size: 0.9rem; font-weight: 600; }
-.corr-inbox__subtitle { color: var(--pm-muted); font-size: 0.76rem; }
-.corr-inbox__count {
-  flex: none;
-  min-width: 22px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--pm-warning) 18%, transparent);
-  color: var(--pm-text);
-  font-size: 0.76rem;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-.corr-inbox__chevron { flex: none; color: var(--pm-muted); }
 .corr-inbox + .corr-inbox { padding-top: 0; }
-.corr-inbox + .corr-section { margin-top: 6px; border-top: 1px solid var(--pm-divider); }
-.corr-section + .corr-section {
-  margin-top: 6px;
+:is(.corr-inbox, .corr-section) + .corr-section { margin-top: 6px; }
+:is(.corr-inbox, .corr-section) + .corr-section > .corr-section__head {
   border-top: 1px solid var(--pm-divider);
 }
 .corr-section__head {
@@ -2801,16 +2730,6 @@ button.corr-note:where(:not(.corr-note--empty)) {
 }
 .corr-placeholder__title { color: var(--pm-text); font-weight: 600; }
 .corr-placeholder__hint { color: var(--pm-muted); font-size: 0.75rem; }
-.corr-docs-empty { display: flex; align-items: center; gap: 10px; color: var(--pm-muted); }
-.corr-docs-empty__badge {
-  display: grid;
-  place-items: center;
-  flex: 0 0 30px;
-  height: 30px;
-  border: 1px solid var(--pm-divider);
-  border-radius: 8px;
-  color: var(--pm-accent-text);
-}
 .corr-note--input {
   width: auto;
   min-width: min(28ch, 100%);
@@ -2844,3 +2763,4 @@ button.corr-note:where(:not(.corr-note--empty)) {
   .corr-placeholder { min-height: 44px; }
 }
 </style>
+<style scoped src="../theme/documentReviewEntry.css"></style>

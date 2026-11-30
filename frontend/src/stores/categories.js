@@ -2,7 +2,7 @@
  * useCategoryStore
  *
  * Verwaltet die Liste der zur Verfügung stehenden Dokumenttypen
- * sowie alle CRUD-Operationen. Wird in den Einstellungen gepflegt und
+ * sowie alle CRUD-Operationen. Wird unter Dokumente → Dokumenttypen gepflegt und
  * speist u. a. das Dokumenttyp-Dropdown im Import-Dialog.
  */
 import { defineSessionStore as defineStore } from './sessionStores.js';
@@ -14,6 +14,8 @@ import {
   renameCategory as apiRenameCategory,
   updateCategory as apiUpdateCategory,
 } from '../api/categories.js';
+import { unlinkDocumentTypeDocuments, listDocumentTypeAreas, createDocumentTypeArea, renameDocumentTypeArea, removeDocumentTypeArea } from '../api/documentTypes.js';
+import { documentTypeAreas } from '../utils/documentTypeAreas.js';
 import { mapApiError, useNotifications } from './notifications.js';
 import { reconcileRecordReload } from '../utils/recordReload.js';
 
@@ -26,11 +28,17 @@ export const useCategoryStore = defineStore('categories', () => {
 
   // ── State ──────────────────────────────────────────────────────────────
   const categories = ref([]);
+  const areas = ref(documentTypeAreas.map((area, index) => ({ key: area.value, name: area.label, sort_order: index })));
+  const areaLoadError = ref('');
+  const areaOptions = computed(() => areas.value.map(area => ({ value: area.key, label: area.name })));
+  const defaultAreaKey = computed(() => areas.value.find(area => area.key === 'other')?.key ?? areas.value[0]?.key);
+  const areaLabel = key => areas.value.find(area => area.key === key)?.name;
   const isLoaded = ref(false);
   const isLoading = ref(false);
   const pendingMutations = ref(0);
   const isCategoryMutationRunning = computed(() => pendingMutations.value > 0);
   let listVersion = 0;
+  let areaVersion = 0;
   const recordVersions = new Map();
 
   // ── Getters ──────────────────────────────────────────────────────────────
@@ -70,6 +78,7 @@ export const useCategoryStore = defineStore('categories', () => {
   };
 
   const findById = (id) => categories.value.find((c) => String(c?.id) === String(id)) ?? null;
+  const isProtectedCategory = category => normalizeCategoryName(category?.name).toLocaleLowerCase('de-DE') === 'sonstiges';
 
   function applyRecord(updated) {
     if (!updated?.id) return;
@@ -89,7 +98,7 @@ export const useCategoryStore = defineStore('categories', () => {
     isLoading.value = true;
     const requestedVersion = listVersion;
     try {
-      const payload = await listCategories(true);
+      const [payload] = await Promise.all([listCategories(true), fetchAreas()]);
       categories.value = reconcileRecordReload(categories.value, payload?.items ?? [], recordVersions, requestedVersion);
       isLoaded.value = true;
     } catch (error) {
@@ -103,6 +112,38 @@ export const useCategoryStore = defineStore('categories', () => {
   async function ensureLoaded() {
     if (isLoaded.value) return;
     await fetchCategories();
+  }
+
+  async function fetchAreas() {
+    const requestedVersion = areaVersion;
+    try {
+      const payload = await listDocumentTypeAreas();
+      if (!Array.isArray(payload?.items) || !payload.items.length) throw new Error('Bereiche konnten nicht geladen werden.');
+      if (requestedVersion === areaVersion) areas.value = payload.items;
+      areaLoadError.value = '';
+    } catch (error) {
+      areaLoadError.value = mapApiError(error, 'Bereiche konnten nicht geladen werden.');
+    }
+  }
+
+  async function addArea(name) {
+    const created = await createDocumentTypeArea(name);
+    areaVersion += 1;
+    areas.value = [...areas.value, created];
+    return created;
+  }
+
+  async function renameArea(key, name) {
+    const updated = await renameDocumentTypeArea(key, name);
+    areaVersion += 1;
+    areas.value = areas.value.map(area => area.key === key ? { ...area, ...updated } : area);
+  }
+
+  async function deleteArea(key, replacementKey) {
+    await removeDocumentTypeArea(key, replacementKey);
+    areaVersion += 1;
+    for (const item of categories.value.filter(type => type.area === key)) applyRecord({ ...item, area: replacementKey });
+    areas.value = areas.value.filter(area => area.key !== key);
   }
 
   /** POST /api/document-types */
@@ -199,7 +240,12 @@ export const useCategoryStore = defineStore('categories', () => {
   }
 
   /** DELETE /api/document-types/{id} */
-  async function deleteCategory(id) {
+  async function deleteCategory(id, { reportError = true } = {}) {
+    if (isProtectedCategory(findById(id))) {
+      const message = 'Der Dokumenttyp „Sonstiges“ kann nicht gelöscht werden.';
+      if (reportError) notify({ type: 'warning', message });
+      throw new Error(message);
+    }
     pendingMutations.value += 1;
     try {
       await apiDeleteCategory(id);
@@ -208,8 +254,24 @@ export const useCategoryStore = defineStore('categories', () => {
       categories.value = categories.value.filter((c) => c.id !== id);
       notify({ type: 'success', title: 'Dokumenttyp', message: 'Dokumenttyp gelöscht.' });
     } catch (error) {
-      notify({ type: 'error', message: mapApiError(error, 'Dokumenttyp konnte nicht gelöscht werden.') });
+      if (reportError) notify({ type: 'error', message: mapApiError(error, 'Dokumenttyp konnte nicht gelöscht werden.') });
       throw error;
+    } finally {
+      pendingMutations.value = Math.max(0, pendingMutations.value - 1);
+    }
+  }
+
+  async function unlinkDocuments(id) {
+    pendingMutations.value += 1;
+    try {
+      const { count } = await unlinkDocumentTypeDocuments(id);
+      const current = findById(id);
+      if (current) applyRecord({ ...current, usage_count: 0 });
+      notify({
+        type: 'success',
+        title: 'Dokumenttyp',
+        message: count === 1 ? '1 Dokumentzuordnung wurde gelöst.' : `${count} Dokumentzuordnungen wurden gelöst.`,
+      });
     } finally {
       pendingMutations.value = Math.max(0, pendingMutations.value - 1);
     }
@@ -218,6 +280,7 @@ export const useCategoryStore = defineStore('categories', () => {
   return {
     // State
     categories,
+    areas, areaOptions, defaultAreaKey, areaLabel, areaLoadError,
     isLoaded,
     isLoading,
     isCategoryMutationRunning,
@@ -227,12 +290,15 @@ export const useCategoryStore = defineStore('categories', () => {
     // Helpers
     findByName,
     findById,
+    isProtectedCategory,
     // Actions
     fetchCategories,
+    fetchAreas, addArea, renameArea, deleteArea,
     ensureLoaded,
     createCategoryByName,
     updateCategory,
     renameCategory,
     deleteCategory,
+    unlinkDocuments,
   };
 });

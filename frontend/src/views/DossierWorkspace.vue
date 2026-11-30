@@ -874,6 +874,8 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
+import { getDocumentTitle } from '../utils/documentTitles.js';
 import { resolveDocumentCorrespondent } from '../workspaces/documents/documentListMeta.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, resolveComponent, watch } from 'vue';
@@ -896,7 +898,7 @@ import {
   filterAndSortDossiers,
 } from '../utils/dossierOverview.js';
 import { arrangeDossierRects } from '../utils/dossierArrange.js';
-import { dossierDocumentCardTitle, dossierDocumentPageLabel } from '../utils/dossierCards.js';
+import { dossierDocumentPageLabel } from '../utils/dossierCards.js';
 import { resolveDossierConnectionPath } from '../utils/dossierConnections.js';
 import { DEFAULT_DOSSIER_TITLE, shouldDiscardDossierDraft } from '../utils/dossierDraft.js';
 import { consumeDossierSidebarEntryAnimation } from '../utils/dossierEntryAnimation.js';
@@ -1124,7 +1126,7 @@ const sizeOf = (item) => CARD[item.item_type] || CARD.document;
 const snap = (value) => Math.round(value / GRID) * GRID;
 
 function itemTitle(item) {
-  if (item.item_type === 'document') return item.document?.title || 'Dokument';
+  if (item.item_type === 'document') return documentTitle(item.document);
   if (item.item_type === 'image') return item.image_filename || 'Bild/Foto';
   if (item.item_type === 'note') return item.note_title || 'Notiz';
   return item.link_title || item.link_url || 'Link';
@@ -1173,7 +1175,7 @@ const DossierItemCard = defineComponent({
         ]);
       }
       if (it.item_type === 'document') {
-        const title = dossierDocumentCardTitle(it.document);
+        const title = documentTitle(it.document);
         const source = resolveDocumentCorrespondent(it.document) || it.document?.document_type || 'Dokument';
         const pageLabel = dossierDocumentPageLabel(it.document);
         return h('div', { class: cls }, [
@@ -1191,7 +1193,7 @@ const DossierItemCard = defineComponent({
             props.groupTitle ? h('span', { class: 'dsr-card__group', title: props.groupTitle }, props.groupTitle) : null,
           ]),
           h('div', { class: 'dsr-card__content' }, [
-            h('div', { class: 'dsr-card__title', title: title.full }, title.display),
+            h('div', { class: 'dsr-card__title', title }, title),
             h('div', { class: 'dsr-card__meta' }, [
               h('span', { class: 'dsr-card__source', title: source }, source),
               pageLabel ? h('span', { class: 'dsr-card__pages' }, pageLabel) : null,
@@ -1314,7 +1316,8 @@ const selectionBoxStyle = computed(() => {
 
 function isDimmed(item) {
   const query = boardSearch.value.trim().toLocaleLowerCase('de-DE');
-  return !!query && !itemTitle(item).toLocaleLowerCase('de-DE').includes(query);
+  const title = item.item_type === 'document' ? getDocumentTitle(item.document, 'Dokument') : itemTitle(item);
+  return !!query && !title.toLocaleLowerCase('de-DE').includes(query);
 }
 
 function itemPlacement(item, position = basePos(item)) {
@@ -1949,7 +1952,9 @@ function formatOverviewDate(entry) {
   const label = entry.archived_at ? 'archiviert' : 'geändert';
   return `${label} ${new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: 'short' }).format(new Date(value))}`;
 }
-function documentTitle(document) { return document.display_name || document.original_filename || 'Dokument'; }
+const { formatTitle } = useDocumentTitles();
+
+function documentTitle(document) { return formatTitle(document, 'Dokument'); }
 function propertyValue(property) {
   if (property.value_type === 'date') return formatDate(property.value_date);
   if (property.value_type === 'number') return property.value_number ?? '';

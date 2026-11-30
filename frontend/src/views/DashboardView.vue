@@ -70,6 +70,7 @@ const emit = defineEmits([
   'create-note',
   'open-document',
   'attention-select',
+  'open-correspondent',
   'show-all-recent',
   'search-term',
   'year-select',
@@ -100,6 +101,7 @@ function onWidgetAction() {
 // Interaktionen über diesen provide/inject-Kanal zurück, der sie auf die
 // bestehenden Component-Events des Elternteils (DocumentsWorkspace) abbildet.
 provide(DASHBOARD_ACTIONS, {
+  openCorrespondent: (correspondent = null) => emit('open-correspondent', correspondent),
   openDocument: (id) => emit('open-document', id),
   attentionSelect: (key) => emit('attention-select', key),
   showAllRecent: () => emit('show-all-recent'),

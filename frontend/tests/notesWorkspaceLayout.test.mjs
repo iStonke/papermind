@@ -487,7 +487,8 @@ test('linked documents use a compact header chip and the library picker pattern'
   assert.match(workspaceEditorSource, /documentPickerSearchTimer[\s\S]*?280/);
   assert.match(workspaceEditorSource, /useSettingsStore/);
   assert.match(workspaceEditorSource, /showFilenameSuffix/);
-  assert.match(workspaceEditorSource, /formatDocumentFilename[\s\S]*?replace\(\/\\\.\[A-Za-z\]/);
+  assert.match(workspaceEditorSource, /formatDocumentFilename as formatFilename/);
+  assert.match(workspaceEditorSource, /formatFilename\(filename, showFilenameSuffix\.value\)/);
   assert.match(workspaceEditorSource, /\.note-workspace-editor__doc-chip-label\s*\{[\s\S]*?text-overflow:\s*ellipsis/);
   assert.doesNotMatch(workspaceEditorSource, /note-workspace-editor__document-card/);
 });

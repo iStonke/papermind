@@ -94,6 +94,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue';
 import { documentFileUrl } from '../api/documents.js';
 import { formatDocumentDateInputFromIso } from '../utils/dates.js';
@@ -135,8 +136,10 @@ const pageLabel = computed(() => {
 });
 const dateLabel = computed(() => formatDocumentDateInputFromIso(current.value?.document_date));
 
+const { formatTitle } = useDocumentTitles();
+
 function titleOf(item) {
-  return item?.title || item?.original_filename || 'Ohne Titel';
+  return formatTitle(item, 'Ohne Titel');
 }
 
 function close() {

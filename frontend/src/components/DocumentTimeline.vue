@@ -72,6 +72,7 @@
 </template>
 
 <script setup>
+import { formatDocumentFilename, getDocumentTitle } from '../utils/documentTitles.js';
 import { resolveDocumentCorrespondent } from '../workspaces/documents/documentListMeta.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { computed, reactive, ref } from 'vue';
@@ -147,9 +148,7 @@ const thumbError = reactive({});
 const thumbUrl = (id) => documentThumbnailUrl(id);
 
 function docTitle(doc) {
-  let title = String(doc.display_name || doc.original_filename || '').trim() || 'Ohne Titel';
-  if (!props.showSuffix) title = title.replace(/\.pdf$/i, '');
-  return title;
+  return formatDocumentFilename(getDocumentTitle(doc, 'Ohne Titel'), props.showSuffix);
 }
 
 function docType(doc) {

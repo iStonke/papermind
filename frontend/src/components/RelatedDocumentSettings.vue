@@ -29,18 +29,19 @@
   <div v-else class="related-settings-preview">
     <h3>Beispielvorschau</h3>
     <p>Wähle ein Dokument und sieh, wie sich die Vorschläge mit deiner Gewichtung verändern.</p>
-    <v-autocomplete v-model="selectedId" v-model:search="search" :items="documents" item-title="label" item-value="id"
+    <v-autocomplete v-model="selectedId" v-model:search="search" :items="documents" :item-title="documentLabel" item-value="id"
       label="Beispieldokument" aria-label="Beispieldokument" variant="outlined" density="comfortable" hide-details clearable no-filter
       :loading="searching" no-data-text="Keine Dokumente gefunden" />
     <p v-if="searchError" role="alert" class="related-settings__error">Dokumente konnten nicht geladen werden.
       <button type="button" @click="loadDocuments()">Erneut versuchen</button>
     </p>
     <RelatedDocumentsSection v-if="selectedId" :document-id="selectedId" :preferences="preferences" enabled read-only
-      :show-suffix="store.settings.ui.showFilenameSuffix" />
+      :show-suffix="store.settingsDraft.ui.showFilenameSuffix" />
     <p v-else-if="!searching && !searchError" class="related-settings__hint">Wähle ein vorhandenes Dokument, um die Vorschläge zu vergleichen.</p>
   </div>
 </template>
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useSettingsStore } from '../stores/settings.js';
 import { getBaseUrl } from '../api/client.js';
@@ -48,6 +49,7 @@ import { listDocuments } from '../api/documents.js';
 import { normalizeRelatedPreferences, relatedFeatures, relatedProfiles } from '../utils/relatedPreferences.js';
 import RelatedDocumentsSection from './RelatedDocumentsSection.vue';
 const props = defineProps({ preview: Boolean });
+const { formatTitle } = useDocumentTitles();
 const store = useSettingsStore();
 const preferences = computed(() => normalizeRelatedPreferences(store.settingsDraft.ui.related_documents));
 const saving = computed(() => Boolean(store.isSettingSaving.related_documents));
@@ -69,6 +71,7 @@ async function save(value) {
 }
 function setWeight(key, value) { void save({ profile: 'custom', weights: { ...preferences.value.weights, [key]: value } }); }
 const documents = ref([]), selectedId = ref(null), search = ref(''), searching = ref(false), searchError = ref(false);
+const documentLabel = (item) => formatTitle(item, 'Unbenanntes Dokument');
 let searchTimer, requestId = 0;
 async function loadDocuments(selectFirst = false) {
   const revision = ++requestId;
@@ -79,10 +82,7 @@ async function loadDocuments(selectFirst = false) {
     const result = await listDocuments(query.toString());
     if (revision !== requestId) return;
     const selected = documents.value.find(item => item.id === selectedId.value);
-    const options = (result.items || []).filter(item => !item.is_deleted).map(item => {
-      const title = String(item.display_name || item.original_filename || 'Unbenanntes Dokument').trim();
-      return { id: item.id, label: store.settings.ui.showFilenameSuffix ? title : title.replace(/\.[A-Za-z][A-Za-z0-9]{0,7}$/, '') };
-    });
+    const options = (result.items || []).filter(item => !item.is_deleted);
     if (selected && !options.some(item => item.id === selected.id)) options.unshift(selected);
     documents.value = options;
     if (selectFirst && !selectedId.value) selectedId.value = options[0]?.id || null;
@@ -90,7 +90,8 @@ async function loadDocuments(selectFirst = false) {
   finally { if (revision === requestId) searching.value = false; }
 }
 watch(search, value => {
-  if (!props.preview || value === documents.value.find(item => item.id === selectedId.value)?.label) return;
+  const selected = documents.value.find(item => item.id === selectedId.value);
+  if (!props.preview || (selected && value === documentLabel(selected))) return;
   clearTimeout(searchTimer);
   requestId++; // Invalidate a previous search while the next one is debounced.
   searchTimer = setTimeout(() => { void loadDocuments(); }, 250);

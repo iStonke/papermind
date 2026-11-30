@@ -15,7 +15,10 @@
     </p>
     <template v-else-if="!loading && !documents.length">
       <slot name="empty">
-        <p class="cdg__state">{{ emptyText }}</p>
+        <PmInlineEmptyState v-if="size === 'regular'" icon="mdi-file-document-outline">
+          {{ emptyText ?? 'Keine Dokumente zugeordnet' }}
+        </PmInlineEmptyState>
+        <p v-else class="cdg__state">{{ emptyText ?? 'Keine Dokumente.' }}</p>
       </slot>
     </template>
 
@@ -70,7 +73,7 @@
         {{ loadingMore ? 'Lädt …' : `Weitere ${total - documents.length} laden` }}
       </button>
     </div>
-    <DocumentPreviewOverlay v-model="previewId" :items="overlayItems" :thumbnail="previewThumbnail" @closed="focusTile" />
+    <DocumentPreviewOverlay v-model="previewId" :items="overlayItems" :thumbnail="previewThumbnail" :container="previewContainer" @closed="focusTile" />
 
     <p v-if="loadMoreFailed" class="cdg__state cdg__state--center" role="status">
       Weitere Dokumente konnten nicht geladen werden.
@@ -80,8 +83,11 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
+import { getDocumentTitle } from '../utils/documentTitles.js';
 import { computed, nextTick, ref } from 'vue';
 import DocumentPreviewOverlay from './DocumentPreviewOverlay.vue';
+import PmInlineEmptyState from './PmInlineEmptyState.vue';
 import { documentThumbnailUrl } from '../api/documents.js';
 
 const props = defineProps({
@@ -94,8 +100,9 @@ const props = defineProps({
   loadMoreFailed: Boolean,
   skeletonCount: { type: Number, default: 6 },
   label: { type: String, default: 'Dokumente' },
-  emptyText: { type: String, default: 'Keine Dokumente.' },
+  emptyText: String,
   showType: Boolean,
+  previewContainer: { type: String, default: undefined },
   /** compact = in Sammlungs-Panels, regular = eigenständig im Profil. */
   size: { type: String, default: 'regular', validator: (v) => ['compact', 'regular'].includes(v) },
   /** grid = mehrzeiliges Raster, row = eine waagerecht scrollende Reihe (lädt am Ende nach). */
@@ -109,7 +116,7 @@ const previewId = ref(null);
 const previewThumbnail = ref(null);
 const overlayItems = computed(() => props.documents.map(doc => ({
   document_id: doc.id,
-  title: titleOf(doc),
+  title: getDocumentTitle(doc),
   document_type: doc.document_type,
   document_date: doc.document_date || null,
 })));
@@ -135,8 +142,10 @@ function thumbnail(doc) {
   return doc.updated_at ? `${base}${base.includes('?') ? '&' : '?'}thumb_v=${encodeURIComponent(doc.updated_at)}` : base;
 }
 
+const { formatTitle } = useDocumentTitles();
+
 function titleOf(doc) {
-  return String(doc.display_name || doc.original_filename || '').trim() || 'Ohne Titel';
+  return formatTitle(doc, 'Ohne Titel');
 }
 
 function formatDate(iso) {

@@ -430,6 +430,7 @@
 </template>
 
 <script setup>
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
 import { formatSearchSnippet } from '../utils/searchSnippet.js';
@@ -767,7 +768,7 @@ function cancelImportLanding() {
     importArrivalMarkerTimer = 0;
   }
 }
-const showPdfSuffixComputed = computed(() => settingsStore.settingsDraft?.ui?.showFilenameSuffix ?? false);
+const { formatTitle: formatDocumentTitle } = useDocumentTitles();
 const DOCUMENT_LIST_BOTTOM_SPACER = 16;
 const effectiveBottomSpacerHeight = computed(() =>
   DOCUMENT_LIST_BOTTOM_SPACER + Math.max(0, Number(props.bottomSpacerHeight || 0))
@@ -1445,27 +1446,6 @@ function onRowClick(event, documentId) {
 }
 
 // ── Formatting helpers ─────────────────────────────────────────────────────
-function getDocumentTitle(document) {
-  if (!document || typeof document !== 'object') return '';
-  const displayName = String(document.display_name || '').trim();
-  if (displayName) return displayName;
-  return String(document.original_filename || '').trim();
-}
-
-function formatDocumentFilename(filename) {
-  const value = String(filename || '').trim();
-  if (!value) return '';
-  if (showPdfSuffixComputed.value) return value;
-  // Nur eine echte Dateiendung entfernen (Buchstabe + bis zu 7 alphanum.
-  // Zeichen). Frühere Variante [^./\\]+ erfasste auch Leerzeichen und kappte
-  // Titel wie "Antrag a. Rückerstattung_300768" zu "Antrag a".
-  return value.replace(/\.[A-Za-z][A-Za-z0-9]{0,7}$/, '');
-}
-
-function formatDocumentTitle(document) {
-  return formatDocumentFilename(getDocumentTitle(document));
-}
-
 function formatDate(value) {
   if (!value) return '-';
   const formatter = new Intl.DateTimeFormat('de-DE', {

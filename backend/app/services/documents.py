@@ -51,7 +51,7 @@ from app.schemas.documents import (
     SortOrder,
 )
 from app.services.ai_classification import apply_ollama_classification
-from app.services.document_knowledge import knowledge_value
+from app.services.document_knowledge import knowledge_value, mark_manual_metadata
 from app.services.document_types import (
     document_type_hint_map,
     document_type_names,
@@ -759,7 +759,7 @@ class DocumentService:
                         "AI_METADATA_DISABLED",
                         "KI-Metadaten sind in den Einstellungen deaktiviert.",
                     )
-                doc_type_vocab = load_active_document_type_vocab(self.db)
+                doc_type_vocab = load_active_document_type_vocab(self.db, self.owner_id)
                 classification_warning = apply_ollama_classification(
                     document,
                     extracted_text=text_value,
@@ -1530,9 +1530,7 @@ class DocumentService:
             if field in data:
                 setattr(document, field, data[field])
         if changed:
-            flags = dict(getattr(document, "flags", None) or {})
-            flags["manual_metadata_fields"] = sorted(set(flags.get("manual_metadata_fields") or []) | changed)
-            document.flags = flags
+            mark_manual_metadata(document, changed)
 
         self.db.commit()
         updated = self.get_document_or_404(document_id)
