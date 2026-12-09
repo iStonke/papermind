@@ -1,5 +1,5 @@
 import { defineSessionStore as defineStore } from './sessionStores.js';
-import { sourcePages, defaultImportForm } from '../utils/importWorkflow.js';
+import { sourcePages, defaultImportForm, isGeneratedScanTitle, scanFallbackTitle } from '../utils/importWorkflow.js';
 import { scannerDraft, scannerPageCount } from '../utils/importScanDraft.js';
 
 function makeId(prefix) {
@@ -202,7 +202,18 @@ export const useImportStagingStore = defineStore('importStaging', {
       this.$patch({ batchId: draft.batchId, createdAt: draft.createdAt, documents: draft.documents,
         sourceMetaById: new Map(draft.sourceMeta), stagingFiles: new Map(draft.files),
         pendingCommit: draft.pendingCommit, availableDraft: null });
+      this.normalizeDraftScanTitles();
       return true;
+    },
+    normalizeDraftScanTitles() {
+      if (this.pendingCommit) return;
+      for (const doc of this.documents) {
+        const form = doc.meta?.form;
+        if (form?.touched?.title || form?.aiFilled?.title || !isGeneratedScanTitle(doc.title)) continue;
+        if (doc.pages.some(page => this.sourceMetaById.get(page.sourceFileId)?.sourceType === 'scanner')) {
+          doc.title = scanFallbackTitle(doc.title, this.createdAt);
+        }
+      }
     },
     completePages(pageIds) {
       const completed = new Set(pageIds);

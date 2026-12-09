@@ -1,6 +1,24 @@
 import { parseDocumentDateInput } from './dates.js';
 
-const EMPTY = /^(?:ohne betreff|kein betreff|unbekannt|unknown|null|none|n\/a|nicht erkannt|unbenannt|untitled|sonstiges|neues dokument|dokument|scan(?:\s*[-–]\s*\d[\d. -]*)?)$/iu;
+const EMPTY = /^(?:ohne betreff|kein betreff|unbekannt|unknown|null|none|n\/a|nicht erkannt|unbenannt|untitled|sonstiges|neues dokument|dokument|scan(?:\s*[-–]\s*\d[\d. -]*| vom \d{2}\.\d{2}\.\d{4})?)$/iu;
+const GENERATED_SCAN_TITLE = /^scan[-_](\d{4})(\d{2})(\d{2})[-_]\d{6}(?:[-_]|(?:\.pdf)?$)/iu;
+const SCAN_DATE_FORMAT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+export function isGeneratedScanTitle(title) {
+  return GENERATED_SCAN_TITLE.test(String(title || '').trim());
+}
+
+export function scanFallbackTitle(filename, createdAt) {
+  // The scanner's filename records the local scan date, even if it arrives later.
+  const match = GENERATED_SCAN_TITLE.exec(String(filename || '').trim());
+  if (match) {
+    const date = parseDocumentDateInput(`${match[3]}.${match[2]}.${match[1]}`);
+    if (date.ok) return `Scan vom ${date.display}`;
+  }
+  const date = createdAt ? new Date(createdAt) : new Date();
+  return `Scan vom ${SCAN_DATE_FORMAT.format(Number.isNaN(date.getTime()) ? new Date() : date)}`;
+}
+
 export function meaningfulSuggestion(value) {
   const text = String(value || '').replace(/\s+/gu, ' ').trim();
   return text && !EMPTY.test(text) && !/^ohne betreff(?:$|[\s:–-])/iu.test(text) ? text : '';

@@ -2,6 +2,57 @@ import { test, expect } from '@playwright/test';
 
 import { mount, revealImportTools, startImportAnalysis, completeRequiredMetadata } from './fixtures/importHarness.js';
 
+for (const outcome of ['blank', 'recognized', 'manual']) test(`scan date supplies a default title with a ${outcome} result`, async ({ page }) => {
+  const requests = await mount(page, { documents: 0 });
+  let analysis;
+  await page.route('**/suggest-title', route => { analysis = route; });
+  await page.evaluate(() => window.importFixture.component.value.openWithRemoteSources({ sources: [{
+    source_file_id: '10000000-0000-4000-8000-000000000001',
+    original_name: 'Scan-20261209-010225-761201514__pmdev-59202204a2a22319db1309b16.pdf',
+    source_type: 'scanner',
+    page_count: 1,
+    created_at: '2026-12-10T01:00:00Z',
+  }] }));
+  const name = page.getByLabel('Dokumentname', { exact: true });
+  await expect(name).toHaveValue('Scan vom 09.12.2026');
+  await expect.poll(() => Boolean(analysis)).toBe(true);
+  if (outcome === 'manual') {
+    await name.fill('Mein eigener Name');
+    await name.blur();
+  }
+  await analysis.fulfill({ json: outcome === 'blank'
+    ? { status: 'ready', suggestion: 'Scan – 10-12-2026', usedFallback: true, meta: { analysis_status: 'no_text' } }
+    : { status: 'ready', suggestion: 'Bestätigung der Mitgliedschaft', meta: { analysis_phase: 'llm' } } });
+  await expect.poll(() => page.evaluate(() => window.importFixture.store.documents[0].meta.titleSuggestionStatus)).toBe('ready');
+  const expected = { blank: 'Scan vom 09.12.2026', recognized: 'Bestätigung der Mitgliedschaft', manual: 'Mein eigener Name' };
+  await expect(name).toHaveValue(expected[outcome]);
+  if (outcome === 'blank') {
+    await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('');
+    await completeRequiredMetadata(page);
+    await page.getByRole('button', { name: 'Importieren', exact: true }).click();
+    await expect.poll(() => requests[0]?.documents[0]?.title).toBe(expected.blank);
+  }
+});
+
+test('import details omit the retention controls before and after analysis', async ({ page }) => {
+  const requests = await mount(page, { pages: 1 });
+  const details = page.locator('.isd-props');
+  await expect(details.getByLabel('Dokumentname', { exact: true })).toBeVisible();
+  await expect(details.locator('.retention-zone')).toHaveCount(0);
+
+  const retention = { status: 'suggested', period_years: 6, paper_original: 'scan_sufficient', reason: 'Beispiel' };
+  await page.route('**/suggest-title', route => route.fulfill({ json: {
+    status: 'ready', suggestion: '', meta: { date: '2026-10-15', retention },
+  } }));
+  await startImportAnalysis(page);
+  await expect(details.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026');
+  await expect(details.locator('.retention-zone')).toHaveCount(0);
+
+  await completeRequiredMetadata(page);
+  await page.getByRole('button', { name: 'Importieren', exact: true }).click();
+  await expect.poll(() => requests[0]?.documents[0]?.retention).toEqual(retention);
+});
+
 for (const width of [1366, 430]) test(`scan errors replace the scanner tile and retry cleanly at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await mount(page, { documents: 0, parkedPages: 6 });
@@ -190,16 +241,18 @@ test('automatic notes reject metadata fragments while manual notes remain untouc
   await expect(page.getByLabel('Notizen', { exact:true })).toHaveValue('Meine eigene Notiz');
 });
 
-test('analysis page coverage is disclosed only in the existing AI hint', async ({ page }) => {
+test('analysis coverage is available to assistive technology without an AI tooltip', async ({ page }) => {
   await mount(page, { pages:7 });
   await page.evaluate(() => {
     const doc = window.importFixture.store.documents[0];
     doc.meta.titleSuggestionMeta = { pages_analyzed:5, pages_total:7, scope_limited:true, page_refs:doc.pages.slice(0, 5).map(page => `${page.sourceFileId}:${page.pageIndex}`) };
   });
   await expect(page.locator('.isd-props-heading')).not.toContainText('5 von 7');
-  await page.locator('.isd-ai-status-btn').focus();
-  await expect(page.getByRole('tooltip')).toContainText('Seiten 1, 2, 3, 4, 5 (5 von 7)');
-  await expect(page.getByRole('tooltip')).toContainText('Weitere Seiten wurden nicht berücksichtigt.');
+  const action = page.getByRole('button', { name: 'Angaben automatisch ausfüllen', exact: true });
+  await action.hover();
+  await action.focus();
+  await expect(action).toHaveAccessibleDescription(/Seiten 1, 2, 3, 4, 5 \(5 von 7\).*Weitere Seiten wurden nicht berücksichtigt\./);
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
 });
 
 test('document boundaries and an adjustable details pane preserve page navigation and the device preference', async ({ page }) => {
@@ -210,6 +263,17 @@ test('document boundaries and an adjustable details pane preserve page navigatio
   await expect(page.locator('.isd-page-card')).toHaveCount(6);
   await page.screenshot({ path:'/private/tmp/papermind-import-document-groups.png' });
   const divider = page.getByRole('separator', { name:'Breite der Dokumentdetails ändern', exact:true });
+  await page.mouse.move(0, 0);
+  await expect(divider).toHaveCSS('width', '12px');
+  await expect(divider).toHaveCSS('height', '48px');
+  const grip = await divider.evaluate(element => {
+    const style = getComputedStyle(element, '::after');
+    const border = getComputedStyle(element.closest('.isd-body').querySelector('.isd-left'));
+    return { width: style.width, height: style.height, color: style.backgroundColor, border: border.borderRightColor };
+  });
+  expect(grip).toMatchObject({ width: '3px', height: '28px', color: grip.border });
+  await divider.hover();
+  await expect.poll(() => divider.evaluate(element => getComputedStyle(element, '::after').backgroundColor)).not.toBe(grip.color);
   await divider.focus();
   await divider.press('ArrowLeft');
   await expect(divider).toHaveAttribute('aria-valuenow', '380');
@@ -523,7 +587,7 @@ test('early fields appear before slow lookups and late replies preserve manual i
   await expect(page.getByLabel('Notizen', { exact: true })).toHaveValue('Deine Mitgliedschaft endet am 30. Juni 2026.');
   await expect(page.getByLabel('Dokumentname', { exact: true })).toHaveValue('Mein geprüfter Dokumentname');
   await expect(page.locator('[data-field="date"] .pm-metadata-ai-chip')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Absender wird zugeordnet – Details anzeigen', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Absender wird zugeordnet', exact: true })).toBeVisible();
   expect(posts).toBe(1);
   await expect.poll(() => lookups.some(route => new URL(route.request().url()).pathname === '/api/correspondents')).toBe(true);
   for (const route of lookups) await route.fulfill({ json: { items: [] } });
@@ -540,12 +604,56 @@ test('a lost request keeps observing the server job without a false failure or d
     ? { status: 'ready', suggestion: 'Erkannter Brief', meta: { analysis_phase: 'llm', analysis_pending: false, date: '2026-10-15' } }
     : { status: 'pending_ocr', suggestion: '', meta: { analysis_pending: true, progress_phase: 'ocr' } } }));
   await startImportAnalysis(page);
-  await expect(page.getByRole('button', { name: 'Text wird erkannt – Details anzeigen', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Text wird erkannt', exact: true })).toBeVisible();
   await expect(page.locator('.isd-ai-status-btn--failed')).toHaveCount(0);
   finished = true;
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026');
   await expect(page.locator('.isd-ai-status-btn--busy')).toHaveCount(0);
   expect(posts).toBe(1);
+});
+
+test('missing status replies do not stop an analysis request that is still running', async ({ page }) => {
+  await mount(page, { pages: 1 });
+  let post;
+  let reads = 0;
+  await page.route('**/suggest-title', route => { post = route; });
+  await page.route(url => url.pathname.includes('/stages/') && url.pathname.endsWith('/analysis'), route => {
+    reads++;
+    return route.fulfill({ json: { status: 'unknown', meta: { analysis_pending: false } } });
+  });
+  await startImportAnalysis(page);
+  await expect.poll(() => reads, { timeout: 15000 }).toBeGreaterThanOrEqual(5);
+  await expect(page.locator('.isd-ai-status-btn--busy')).toBeVisible();
+  await post.fulfill({ json: { status: 'ready', suggestion: 'Erkannter Brief', meta: { date: '2026-10-15', analysis_pending: false } } });
+  await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026');
+  await expect(page.locator('.isd-ai-status-btn--partial')).toBeVisible();
+});
+
+for (const missing of ['worker-result', 'initial-request']) test(`recovers an automatic scan analysis without a ${missing}`, async ({ page }) => {
+  await mount(page, { pages: 1 });
+  const posts = [];
+  const waiting = { status: 'pending_ocr', suggestion: '', meta: { analysis_pending: true, progress_phase: 'ocr' } };
+  await page.route('**/suggest-title', route => {
+    posts.push(route.request().postDataJSON());
+    if (posts.length === 1) {
+      return missing === 'worker-result' ? route.fulfill({ json: waiting }) : route.abort('failed');
+    }
+    return route.fulfill({ json: { status: 'ready', suggestion: 'Erkannter Brief', meta: { date: '2026-10-15', analysis_pending: false } } });
+  });
+  await page.route(url => url.pathname.includes('/stages/') && url.pathname.endsWith('/analysis'), route => route.fulfill({
+    json: missing === 'worker-result'
+      ? { ...waiting, meta: { ...waiting.meta, restart_after_preanalysis: true } }
+      : { status: 'unknown', meta: { analysis_pending: false } },
+  }));
+  await page.evaluate(() => {
+    for (const meta of window.importFixture.store.sourceMetaById.values()) meta.sourceRevision = 'new-scan';
+  });
+
+  await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026', { timeout: 15000 });
+  await expect(page.locator('.isd-ai-status-btn--partial')).toBeVisible();
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toEqual(posts[0]);
+  expect(posts[0].force).toBe(false);
 });
 
 test('a failed refinement retains early fields and leaves missing fields editable', async ({ page }) => {
@@ -598,12 +706,12 @@ test('the 90-second browser timeout leaves an active server analysis running', a
     ? { status: 'ready', suggestion: 'Später erkannter Brief', meta: { analysis_pending: false, analysis_phase: 'llm', date: '2026-10-15' } }
     : { status: 'pending_ocr', suggestion: '', meta: { analysis_pending: true, progress_phase: 'llm' } } }));
   await startImportAnalysis(page);
-  await expect(page.getByRole('button', { name: 'KI analysiert Dokument – Details anzeigen', exact: true })).toBeVisible();
+  const statusButton = page.getByRole('button', { name: 'KI analysiert Dokument', exact: true });
+  await expect(statusButton).toBeVisible();
   await page.clock.fastForward(91000);
   await expect(page.locator('.isd-ai-status-btn--busy')).toBeVisible();
   await expect(page.locator('.isd-ai-status-btn--failed')).toHaveCount(0);
-  await page.locator('.isd-ai-status-btn--busy').focus();
-  await expect(page.getByRole('tooltip')).toContainText('Die Erkennung dauert etwas länger');
+  await expect(statusButton).toHaveAccessibleDescription(/Die Erkennung dauert etwas länger/);
   finished = true;
   await page.clock.fastForward(11000);
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026');
@@ -705,14 +813,14 @@ test('scanner session can be cancelled from the scan preview', async ({ page }) 
 
 for (const width of [1440, 430]) test.describe(`preparation status at ${width}px`, () => {
   test.use({ viewport: { width, height: 1000 }, hasTouch: width === 430 });
-  test('stays in the form header and opens accessibly', async ({ page }) => {
+  test('stays left of the compact header text without opening a tooltip', async ({ page }) => {
     await mount(page);
     await completeRequiredMetadata(page);
     await page.evaluate(() => {
       const fixture = window.importFixture;
       for (const meta of fixture.store.sourceMetaById.values()) meta.scanCleanup = { status: 'running' };
     });
-    const statusButton = page.getByRole('button', { name: 'Scan wird verbessert – Details anzeigen', exact: true });
+    const statusButton = page.getByRole('button', { name: 'Scan wird verbessert', exact: true });
     await expect(statusButton).toBeVisible();
     await expect(page.locator('.isd-props-heading .v-progress-circular')).toHaveCount(1);
     await expect(page.locator('.isd-preview-panel .v-progress-circular')).toHaveCount(0);
@@ -726,33 +834,26 @@ for (const width of [1440, 430]) test.describe(`preparation status at ${width}px
       const header = button.closest('.isd-props-heading');
       const bounds = header.getBoundingClientRect();
       const title = header.querySelector('.isd-props-title').getBoundingClientRect();
-      return rect.width <= limit && rect.left >= title.right + 8 && rect.right <= bounds.right - 16;
+      const heading = header.querySelector('h3').getBoundingClientRect();
+      const status = header.querySelector('p').getBoundingClientRect();
+      return rect.width <= limit && rect.left >= bounds.left + 16 && rect.right + 8 <= title.left
+        && status.top - heading.bottom < 1 && heading.top - bounds.top >= 8 && bounds.bottom - status.bottom >= 8;
     }, width === 1440 ? 36 : 44);
     expect(fits).toBe(true);
-    if (width === 1440) await statusButton.focus();
-    else await statusButton.tap();
-    await expect(page.getByRole('tooltip')).toBeVisible();
-    await expect(page.getByRole('tooltip')).toContainText('Die Scan-Seiten werden noch verbessert.');
-    await expect(page.getByRole('tooltip')).toHaveClass(/v-overlay--active/);
-    await expect(page.getByRole('tooltip').locator('.v-overlay__content')).toHaveCSS('transform', 'none');
-    await expect.poll(async () => (await page.getByRole('tooltip').locator('.v-overlay__content').boundingBox())?.width || 0).toBeGreaterThan(200);
+    if (width === 1440) await statusButton.hover();
+    await statusButton.focus();
+    await expect(statusButton).toHaveAccessibleDescription(/Die Scan-Seiten werden noch verbessert\./);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
     await page.screenshot({ path: `/private/tmp/papermind-import-preparation-${width}.png` });
     await page.evaluate(() => {
       const fixture = window.importFixture;
       fixture.store.documents[0].meta.titleSuggestionStatus = 'working';
       for (const meta of fixture.store.sourceMetaById.values()) meta.scanCleanup = { status: 'ready' };
     });
-    await expect(page.getByRole('button', { name: 'KI analysiert Dokument – Details anzeigen', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'KI analysiert Dokument', exact: true })).toBeVisible();
     await expect(page.locator('.isd-props-heading [role="status"]')).toHaveText('KI analysiert Dokument');
-    await expect(page.getByRole('tooltip')).toContainText('Verfügbare Angaben erscheinen nach und nach.');
-    if (width === 1440) await page.keyboard.press('Escape');
-    else await page.getByLabel('Dokumentname', { exact: true }).tap();
-    await expect(page.getByRole('tooltip').locator('.v-overlay__content')).not.toBeVisible();
-    await expect(page.getByRole('dialog')).toHaveCount(1);
     await page.evaluate(() => { window.importFixture.store.documents[0].meta.titleSuggestionStatus = 'ready'; });
     await expect(page.locator('.isd-ai-status-btn--busy')).toHaveCount(0);
-    await expect(page.getByRole('tooltip')).not.toHaveClass(/v-overlay--active/);
-    await expect(page.getByRole('tooltip').locator('.v-overlay__content')).not.toBeVisible();
     await expect(page.getByRole('button', { name: 'Importieren', exact: true })).toBeEnabled();
   });
 
@@ -768,7 +869,7 @@ for (const width of [1440, 430]) test.describe(`preparation status at ${width}px
     await expect(status).toHaveText('Text wird erkannt');
     await page.getByLabel('Notizen', { exact: true }).scrollIntoViewIfNeeded();
     await expect(page.getByLabel('Notizen', { exact: true })).toBeInViewport();
-    const button = page.getByRole('button', { name: 'Text wird erkannt – Details anzeigen', exact: true });
+    const button = page.getByRole('button', { name: 'Text wird erkannt', exact: true });
     await expect(button).toBeInViewport();
     await expect.poll(() => page.evaluate(() => {
       const heading = document.querySelector('.isd-props-heading').getBoundingClientRect();
@@ -777,10 +878,8 @@ for (const width of [1440, 430]) test.describe(`preparation status at ${width}px
     })).toBeLessThan(2);
     await page.evaluate(() => { window.importFixture.store.documents[0].meta.analysisPhase = 'llm'; });
     await expect(status).toHaveText('KI analysiert Dokument');
-    const updatedButton = page.getByRole('button', { name: 'KI analysiert Dokument – Details anzeigen', exact: true });
-    if (width === 1440) await updatedButton.focus();
-    else await updatedButton.tap();
-    await expect(page.getByRole('tooltip')).toContainText('Du kannst die Formularfelder bereits bearbeiten.');
+    const updatedButton = page.getByRole('button', { name: 'KI analysiert Dokument', exact: true });
+    await expect(updatedButton).toHaveAccessibleDescription(/Du kannst die Formularfelder bereits bearbeiten\./);
     await page.screenshot({ path: `/private/tmp/papermind-import-analysis-header-scroll-${width}.png` });
   });
 });
@@ -922,6 +1021,22 @@ test('the translucent page-list footer overlays scrolling thumbnails while the a
       expect((await page.locator('.isd-pages-footer').boundingBox()).y).toBe(footerTop);
     }
   }
+});
+
+test('floating import tools stay hidden on hover after deselecting the page', async ({ page }) => {
+  await mount(page, { pages: 1 });
+  const thumbnail = page.locator('.isd-page-card');
+  const preview = page.getByRole('region', { name: 'Seitenvorschau' });
+  const toolbar = preview.getByRole('toolbar', { name: 'Seitenwerkzeuge' });
+
+  await revealImportTools(page);
+  await thumbnail.click({ modifiers: ['Meta'] });
+  await expect(preview.locator('.isd-preview-empty--illustrated')).toBeVisible();
+  await preview.hover();
+  await expect(toolbar).toHaveCount(0);
+
+  await thumbnail.click();
+  await revealImportTools(page);
 });
 
 test('floating import tools reveal on hover and keyboard focus', async ({ page }) => {

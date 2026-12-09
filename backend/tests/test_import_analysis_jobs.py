@@ -109,7 +109,32 @@ class ImportAnalysisJobsTest(unittest.TestCase):
         completed = self.service.get_source_analysis_response(self.source_id)
         self.assertFalse(completed["meta"]["analysis_pending"])
         self.assertFalse(completed["meta"]["refinement_pending"])
+        self.assertTrue(completed["meta"]["refinement_failed"])
         self.assertTrue(cached["meta"]["refinement_pending"])
+
+    def test_api_resumes_worker_analysis_that_ended_before_saving_any_result(self):
+        source_ids = [self.source_id]
+        request = {"stage_id": "stage", "document_revision": "revision"}
+        self.service.mark_source_preanalysis_pending(source_ids)
+        analyze = self.service._suggest_stage_title = Mock(return_value={
+            "status": "ready", "suggestion": "Erkannter Brief", "meta": {"analysis_phase": "llm"},
+        })
+        waiting = self.service.suggest_stage_title(source_ids, **request)
+        self.assertTrue(waiting["meta"]["analysis_pending"])
+        analyze.assert_not_called()
+
+        self.service.clear_source_preanalysis_pending(self.source_id)
+        reader = self.service_instance()
+        resumable = reader.get_stage_analysis("stage", "revision", source_ids)
+        self.assertTrue(resumable["meta"]["analysis_pending"])
+        self.assertTrue(resumable["meta"]["restart_after_preanalysis"])
+
+        completed = self.service.suggest_stage_title(source_ids, **request)
+        self.assertEqual(completed["suggestion"], "Erkannter Brief")
+        self.assertFalse(completed["meta"]["analysis_pending"])
+        self.assertEqual(reader.get_stage_analysis("stage", "revision", source_ids), completed)
+        self.assertEqual(self.service.suggest_stage_title(source_ids, **request), completed)
+        analyze.assert_called_once()
 
     def test_force_joins_worker_even_with_explicit_original_page(self):
         from app.schemas.import_staging import ImportCommitPageInput

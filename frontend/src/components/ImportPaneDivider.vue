@@ -1,5 +1,5 @@
 <template>
-  <div ref="handle" class="isd-pane-divider" role="separator" tabindex="0" aria-label="Breite der Dokumentdetails ändern" aria-orientation="vertical"
+  <div ref="handle" class="document-preview-resizer isd-pane-divider" role="separator" tabindex="0" aria-label="Breite der Dokumentdetails ändern" aria-orientation="vertical"
     :aria-valuemin="minimum" :aria-valuemax="maximum" :aria-valuenow="Math.round(modelValue)" :aria-controls="controls"
     title="Ziehen oder Pfeiltasten verwenden · Doppelklick zum Zurücksetzen"
     @pointerdown="start" @pointermove="move" @pointerup="end" @pointercancel="end" @lostpointercapture="end" @keydown="keydown" @dblclick="resize(360)" />
@@ -34,7 +34,7 @@ function keydown(event) {
   event.preventDefault(); event.stopPropagation(); resize(value);
 }
 onMounted(() => {
-  const body = handle.value.parentElement;
+  const body = handle.value.closest('.isd-body');
   const measure = () => { maximum.value = Math.max(minimum, Math.min(600, Math.floor(body.clientWidth * .5), body.clientWidth - 460)); if (body.clientWidth > 900) resize(preferred, false); };
   observer = new ResizeObserver(measure); observer.observe(body); measure();
   try { const stored = Number(localStorage.getItem(preference)); if (stored >= minimum && stored <= 600) { preferred = stored; resize(stored, false); } } catch { /* Keep the default width. */ }
@@ -42,8 +42,5 @@ onMounted(() => {
 onBeforeUnmount(() => observer?.disconnect());
 </script>
 <style scoped>
-.isd-pane-divider { flex:0 0 8px; position:relative; cursor:col-resize; touch-action:none; outline:none; }
-.isd-pane-divider::before { content:''; position:absolute; inset:0 3px; background:var(--pm-divider-soft); transition:background .12s; }
-.isd-pane-divider:hover::before, .isd-pane-divider:focus-visible::before { background:rgb(var(--v-theme-primary)); }
 @media (max-width:960px) { .isd-pane-divider { display:none; } }
 </style>

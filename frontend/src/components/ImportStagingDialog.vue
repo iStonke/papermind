@@ -396,12 +396,12 @@
           <button v-if="primaryDocument.meta.commitError.existing_doc_id" type="button" @click="requestCloseImport(); emit('open-document', primaryDocument.meta.commitError.existing_doc_id)">Vorhandenes Dokument öffnen</button>
         </div>
         <div v-if="!isEmptyLayout" role="region" aria-label="Seitenvorschau" class="isd-preview-panel">
-          <PreviewToolbar class="isd-toolbar" label="Seitenwerkzeuge" show-zoom :zoom="previewZoomPercent"
+          <PreviewToolbar v-if="hasSelectedPreview" class="isd-toolbar" label="Seitenwerkzeuge" show-zoom :zoom="previewZoomPercent"
             :default-zoom="Math.abs(previewZoom - 1) < .001" :can-zoom-in="canPreviewZoomIn" :can-zoom-out="canPreviewZoomOut"
             reset-label="Seite einpassen"
             @zoom-in="zoomPreviewIn" @zoom-out="zoomPreviewOut" @zoom-reset="resetPreviewZoom">
             <button type="button" tabindex="0" class="isd-tool-btn isd-magnifier-btn" :class="{ 'isd-tool-btn--active': previewMagnifierEnabled }"
-              aria-label="Lupe" title="Lupe (Ausschnitt vergrößern)" :aria-pressed="previewMagnifierEnabled" :disabled="!hasSelectedPreview" @click="togglePreviewMagnifier"><v-icon size="17">mdi-magnify</v-icon></button>
+              aria-label="Lupe" title="Lupe (Ausschnitt vergrößern)" :aria-pressed="previewMagnifierEnabled" @click="togglePreviewMagnifier"><v-icon size="17">mdi-magnify</v-icon></button>
             <div class="isd-direct-tools">
               <span class="pm-preview-toolbar__divider" aria-hidden="true" />
               <button type="button" tabindex="0" class="isd-tool-btn" aria-label="Nach links drehen" title="Nach links drehen" :disabled="pageToolsDisabled" @click="rotateAnySelectedPage(-90)"><v-icon size="17">mdi-rotate-left</v-icon></button>
@@ -468,40 +468,29 @@
       <!-- Right column: document properties.
            Wird im Leerzustand ausgeblendet und erst eingeblendet (Slide/Expand),
            sobald mindestens eine Seite hinzugefügt wurde. -->
-      <ImportPaneDivider v-if="!isEmptyLayout" v-model="detailsPaneWidth" :controls="detailsPaneId" />
       <Transition name="isd-props-reveal">
       <div v-if="!isEmptyLayout" :id="detailsPaneId" class="isd-props">
+        <ImportPaneDivider v-model="detailsPaneWidth" :controls="detailsPaneId" />
         <div class="isd-props-heading">
+          <v-btn icon size="36" variant="text" class="isd-ai-status-btn"
+            :class="`isd-ai-status-btn--${prepStatus.kind}`"
+            :aria-label="prepStatus.busy ? prepStatus.label : analysisActionLabel"
+            :aria-description="analysisButtonDescription"
+            :aria-busy="prepStatus.busy"
+            :aria-disabled="prepStatus.busy || undefined"
+            :disabled="!prepStatus.busy && (isCommitting || Boolean(stagingStore.pendingCommit) || totalPages === 0)"
+            @click.stop="onImportAnalysisClick">
+            <v-progress-circular v-if="prepStatus.busy" class="isd-ai-status-ring" indeterminate size="24" width="2" color="primary" aria-hidden="true" />
+            <v-icon v-if="prepStatus.busy" size="14" color="primary" aria-hidden="true">mdi-creation</v-icon>
+            <v-icon v-else-if="aiAnalysis.kind === 'failed'" size="20" aria-hidden="true">mdi-alert-circle-outline</v-icon>
+            <v-icon v-else size="20" aria-hidden="true">mdi-creation</v-icon>
+          </v-btn>
           <div class="isd-props-title">
             <h3>Dokumentdetails</h3>
             <p :class="{ 'isd-analysis-progress': prepStatus.busy }" role="status" aria-live="polite">{{ analysisHeaderStatus }}</p>
           </div>
-          <v-tooltip v-model="preparationHintOpen" location="bottom end" :max-width="280"
-            :open-on-hover="!analysisTouchInput" :open-on-focus="!analysisTouchInput">
-            <template #activator="{ props: tooltipProps }">
-              <v-btn v-bind="tooltipProps" icon size="36" variant="text" class="isd-ai-status-btn"
-                :class="`isd-ai-status-btn--${prepStatus.kind}`"
-                :aria-label="prepStatus.busy ? `${prepStatus.label} – Details anzeigen` : analysisActionLabel"
-                :aria-busy="prepStatus.busy"
-                :disabled="!prepStatus.busy && (isCommitting || Boolean(stagingStore.pendingCommit) || totalPages === 0)"
-                @click.stop="onImportAnalysisClick">
-                <v-progress-circular v-if="prepStatus.busy" class="isd-ai-status-ring" indeterminate size="24" width="2" color="primary" aria-hidden="true" />
-                <v-icon v-if="prepStatus.busy" size="14" color="primary" aria-hidden="true">mdi-creation</v-icon>
-                <v-icon v-else-if="aiAnalysis.kind === 'failed'" size="20" aria-hidden="true">mdi-alert-circle-outline</v-icon>
-                <v-icon v-else size="20" aria-hidden="true">mdi-creation</v-icon>
-              </v-btn>
-            </template>
-            <strong class="isd-ai-status-heading">{{ prepStatus.busy ? prepStatus.label : analysisActionLabel }}</strong>
-            <span>{{ prepStatus.busy ? prepStatus.description : aiStatusTitle }}</span>
-            <span v-if="analysisScopeHint" class="isd-analysis-scope">{{ analysisScopeHint }}</span>
-          </v-tooltip>
         </div>
         <div class="isd-props-scroll">
-
-        <RetentionStatusBar v-if="isRetentionEnabled" :model-value="docRetention" :document-date-iso="docDateIso || ''"
-          :allow-suggest="false" :saving="isCommitting" :menu-props="{ maxHeight: 240, attach: 'body', zIndex: 6000 }"
-          @accept="onRetentionAccept" @save="saveImportRetention" />
-
         <DocumentMetadataFields :name="primaryDocTitle" :date="docDate" :category="docCategory"
           :correspondent="docCorrespondentId" :note="docNote" :categories="categoryItems" :correspondents="correspondentItems"
           :errors="{ ...fieldErrors, name: fieldErrors.title }" :sources="metadataSources" :pending="pendingMetadataFields" required-fields :disabled="isCommitting || Boolean(stagingStore.pendingCommit) || correspondentDialogOpen"
@@ -585,7 +574,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } fro
 import { storeToRefs } from 'pinia';
 import { authedUrl, authHeaders } from '../api/client.js';
 import BaseDialog from './BaseDialog.vue';
-import RetentionStatusBar from './RetentionStatusBar.vue';
 import DocumentMetadataFields from './DocumentMetadataFields.vue';
 import ImportFieldSource from './ImportFieldSource.vue';
 import ImportReadinessHelp from './ImportReadinessHelp.vue';
@@ -601,7 +589,7 @@ import { useContinuousPagePreview } from '../composables/useContinuousPagePrevie
 import TagInlineEditor from './TagInlineEditor.vue';
 import { useImportDocumentForm } from '../composables/useImportDocumentForm.js';
 import { useScannerPreviewTransition } from '../composables/useScannerPreviewTransition.js';
-import { canOfferTitle, meaningfulSuggestion, ensureImportForm, sourcePages, analysisRevision, pageDisplayRevision, validateImportDocument, applyFieldProposal, commitSubset } from '../utils/importWorkflow.js';
+import { canOfferTitle, meaningfulSuggestion, ensureImportForm, sourcePages, analysisRevision, pageDisplayRevision, validateImportDocument, applyFieldProposal, commitSubset, isGeneratedScanTitle, scanFallbackTitle } from '../utils/importWorkflow.js';
 import { parseDocumentDateInput } from '../utils/dates.js';
 import { apiFetch } from '../api/client.js';
 import { useImportPdfRenderer } from '../composables/useImportPdfRenderer.js';
@@ -823,9 +811,9 @@ const autoScrollState = {
 };
 const isViewSwitching = ref(false);
 
-const { docDate, docCategory, docNote, docCorrespondentId, docRetention,
+const { docDate, docCategory, docNote, docCorrespondentId,
   docTitleTouched, docDateTouched, docCategoryTouched, docTagsTouched, docNoteTouched, docCorrespondentTouched,
-  docRetentionTouched, docTitleAiFilled, docDateAiFilled, docCategoryAiFilled, docTagsAiFilled,
+  docTitleAiFilled, docDateAiFilled, docCategoryAiFilled, docTagsAiFilled,
   docNoteAiFilled, docCorrespondentAiFilled, importForm } = useImportDocumentForm(primaryDocument);
 const metadataFocus = useImportFieldFocus(primaryDocument);
 const detailsPaneWidth = ref(360);
@@ -919,7 +907,6 @@ const metadataSources = computed(() => Object.fromEntries(Object.entries(importF
     ({ title: 'name', correspondent: 'correspondent', category: 'category' })[key] || key,
     value,
   ])));
-const retentionExpanded = ref(false);
 const isRetentionEnabled = computed(() => settingsStore.settings?.retention?.enabled !== false);
 const aiFieldGlowActive = ref(false);
 const isRetryingAnalysis = ref(false);
@@ -950,47 +937,6 @@ function normalizeCorrespondentInput(value) {
 
 // Ein Korrespondenten-Wert ist „noch nicht angelegt", wenn er weder einer bekannten
 // ID noch einem bekannten Namen entspricht (→ gestrichelter Chip, Anlage beim Import).
-
-
-const docDateIso = computed(() => parseDocumentDateInput(docDate.value).iso);
-
-
-// Ablaufdatum lokal aus Dokumentdatum + Frist (Backend rechnet es beim Commit final neu).
-function computeRetainUntilIso(periodYears) {
-  const iso = docDateIso.value;
-  if (!iso || periodYears === null || periodYears === undefined || Number(periodYears) === -1) return null;
-  const years = Number(periodYears);
-  if (!Number.isFinite(years) || years <= 0) return null;
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
-  if (!match) return null;
-  const [, y, m, d] = match.map(Number);
-  const target = new Date(y + years, m - 1, d);
-  if (target.getMonth() !== m - 1) target.setDate(0);
-  const mm = String(target.getMonth() + 1).padStart(2, '0');
-  const dd = String(target.getDate()).padStart(2, '0');
-  return `${target.getFullYear()}-${mm}-${dd}`;
-}
-
-function onRetentionAccept() {
-  if (!docRetention.value) return;
-  docRetention.value = { ...docRetention.value, status: 'accepted' };
-  docRetentionTouched.value = true;
-}
-
-// Kompakte Zusammenfassung für den eingeklappten Zustand.
-
-
-// Ablaufdatum-Vorschau (dd.mm.yyyy) aus Dokumentdatum + Frist.
-
-
-// Ändert sich das Dokumentdatum, die Ablaufdatum-Vorschau mitziehen.
-watch(docDateIso, () => {
-  if (!docRetention.value) return;
-  const next = computeRetainUntilIso(docRetention.value.period_years);
-  if (next !== docRetention.value.retain_until) {
-    docRetention.value = { ...docRetention.value, retain_until: next };
-  }
-});
 
 
 const tagInlineValue = ref('');
@@ -1130,7 +1076,7 @@ function documentGroupTitle(doc, index) {
   const title = String(doc.title || '').replace(/\s+/gu, ' ').trim();
   // Generated scanner filenames are useful for diagnostics, but needlessly
   // dominate the narrow page rail. Keep the full title in its tooltip.
-  if (/^scan[-_]\d{8}[-_]\d{6}(?:[-_]|$)/iu.test(title)
+  if (isGeneratedScanTitle(title)
     || /^(?:neuer scan|scan(?: upload)?)(?:\.pdf)?$/iu.test(title)) return `Scan ${index + 1}`;
   return title || `Dokument ${index + 1}`;
 }
@@ -1188,7 +1134,7 @@ const allTagNamesForPool = computed(() => {
 
 const hasAnySelectedPage = computed(() => Boolean(selected.value?.pageId));
 // Der Farbmodus gilt für den gesamten Import, unabhängig von der Seitenauswahl.
-const pageToolsDisabled = computed(() => !hasSelectedPreview.value || isCommitting.value || Boolean(stagingStore.pendingCommit));
+const pageToolsDisabled = computed(() => isCommitting.value || Boolean(stagingStore.pendingCommit));
 const colorToolsDisabled = computed(() => totalPages.value === 0 || isCommitting.value || Boolean(stagingStore.pendingCommit));
 const pageColorOptions = [
   { value: 'color', title: 'Originalfarbe des Scans', icon: 'mdi-image-outline' },
@@ -1487,11 +1433,12 @@ previewImages = useImportPreviewImages({ store: stagingStore, allPagesFlat, sele
   hidePreviewMagnifier, diagnostics, sourceElapsed: msSinceImportSourceSeen });
 
 /* ── Dokumentweiter KI-Analyse-Status für den Formularheader ──
- * Spiegelt den titleSuggestionStatus des primären Dokuments auf vier UI-Zustände:
+ * Spiegelt den Analysefortschritt des primären Dokuments im Formularheader:
  *   busy     – Analyse läuft
- *   success  – fertig, mindestens ein Feld automatisch befüllt
- *   partial  – fertig, aber keine Felder ergänzt
- *   failed   – Analyse fehlgeschlagen/abgebrochen (Retry anbieten)
+ *   success  – Angaben ergänzt und alle Pflichtfelder gültig
+ *   partial  – Pflichtfelder fehlen oder die Verfeinerung ist fehlgeschlagen
+ *   failed   – Analyse fehlgeschlagen
+ *   interrupted – Status konnte nicht erneut abgefragt werden
  *   idle     – noch keine Analyse
  */
 // Läuft für irgendeine noch offene Scan-Quelle die Seitenverbesserung? Bewusst
@@ -1519,10 +1466,6 @@ const aiAnalysis = computed(() => {
   const status = String(doc.meta?.titleSuggestionStatus || '');
   const exhausted = Boolean(doc.meta?.titleSuggestionPollExhausted);
 
-  // Wurde mindestens ein Feld per KI befüllt, gilt die Erkennung als ERFOLGREICH –
-  // unabhängig davon, ob ein späterer optionaler Schritt den Status auf 'error'
-  // gesetzt hat. Sonst zeigt die UI fälschlich "Keine automatische Erkennung",
-  // obwohl z. B. der Titel korrekt erkannt und eingetragen wurde.
   const fields = [];
   if (docTitleAiFilled.value) fields.push('Name');
   if (docDateAiFilled.value) fields.push('Datum');
@@ -1544,8 +1487,8 @@ const aiAnalysis = computed(() => {
     return { kind: 'partial', fields: [] };
   }
   if (status === 'ready' || status === 'applied') {
-    if (doc.meta?.titleSuggestionMeta?.refinement_failed) return { kind: 'partial', fields };
-    return { kind: fields.length ? 'success' : 'partial', fields };
+    const complete = !doc.meta?.titleSuggestionMeta?.refinement_failed && !Object.keys(validateImportDocument(doc)).length;
+    return { kind: complete && fields.length ? 'success' : 'partial', fields };
   }
   return { kind: 'idle', fields: [] };
 });
@@ -1580,29 +1523,6 @@ const prepStatus = computed(() => {
   }
   return { busy: false, label: '', kind: aiAnalysis.value.kind };
 });
-const preparationHintOpen = ref(false);
-watch(() => [prepStatus.value.busy, props.modelValue, primaryDocument.value?.id], ([busy, open, id], previous) => {
-  if (!busy || !open || id !== previous?.[2]) preparationHintOpen.value = false;
-});
-const analysisTouchInput = ref(false);
-let analysisInputMedia;
-function updateAnalysisTouchInput() { analysisTouchInput.value = Boolean(analysisInputMedia?.matches); }
-function onAnalysisHintKeydown(event) {
-  if (event.key !== 'Escape' || !preparationHintOpen.value || !props.modelValue) return;
-  preparationHintOpen.value = false;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-}
-onMounted(() => {
-  analysisInputMedia = window.matchMedia('(hover: none), (pointer: coarse)');
-  updateAnalysisTouchInput();
-  analysisInputMedia.addEventListener('change', updateAnalysisTouchInput);
-  window.addEventListener('keydown', onAnalysisHintKeydown, true);
-});
-onBeforeUnmount(() => {
-  analysisInputMedia?.removeEventListener('change', updateAnalysisTouchInput);
-  window.removeEventListener('keydown', onAnalysisHintKeydown, true);
-});
 const pendingMetadataFields = computed(() => {
   if (!prepStatus.value.busy) return {};
   const form = importForm.value;
@@ -1612,23 +1532,23 @@ const pendingMetadataFields = computed(() => {
     !value && !form.touched[field === 'name' ? 'title' : field] && (!prepStatus.value.lookupOnly || field === 'correspondent')]));
 });
 
-const aiStatusTitle = computed(() => {
+const analysisResultDescription = computed(() => {
   const kind = aiAnalysis.value.kind;
   if (kind === 'interrupted') {
-    return 'Der aktuelle Status ist nicht verfügbar — Klicken, um vorhandene Ergebnisse erneut abzufragen';
+    return 'Der aktuelle Status ist nicht verfügbar.';
   }
   if (kind === 'success') {
-    return `Ergänzte Angaben: ${aiAnalysis.value.fields.join(', ')} — Klicken, um die Analyse erneut zu starten`;
+    return `Ergänzte Angaben: ${aiAnalysis.value.fields.join(', ')}.`;
   }
   if (kind === 'partial') {
-    if (aiAnalysis.value.fields.length) return `Teilweise erkannt: ${aiAnalysis.value.fields.join(', ')} — Klicken, um die Analyse erneut zu starten`;
+    if (aiAnalysis.value.fields.length) return `Teilweise erkannt: ${aiAnalysis.value.fields.join(', ')}.`;
     if (String(primaryDocument.value?.meta?.titleSuggestionStatus || '') === 'pending_ocr') {
-      return 'Analyse wird im Hintergrund vorbereitet — Klicken, um sie erneut abzufragen';
+      return 'Analyse wird im Hintergrund vorbereitet.';
     }
-    return 'Analyse abgeschlossen – keine Felder ergänzt — Klicken, um die Analyse erneut zu starten';
+    return 'Die Analyse hat keine Felder ergänzt.';
   }
   if (kind === 'failed') {
-    return 'Keine automatische Erkennung — Klicken, um die Analyse erneut zu starten';
+    return 'Die automatische Erkennung ist fehlgeschlagen.';
   }
   return 'Die KI erkennt Dokumentname, Datum, Dokumenttyp, Korrespondent, Tags und Notizen.';
 });
@@ -1640,10 +1560,11 @@ const analysisScopeHint = computed(() => {
   if (!doc || doc.meta.analysisRevision !== analysisRevision(doc, stagingStore.sourceMetaById)) return '';
   return importAnalysisScope(doc.meta.titleSuggestionMeta, doc.pages);
 });
+const analysisButtonDescription = computed(() => prepStatus.value.busy ? prepStatus.value.description
+  : [analysisResultDescription.value, analysisScopeHint.value].filter(Boolean).join(' '));
 
 async function onImportAnalysisClick() {
-  if (prepStatus.value.busy) { preparationHintOpen.value = true; return; }
-  if (isCommitting.value || stagingStore.pendingCommit || totalPages.value === 0) return;
+  if (prepStatus.value.busy || isCommitting.value || stagingStore.pendingCommit || totalPages.value === 0) return;
   if (aiAnalysis.value.kind === 'interrupted') {
     await requestScanTitleSuggestion(primaryDocument.value.id, 'all_pages', { silent: true });
   } else {
@@ -1927,7 +1848,6 @@ watch(
     if (!open) {
       teardownBodyLayoutObserver();
       addSourceChooserOpen.value = false;
-      retentionExpanded.value = false;
       aiFieldGlowActive.value = false;
       return;
     }
@@ -2055,6 +1975,9 @@ function stripPdfSuffix(filename) {
 
 function getRemoteSourceTitle(source, fallback = 'Neuer Scan') {
   const title = stripPdfSuffix(source?.original_name || '');
+  if (isGeneratedScanTitle(title) || (source?.source_type === 'scanner' && (!title || /^(?:neuer scan|scan(?: upload)?)$/iu.test(title)))) {
+    return scanFallbackTitle(title, source.created_at);
+  }
   return title || fallback;
 }
 
@@ -2614,7 +2537,7 @@ async function addRemoteSourcesImpl(payload = []) {
     if (targetStageId && documents.value.some((entry) => entry.id === targetStageId)) {
       const targetDoc = getDocumentById(targetStageId);
       const targetMeta = ensureScanMeta(targetDoc);
-      if (isDefaultScanTitle(targetDoc?.title) && sourceTitle) {
+      if (isDefaultScanTitle(targetDoc?.title) && sourceTitle && !targetMeta?.form?.touched?.title) {
         stagingStore.renameDocument(targetStageId, sourceTitle);
       }
       if (targetMeta) {
@@ -2786,7 +2709,10 @@ async function applyImportAnalysisPayload(stageId, payload, options = {}) {
   }
   const note = usefulAnalysisNote(resultMeta.note, { ...resultMeta, title:doc.title });
   if (note) apply('note', note, () => form.note, value => { form.note = value; });
-  if (isRetentionEnabled.value && resultMeta.retention) apply('retention', resultMeta.retention, () => form.retention, value => { form.retention = value; });
+  if (isRetentionEnabled.value && resultMeta.retention) {
+    applyFieldProposal(doc, 'retention', resultMeta.retention, revisions.retention || 0,
+      () => form.retention, value => { form.retention = value; }, origin('retention'));
+  }
   const tagNames = (resultMeta.tags || []).map(name => normalizeTagName(String(name || ''))).filter(name => meaningfulSuggestion(name) && !validateTagName(name));
   if (tagNames.length) apply('tags', tagNames, () => [...(doc.tags || []).map(id => stageTagPool.value.find(tag => tag.id === id)?.name).filter(Boolean), ...(meta.pendingTagNames || [])], names => {
     const ids = names.map(findStageTagIdByName).filter(Boolean);
@@ -2883,7 +2809,13 @@ async function requestScanTitleSuggestion(stageId, pageScope = 'all_pages', opti
     let settled = false;
     let consumed = false;
     let misses = 0;
+    let retriedMissingJob = false;
     const start = () => {
+      response = null;
+      responseError = null;
+      settled = false;
+      consumed = false;
+      misses = 0;
       const oneOriginalPage = pages.length === 1 && pages[0].page_index === 0 && !pages[0].rotation;
       return suggestImportStageTitle(props.apiBaseUrl, stageId, {
         sourceFileIds, pageScope: oneOriginalPage ? 'first_page' : 'all_pages',
@@ -2915,15 +2847,18 @@ async function requestScanTitleSuggestion(stageId, pageScope = 'all_pages', opti
         }
         if (!current()) return;
         if (!payload || !['ready', 'pending_ocr', 'error', 'failed'].includes(payload.status)) {
-          if (++misses >= 4) break;
+          if (settled && ++misses >= 4) {
+            if (retriedMissingJob || !responseError || payload?.status !== 'unknown' || options.force || options.repeatOcr) break;
+            retriedMissingJob = true;
+            void start();
+          }
         } else {
           misses = 0;
           if (options.analysisPageIds) payload.meta = { ...payload.meta, analysis_selection: true };
           await applyImportAnalysisPayload(stageId, payload, { ...options, documentRevision: revision, fieldRevisions });
           if (!analysisPending(payload) && !meta.analysisPending) return;
-          if (payload.meta?.restart_after_cleanup && !isScanCleanupRunning.value) {
-            // The previous request only observed cleanup and did no analysis.
-            response = null; responseError = null; settled = false; consumed = false;
+          if (settled && (payload.meta?.restart_after_preanalysis
+            || (payload.meta?.restart_after_cleanup && !isScanCleanupRunning.value))) {
             void start();
           }
         }
@@ -2966,10 +2901,6 @@ function onImportTagKeydown(event) {
     onTagNamesChange([...primaryDocTagNames.value, tagInlineValue.value]);
     tagInlineValue.value = '';
   }
-}
-function saveImportRetention(value) {
-  docRetention.value = { ...value, status: 'manual', retain_until: computeRetainUntilIso(value.period_years) };
-  docRetentionTouched.value = true;
 }
 async function retryAnalysis(repeatOcr = false) {
   if (isRetryingAnalysis.value) {
@@ -4443,7 +4374,7 @@ onBeforeUnmount(() => {
   grid-template-areas: 'pages preview' 'pages-footer preview' 'error error';
   min-height: 0;
   overflow: hidden;
-  border-right: 1px solid var(--pm-divider-soft, rgba(15, 23, 42, 0.08));
+  border-right: 1px solid var(--pm-divider);
 }
 
 .isd-card--empty .isd-left { display: flex; flex-direction: column; border-right: 0; }
@@ -5534,11 +5465,6 @@ button.isd-dropzone__action:active:not(:disabled) {
   margin: auto;
 }
 
-.isd-ai-status-heading {
-  display: block;
-  margin-bottom: 4px;
-}
-
 .isd-page-count {
   font-size: 11px;
   font-weight: 500;
@@ -5593,8 +5519,7 @@ button.isd-dropzone__action:active:not(:disabled) {
   z-index: 40;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   flex: 0 0 auto;
   min-height: var(--isd-bar-height);
   margin: 0;
@@ -5605,8 +5530,9 @@ button.isd-dropzone__action:active:not(:disabled) {
   font-weight: 650;
 }
 .isd-props-title { min-width: 0; }
-.isd-props-heading h3 { margin: 0; font-size: inherit; font-weight: inherit; }
-.isd-props-heading p { margin: 2px 0 0; color: var(--pm-muted, #687076); font-size: 11px; font-weight: 400; }
+.isd-props-heading h3, .isd-props-heading p { margin: 0; line-height: 1.2; }
+.isd-props-heading h3 { font-size: inherit; font-weight: inherit; }
+.isd-props-heading p { color: var(--pm-muted, #687076); font-size: 11px; font-weight: 400; }
 .isd-props-heading .isd-analysis-progress { color: rgb(var(--v-theme-primary)); }
 
 .isd-props-scroll {
@@ -5742,7 +5668,6 @@ button.isd-dropzone__action:active:not(:disabled) {
 }
 
 /* ── Fields ── */
-/* Aufbewahrung: farblich abgehobene, fest integrierte Sektion in der Feldspalte. */
 
 /* Formularkörper: Trenner zur Kopfzeile, gleichmäßige Flucht der Felder. */
 
@@ -5951,8 +5876,6 @@ button.isd-dropzone__action:active:not(:disabled) {
 }
 .isd-document-boundary:first-child { padding-top:0; border-top:0; }
 .isd-document-boundary--active { color:rgb(var(--v-theme-on-surface)); }
-.isd-analysis-scope { display:block; margin-top:8px; font-size:12px; }
-@media (min-width:961px) { .isd-card:not(.isd-card--empty) .isd-left { border-right:0; } }
 @media (any-pointer:coarse) {
   .isd-card .isd-tool-btn { width:44px; height:44px; }
   .isd-card .isd-toolbar { gap:2px; padding:4px; border-radius:24px; }

@@ -96,6 +96,7 @@ export function useImportDraftPersistence(store, { restored = () => {}, failed =
         store.sourceMetaById = new Map(draft.sourceMeta);
         store.stagingFiles = new Map(draft.files);
         store.pendingCommit = draft.pendingCommit || null;
+        store.normalizeDraftScanTitles();
         for (const doc of store.documents) {
           if (['working', 'pending_ocr'].includes(doc.meta?.titleSuggestionStatus)) setImportAnalysisState(doc.meta, 'idle');
           if (doc.meta) { doc.meta.analysisPending = false; doc.meta.analysisLookupPending = false; }

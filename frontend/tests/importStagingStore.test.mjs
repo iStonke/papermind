@@ -31,6 +31,19 @@ test("closing parks and restores the complete import without rebuilding its page
   assert.equal(store.sourceMetaById.get('one').inboxItemId, 'inbox-one');
 });
 
+test('restoring an older scan shortens its technical filename while preserving user titles', () => {
+  const store = createStore();
+  const title = 'Scan-20261209-010225-761201514';
+  for (const id of ['untouched', 'manual']) {
+    const doc = store.addDocumentFromSource({ sourceFileId: id, title, pageCount: 1 });
+    store.setStagingFile(id, null, { pageCount: 1, sourceType: 'scanner', originalName: `${title}.pdf` });
+    if (id === 'manual') doc.meta.form.touched.title = true;
+  }
+  store.parkDraft();
+  assert.equal(store.restoreAvailableDraft(), true);
+  assert.deepEqual(store.documents.map(doc => doc.title), ['Scan vom 09.12.2026', title]);
+});
+
 test('an uncertain local PDF submission stays retryable without becoming available pages', () => {
   const store = createStore();
   store.addDocumentFromSource({ sourceFileId: 'local', pageCount: 2 });

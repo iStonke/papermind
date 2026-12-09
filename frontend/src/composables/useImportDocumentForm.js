@@ -4,10 +4,10 @@ import { ensureImportForm } from '../utils/importWorkflow.js';
 export function useImportDocumentForm(document) {
   const form = computed(() => ensureImportForm(document.value));
   const fields = {};
-  for (const [name, key] of Object.entries({ docDate: 'date', docCategory: 'category', docNote: 'note', docCorrespondentId: 'correspondentId', docRetention: 'retention' })) {
+  for (const [name, key] of Object.entries({ docDate: 'date', docCategory: 'category', docNote: 'note', docCorrespondentId: 'correspondentId' })) {
     fields[name] = computed({ get: () => form.value[key], set: value => { form.value[key] = value; } });
   }
-  for (const field of ['Title', 'Date', 'Category', 'Tags', 'Note', 'Correspondent', 'Retention']) {
+  for (const field of ['Title', 'Date', 'Category', 'Tags', 'Note', 'Correspondent']) {
     const key = field.toLowerCase();
     fields[`doc${field}Touched`] = computed({
       get: () => Boolean(form.value.touched[key]),

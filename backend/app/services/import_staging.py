@@ -65,6 +65,7 @@ from app.services.import_metadata_response import (
 from app.services.import_metadata_heuristics import (
     detect_sender,
     detect_subject_heuristic,
+    extract_explicit_subject,
     extract_issuer_from_line,
     is_plausible_sender,
     extract_subject_rich,
@@ -272,7 +273,7 @@ class ImportStagingService:
             types = [] if self.db is None else [tuple(row) for row in self.db.execute(select(
                 DocumentType.name, DocumentType.naming_template, DocumentType.prompt_hint, DocumentType.is_active,
             ).where(DocumentType.owner_id == self.owner_id).order_by(DocumentType.name)).all()]
-            self._recipe_signature = hashlib.sha256(json.dumps({"version": 3, "ollama": configuration.get("ollama"),
+            self._recipe_signature = hashlib.sha256(json.dumps({"version": 5, "ollama": configuration.get("ollama"),
                 "retention": configuration.get("retention"), "document_types": types}, sort_keys=True, default=str).encode()).hexdigest()
         return self._recipe_signature
 
@@ -381,6 +382,8 @@ class ImportStagingService:
             result = {"status": "pending_ocr", "suggestion": "", "meta": {}}
         meta = result.setdefault("meta", {})
         meta["analysis_pending"] = pending
+        if not pending and meta.get("refinement_pending"):
+            meta["refinement_failed"] = True
         meta["refinement_pending"] = pending and bool(meta.get("refinement_pending"))
         phase = "llm" if meta.get("refinement_pending") else "ocr"
         if pending:
@@ -412,7 +415,9 @@ class ImportStagingService:
             source_result = self.get_source_analysis_response(source_ids[0])
             if source_result:
                 return {**source_result, "meta": {**source_result.get("meta", {}), "document_revision": revision}}
-            return {"status": "error", "suggestion": "", "meta": {"analysis_pending": False, "document_revision": revision}}
+            return {"status": "pending_ocr", "suggestion": "", "meta": {
+                **result["meta"], "analysis_pending": True, "progress_phase": "ocr", "restart_after_preanalysis": True,
+            }}
         return result
 
     def store_source_analysis(
@@ -1861,6 +1866,7 @@ class ImportStagingService:
                 logger.info("SuggestTitle: ollama extraction succeeded stage=%s", str(stage_id or "").strip() or "-")
 
         rule_rich = self._extract_rich_metadata(extracted_text)
+        explicit_subject = extract_explicit_subject(extracted_text) if ollama_rich else None
         if ollama_rich:
             rich: dict[str, object] = {
                 "doc_type": ollama_rich.get("doc_type") or rule_rich.get("doc_type"),
@@ -1869,7 +1875,7 @@ class ImportStagingService:
                     if meaningful_value(ollama_rich.get("issuer")) and is_plausible_sender(ollama_rich.get("issuer"), extracted_text)
                     else rule_rich.get("issuer")
                 ),
-                "subject": self._normalize_subject(ollama_rich.get("subject") or "") or rule_rich.get("subject"),
+                "subject": explicit_subject or self._normalize_subject(ollama_rich.get("subject") or "") or rule_rich.get("subject"),
                 "date": ollama_rich.get("date") if date_supported(str(ollama_rich.get("date") or ""), extracted_text) else rule_rich.get("date"),
                 "tags": ollama_rich.get("tags") or rule_rich.get("tags") or [],
                 "amount": ollama_rich.get("amount") if ollama_rich.get("amount") is not None else rule_rich.get("amount"),
@@ -1979,7 +1985,7 @@ class ImportStagingService:
         analysis_phase = "llm" if ollama_rich else "rule"
         model = ollama_rich or {}
         field_origins = {
-            "title": "KI" if subject and subject == self._normalize_subject(model.get("subject") or "") else "Regeln",
+            "title": "KI" if not explicit_subject and subject and subject == self._normalize_subject(model.get("subject") or "") else "Regeln",
             "date": "KI" if final_date and final_date == model.get("date") else "Regeln",
             "category": "KI" if model.get("doc_type") and self._normalize_doc_type(model.get("doc_type"), active_doc_type_names) == normalized_doc_type else "Regeln",
             "correspondent": "KI" if meaningful_value(model.get("issuer")) and self._normalize_issuer(model["issuer"]) == issuer else "Regeln",
@@ -2011,6 +2017,7 @@ class ImportStagingService:
                 "field_origins": field_origins,
                 "timings": {"ocr_ms": max(0, float(ocr_diagnostics.get("duration_ms") or 0)), "ai_ms": ai_duration_ms},
                 "refinement_pending": bool(not use_ollama and ollama_cfg.get("enabled")),
+                "refinement_failed": bool(use_ollama and ollama_cfg.get("enabled") and ollama_rich is None),
                 "ocr": public_ocr,
                 "evidence": {key: evidence for key, value in {"title": subject, "correspondent": issuer_raw, "date": final_date}.items() if (evidence := evidence_for(value, extracted_text))},
                 "review_fields": ["date"] if final_date and (final_date > date.today().isoformat() or int(final_date[:4]) < 1900) else [],
@@ -2032,7 +2039,9 @@ class ImportStagingService:
         try:
             existing = job.read()
             if existing and not force and not repeat_ocr and (existing.get("worker_owned") or not existing["result"]["meta"].get("analysis_pending")):
-                return self.get_stage_analysis(stage_id, document_revision, source_ids)
+                current = self.get_stage_analysis(stage_id, document_revision, source_ids)
+                if not current["meta"].get("restart_after_preanalysis"):
+                    return current
             def publish(result, pending=True, phase="llm", worker_owned=False):
                 result = {**result, "meta": {**result.get("meta", {}), "document_revision": document_revision}}
                 return job.publish(result, pending=pending, phase=phase, worker_owned=worker_owned)
@@ -2235,10 +2244,12 @@ class ImportStagingService:
         )
         ocr_pending = False
         ocr_diagnostics: dict[str, object] = {"status": "embedded_text", "chars": len(extracted_text)}
-        if not extracted_text:
+        if text_quality(extracted_text) < 45:
             ocr_started = now_perf()
-            extracted_text, ocr_diagnostics = self._extract_text_with_ocr_fallback(normalized_ids, page_scope=normalized_scope)
+            ocr_text, ocr_diagnostics = self._extract_text_with_ocr_fallback(normalized_ids, page_scope=normalized_scope)
             ocr_diagnostics["duration_ms"] = elapsed_ms(ocr_started)
+            if text_quality(ocr_text) > text_quality(extracted_text):
+                extracted_text = ocr_text
             if len(extracted_text) > 12000:
                 extracted_text = extracted_text[:12000].rstrip()
             if not extracted_text:

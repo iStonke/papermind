@@ -4,9 +4,17 @@ import { createPinia, setActivePinia } from 'pinia';
 import { ref } from 'vue';
 import { useImportStagingStore } from '../src/stores/importStaging.js';
 import { useImportDocumentForm } from '../src/composables/useImportDocumentForm.js';
-import { meaningfulSuggestion, canOfferTitle, documentRevision, ensureImportForm, validateImportDocument, applyFieldProposal, commitSubset } from '../src/utils/importWorkflow.js';
+import { meaningfulSuggestion, canOfferTitle, documentRevision, ensureImportForm, validateImportDocument, applyFieldProposal, commitSubset, scanFallbackTitle } from '../src/utils/importWorkflow.js';
 import { scanImageQuality } from '../src/utils/scanImageQuality.js';
 import { analysisPending, acceptAnalysisSnapshot, transientAnalysisError } from '../src/utils/importAnalysis.js';
+
+test('default scan titles use the scan date, with the recorded arrival date as fallback', () => {
+  const arrival = new Date(2026, 11, 10, 12);
+  assert.equal(scanFallbackTitle('Scan-20261209-010225-761201514__pmdev-59202204a2a22319db1309b16.pdf', arrival), 'Scan vom 09.12.2026');
+  assert.equal(scanFallbackTitle('Scan-20260230-010225.pdf', arrival), 'Scan vom 10.12.2026');
+  assert.equal(scanFallbackTitle('', arrival), 'Scan vom 10.12.2026');
+  assert.equal(meaningfulSuggestion('Scan vom 09.12.2026'), '');
+});
 
 test('progress snapshots cannot regress from newer results to older rules or failures', () => {
   const meta = {};

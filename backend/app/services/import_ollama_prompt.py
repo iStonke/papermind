@@ -41,19 +41,22 @@ def build_naming_examples_block(examples: list[str] | None, *, max_examples: int
 
 
 def select_staging_llm_text(ocr_text: str, max_chars: int) -> str:
-    limit = max(300, int(max_chars or 800))
-    raw = str(ocr_text or "").replace("\r", "\n")
-    lines = [" ".join(line.split()) for line in raw.split("\n")]
+    limit = max(1, int(max_chars or 800))
+    lines = [" ".join(line.split()) for line in str(ocr_text or "").splitlines()]
     lines = [line for line in lines if line]
+    normalized = "\n".join(lines)
+    if len(normalized) <= limit:
+        return normalized
+
     if len(lines) <= 2:
-        compact = " ".join(raw.split())
-        if len(compact) <= limit:
-            return compact
-        lines = [chunk.strip() for chunk in re.split(r"(?<=[.!?])\s+|(?<=€)\s+|(?<=EUR)\s+", compact, flags=re.IGNORECASE) if chunk.strip()]
-        if len(lines) <= 1:
-            lines = [compact[index : index + 180].strip() for index in range(0, len(compact), 180)]
-    if len("\n".join(lines)) <= limit:
-        return "\n".join(lines)[:limit].rstrip()
+        chunks = []
+        for line in lines:
+            sentences = re.split(r"(?<=[.!?])\s+|(?<=€)\s+|(?<=EUR)\s+", line, flags=re.IGNORECASE)
+            if len(sentences) == 1:
+                sentences = [line[start : start + 180].strip() for start in range(0, len(line), 180)]
+            chunks.extend(sentences)
+        lines = chunks
+
     scored = []
     for index, line in enumerate(lines):
         lowered = line.lower()
@@ -67,16 +70,30 @@ def select_staging_llm_text(ocr_text: str, max_chars: int) -> str:
     selected = {}
     seen = set()
     remaining = limit
-    # Keep a small sender/header context, then reserve the bulk for facts.
-    ranked = list(range(min(3, len(lines)))) + [index for _, index in sorted(scored, key=lambda item: (-item[0], item[1]))] + list(range(3, len(lines)))
+    header_count = min(3, len(lines))
+    header_line_limit = min(120, max(20, limit // 8))
+    ranked = [
+        *range(header_count),
+        *(index for _, index in sorted(scored, key=lambda item: (-item[0], item[1])) if index >= header_count),
+        *range(header_count, len(lines)),
+    ]
     for index in ranked:
         line = lines[index]
-        if line.casefold() in seen:
+        key = line.casefold()
+        if key in seen:
             continue
-        allocation = min(len(line), 120 if index < 3 else 240, remaining - 1)
-        if allocation < 20:
+        separator = 1 if selected else 0
+        available = remaining - separator
+        if available <= 0:
+            break
+        allocation = min(len(line), header_line_limit if index < header_count else 240, available)
+        # A complete short line may be a date, an organization or a heading.
+        if allocation < min(20, len(line)):
             continue
-        selected[index] = line[:allocation]
-        seen.add(line.casefold())
-        remaining -= allocation + 1
-    return "\n".join(selected[index] for index in sorted(selected)).strip()
+        fragment = line[:allocation].rstrip()
+        if not any(char.isalnum() for char in fragment):
+            continue
+        selected[index] = fragment
+        seen.add(key)
+        remaining -= len(fragment) + separator
+    return "\n".join(selected[index] for index in sorted(selected))

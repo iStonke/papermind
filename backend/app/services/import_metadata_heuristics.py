@@ -221,11 +221,16 @@ def is_subject_supported_by_context(subject: object, text_value: object, issuer_
     return normalized_subject != "ohne betreff"
 
 
+def extract_explicit_subject(text: str) -> str | None:
+    explicit = re.search(r"^[ \t]*(?:Betreff|Thema)[ \t]*:[ \t]*(.{3,100})$", text, re.MULTILINE | re.IGNORECASE)
+    return (normalize_subject(explicit[1]) or None) if explicit else None
+
+
 def extract_subject_rich(text_value: object, _doc_type: str) -> str | None:
     text = str(text_value or "")
-    explicit = re.search(r"^\s*(?:Betreff|Thema)\s*:\s*(.{5,100})$", text, re.MULTILINE | re.IGNORECASE)
+    explicit = extract_explicit_subject(text)
     if explicit:
-        return normalize_subject(explicit.group(1)) or None
+        return explicit
     lower = text.lower()
     for keyword, label in (("einkommensteuer", "Einkommensteuer"), ("lohnsteuer", "Lohnsteuer"), ("umsatzsteuer", "Umsatzsteuer"), ("körperschaftsteuer", "Körperschaftsteuer"), ("koerperschaftsteuer", "Körperschaftsteuer"), ("gewerbesteuer", "Gewerbesteuer"), ("grundsteuer", "Grundsteuer")):
         if keyword in lower:
