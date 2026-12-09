@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { ref } from 'vue';
 import { useImportStagingStore } from '../src/stores/importStaging.js';
 import { useImportDocumentForm } from '../src/composables/useImportDocumentForm.js';
-import { meaningfulSuggestion, canOfferTitle, documentRevision, ensureImportForm, validateImportDocument, applyFieldProposal, commitSubset, scanFallbackTitle } from '../src/utils/importWorkflow.js';
+import { meaningfulSuggestion, canOfferTitle, documentRevision, ensureImportForm, validateImportDocument, applyFieldProposal, scanFallbackTitle } from '../src/utils/importWorkflow.js';
 import { scanImageQuality } from '../src/utils/scanImageQuality.js';
 import { analysisPending, acceptAnalysisSnapshot, transientAnalysisError } from '../src/utils/importAnalysis.js';
 
@@ -100,15 +100,6 @@ test('document selection owns separate fields, manual decisions and provenance',
   assert.equal(fields.docDate.value, '1.2.2026');
   assert.equal(fields.docNote.value, '');
   assert.equal(fields.docDateTouched.value, true);
-});
-test('selection import builds a subset while preserving all original pages and sources', () => {
-  const { store, doc } = fixture();
-  const selected = new Set([doc.pages[1].id]);
-  const result = commitSubset(store.documents, selected);
-  assert.equal(result[0].pages.length, 1);
-  assert.equal(doc.pages.length, 3);
-  store.completePages(result[0].pages.map(page => page.id));
-  assert.deepEqual(store.documents[0].pages.map(page => page.pageIndex), [0, 2]);
 });
 test('acknowledging an old request preserves pages appended during that request', () => {
   const { store, doc } = fixture();

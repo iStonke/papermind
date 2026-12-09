@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-import { mount, revealImportTools, startImportAnalysis, completeRequiredMetadata } from './fixtures/importHarness.js';
+import { mount, revealImportTools, openImportPreparation, startImportAnalysis, completeRequiredMetadata } from './fixtures/importHarness.js';
 
 for (const outcome of ['blank', 'recognized', 'manual']) test(`scan date supplies a default title with a ${outcome} result`, async ({ page }) => {
   const requests = await mount(page, { documents: 0 });
@@ -98,22 +98,29 @@ test('a failed additional scan stays next to the page list without changing exis
   await expect(page.locator('.isd-page-card')).toHaveCount(2);
 });
 
-test('import help explains missing fields on demand and focuses them without red errors', async ({ page }) => {
+test('import preparation offers analysis and focuses missing fields without red errors', async ({ page }) => {
   await mount(page);
-  const help = page.getByRole('button', { name:'Was fehlt für den Import?', exact:true });
-  await expect(help).toBeVisible();
-  await help.click();
-  const explanation = page.getByRole('dialog', { name:'Für den Import erforderliche Angaben', exact:true });
+  const explanation = await openImportPreparation(page);
+  await expect(explanation.getByRole('button', { name:'Angaben automatisch ausfüllen', exact:true })).toBeEnabled();
+  await expect(explanation.getByRole('heading', { name: 'Vorbereiten', exact: true })).toBeVisible();
+  await expect(explanation.getByRole('heading', { name: 'Pflichtangaben', exact: true })).toBeVisible();
+  await expect(explanation.getByText('4 offen', { exact: true })).toBeVisible();
   await expect(explanation).toContainText('Dokumentdatum ergänzen');
   await expect(explanation).toContainText('Korrespondent ergänzen');
   await expect.poll(() => explanation.evaluate(element => getComputedStyle(element.closest('.v-overlay__content')).opacity)).toBe('1');
-  await page.screenshot({ path:'/private/tmp/papermind-import-readiness-help.png' });
+  await page.screenshot({ path:'/private/tmp/papermind-import-preparation-menu-light.png', animations: 'disabled' });
+  await page.evaluate(() => window.importFixture.setTheme('dark'));
+  await page.screenshot({ path:'/private/tmp/papermind-import-preparation-menu-dark.png', animations: 'disabled' });
+  await explanation.getByRole('button', { name: 'Vorbereiten schließen', exact: true }).click();
+  await expect(explanation).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Vorbereiten', exact: true })).toBeFocused();
+  await openImportPreparation(page);
   await explanation.getByRole('button', { name:'Dokumentdatum ergänzen', exact:true }).press('Enter');
   await expect(page.getByLabel('Dokumentdatum', { exact:true })).toBeFocused();
   await expect(page.locator('.pm-metadata-error')).toHaveCount(0);
   await completeRequiredMetadata(page);
-  await expect(help).toHaveCount(0);
   await expect(page.getByRole('button', { name:'Importieren', exact:true })).toBeEnabled();
+  await expect(await openImportPreparation(page)).toContainText('Alle Pflichtangaben sind vorhanden.');
 });
 
 test('a missing correspondent can be created from search, retried after failure and selected without losing the import', async ({ page }) => {
@@ -237,32 +244,62 @@ test('automatic notes reject metadata fragments while manual notes remain untouc
   await expect(page.getByLabel('Notizen', { exact:true })).toHaveValue('');
   await page.getByLabel('Notizen', { exact:true }).fill('Meine eigene Notiz');
   await startImportAnalysis(page);
-  await expect(page.locator('.isd-ai-status-btn--busy')).toHaveCount(0);
+  await expect(page.locator('.isd-preparation-trigger[aria-busy="true"]')).toHaveCount(0);
   await expect(page.getByLabel('Notizen', { exact:true })).toHaveValue('Meine eigene Notiz');
 });
 
-test('analysis coverage is available to assistive technology without an AI tooltip', async ({ page }) => {
+test('analysis coverage is available in the preparation menu without opening on hover or focus', async ({ page }) => {
   await mount(page, { pages:7 });
   await page.evaluate(() => {
     const doc = window.importFixture.store.documents[0];
     doc.meta.titleSuggestionMeta = { pages_analyzed:5, pages_total:7, scope_limited:true, page_refs:doc.pages.slice(0, 5).map(page => `${page.sourceFileId}:${page.pageIndex}`) };
   });
-  await expect(page.locator('.isd-props-heading')).not.toContainText('5 von 7');
-  const action = page.getByRole('button', { name: 'Angaben automatisch ausfüllen', exact: true });
-  await action.hover();
-  await action.focus();
+  await expect(page.locator('.isd-footer-feedback')).not.toContainText('5 von 7');
+  const trigger = page.getByRole('button', { name: 'Vorbereiten', exact: true });
+  await trigger.hover();
+  await trigger.focus();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  const menu = await openImportPreparation(page);
+  const action = menu.getByRole('button', { name: 'Angaben automatisch ausfüllen', exact: true });
   await expect(action).toHaveAccessibleDescription(/Seiten 1, 2, 3, 4, 5 \(5 von 7\).*Weitere Seiten wurden nicht berücksichtigt\./);
   await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await expect(action).toBeFocused();
+  await action.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.press('Enter');
+  await expect(action).toBeFocused();
 });
 
 test('document boundaries and an adjustable details pane preserve page navigation and the device preference', async ({ page }) => {
   await page.setViewportSize({ width:1440, height:1000 });
+  await page.addInitScript(() => {
+    const key = 'papermind.import.details-width';
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, '320');
+  });
   await mount(page, { documents:2 });
   await expect(page.getByRole('combobox', { name:'Dokument bearbeiten', exact:true })).toHaveCount(0);
   await expect(page.locator('.isd-document-boundary')).toHaveText(['Arbeitsstätte', 'Dokument 2']);
   await expect(page.locator('.isd-page-card')).toHaveCount(6);
+  await page.evaluate(() => {
+    const form = window.importFixture.store.documents[0].meta.form;
+    form.aiFilled = { title: 'KI', date: 'KI', correspondent: 'KI', tags: 'KI', note: 'KI' };
+  });
+  const rows = page.locator('.isd-props .pm-metadata-row');
+  await expect(rows).toHaveCount(6);
+  await expect(rows.filter({ has: page.locator('.pm-metadata-source') })).toHaveCount(5);
+  const expectLabelsAbove = () => expect.poll(() => rows.evaluateAll(fields => fields.every(field => {
+    const label = field.querySelector('.pm-metadata-label').getBoundingClientRect();
+    const control = field.querySelector('.pm-metadata-control').getBoundingClientRect();
+    const source = field.querySelector('.pm-metadata-source')?.getBoundingClientRect();
+    return label.bottom <= control.top && Math.abs(label.left - control.left) < 1
+      && (!source || (source.left >= label.right && source.bottom <= control.top));
+  }))).toBe(true);
+  await expectLabelsAbove();
   await page.screenshot({ path:'/private/tmp/papermind-import-document-groups.png' });
   const divider = page.getByRole('separator', { name:'Breite der Dokumentdetails ändern', exact:true });
+  await expect(divider).toHaveAttribute('aria-valuemin', '360');
+  await expect(divider).toHaveAttribute('aria-valuenow', '360');
   await page.mouse.move(0, 0);
   await expect(divider).toHaveCSS('width', '12px');
   await expect(divider).toHaveCSS('height', '48px');
@@ -278,10 +315,19 @@ test('document boundaries and an adjustable details pane preserve page navigatio
   await divider.press('ArrowLeft');
   await expect(divider).toHaveAttribute('aria-valuenow', '380');
   const position = await divider.boundingBox();
-  await page.mouse.move(position.x + position.width / 2, position.y + position.height / 2);
-  await page.mouse.down(); await page.mouse.move(position.x - 96, position.y + position.height / 2); await page.mouse.up();
+  const y = position.y + position.height / 2;
+  await page.mouse.move(position.x + position.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(position.x - 96, y);
+  await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeGreaterThan(450);
+  await expectLabelsAbove();
+  await page.mouse.move(position.x + 220, y);
+  await expect(divider).toHaveAttribute('aria-valuenow', '360');
+  await expect(page.locator('.isd-props')).toHaveCSS('width', '360px');
+  await page.mouse.move(position.x - 96, y);
+  await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeGreaterThan(450);
+  await page.mouse.up();
   const width = await divider.getAttribute('aria-valuenow');
-  expect(Number(width)).toBeGreaterThan(450);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('papermind.import.details-width'))).toBe(width);
   await page.reload();
   await page.evaluate(() => import('/tests/browser/fixtures/importWorkflow.js').then(module => module.mountImportWorkflow()));
@@ -289,9 +335,12 @@ test('document boundaries and an adjustable details pane preserve page navigatio
   await page.setViewportSize({ width:430, height:900 });
   await expect(divider).toBeHidden();
   expect((await page.getByLabel('Dokumentname', { exact:true }).boundingBox()).width).toBeGreaterThan(250);
+  await expectLabelsAbove();
   await page.setViewportSize({ width:1440, height:1000 });
   await expect(divider).toHaveAttribute('aria-valuenow', width);
   await divider.dblclick();
+  await expect(divider).toHaveAttribute('aria-valuenow', '360');
+  await divider.press('ArrowRight');
   await expect(divider).toHaveAttribute('aria-valuenow', '360');
   await revealImportTools(page);
   await page.screenshot({ path:'/private/tmp/papermind-import-ui-desktop.png' });
@@ -347,10 +396,10 @@ test.describe('import controls with coarse touch input', () => {
   test.use({ viewport:{ width:430, height:900 }, hasTouch:true });
   test('editing, zoom and help controls have generous touch targets', async ({ page }) => {
     await mount(page);
-    const controls = page.locator('.isd-toolbar button, .isd-ai-status-btn, .isd-toolbar-select-btn, .isd-readiness-help');
+    const controls = page.locator('.isd-toolbar button, .isd-preparation-trigger');
     expect(await controls.evaluateAll(elements => elements.every(element => { const rect = element.getBoundingClientRect(); return rect.width >= 44 && rect.height >= 44; }))).toBe(true);
     await page.evaluate(() => window.importFixture.setTheme('dark'));
-    await expect(page.locator('.isd-toolbar')).toHaveCSS('background-color', 'rgba(15, 23, 42, 0.58)');
+    await expect(page.locator('.isd-toolbar')).toHaveCSS('background-color', 'rgba(15, 23, 42, 0.84)');
     await page.screenshot({ path:'/private/tmp/papermind-import-ui-touch-dark.png' });
   });
 });
@@ -415,7 +464,8 @@ test('required metadata disables import until complete and still guards a progra
   const requests = await mount(page);
   const submit = page.getByRole('button', { name: 'Importieren', exact: true });
   await expect(page.locator('.pm-metadata-label')).toHaveText(['Dokumentname', 'Dokumentdatum', 'Dokumenttyp', 'Korrespondent', 'Tags', 'Notizen']);
-  await expect(page.getByText('Nur Notizen sind optional.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dokumentdetails', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Nur Notizen sind optional.', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Dokumentname', { exact: true })).toHaveAttribute('required', '');
   await expect(page.getByLabel('Notizen', { exact: true })).not.toHaveAttribute('required');
   await expect(submit).toBeDisabled();
@@ -471,7 +521,7 @@ test('entering and then clearing initially empty metadata stays quiet while impo
     await page.getByRole('option', { name: option, exact: true }).click();
     await row.hover();
     await row.locator('.v-field__clearable').click();
-    await page.locator('.isd-props-heading h3').click();
+    await page.getByRole('heading', { name: 'Importieren', exact: true }).click();
     await expectQuiet();
   }
   await page.getByText('Tags', { exact: true }).click();
@@ -479,7 +529,7 @@ test('entering and then clearing initially empty metadata stays quiet while impo
   await tags.fill('Unterlagen');
   await tags.press('Enter');
   await page.locator('[data-field="tags"] .v-chip__close').click();
-  await page.locator('.isd-props-heading h3').click();
+  await page.getByRole('heading', { name: 'Importieren', exact: true }).click();
   await expectQuiet();
 });
 
@@ -508,7 +558,7 @@ test('clearing or invalidating any required field immediately disables import ag
       return previous;
     }, invalid);
     await expect(submit, `Invalid ${invalid.field}: ${invalid.value}`).toBeDisabled();
-    await page.locator('.isd-props-heading h3').click();
+    await page.getByRole('heading', { name: 'Importieren', exact: true }).click();
     await page.keyboard.press('Control+Enter');
     await page.keyboard.press('Meta+Enter');
     expect(requests).toHaveLength(0);
@@ -533,10 +583,12 @@ for (const failure of ['analysis-result', 'http-error']) test(`internal OCR diag
     ? { json: { status: 'error', suggestion: '', meta: { analysis_status: 'ocr_failed', analysis_error: diagnostic, ocr: { errors: [diagnostic] } } } }
     : { status: 400, json: { error: { message: diagnostic } } }));
   await startImportAnalysis(page);
-  await expect(page.locator('.isd-ai-status-btn--failed')).toBeVisible();
+  await expect(page.locator('.isd-footer-feedback')).toBeEmpty();
+  const menu = await openImportPreparation(page);
+  await expect(menu.getByText('Erkennung fehlgeschlagen', { exact: true })).toBeVisible();
   await expect(page.locator('body')).not.toContainText('source=');
   await expect(page.locator('body')).not.toContainText('psm=');
-  await expect(page.getByRole('button', { name: 'Analyse wiederholen', exact: true })).toBeEnabled();
+  await expect(menu.getByRole('button', { name: 'Analyse wiederholen', exact: true })).toBeEnabled();
   await expect(page.getByLabel('Dokumentname', { exact: true })).toHaveValue('Arbeitsstätte');
 });
 
@@ -576,22 +628,25 @@ test('early fields appear before slow lookups and late replies preserve manual i
   await expect(page.getByLabel('Dokumentname', { exact: true })).toHaveValue('Kündigung');
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('16.03.2026');
   await expect(page.locator('[data-field="date"] .pm-metadata-ai-chip')).toBeVisible();
-  await expect(page.locator('.isd-ai-status-btn--busy')).toBeVisible();
+  await expect(page.locator('.isd-preparation-trigger[aria-busy="true"]')).toBeVisible();
   await page.screenshot({ path: '/private/tmp/papermind-progressive-import-early.png' });
   await expect.poll(() => lookups.length).toBeGreaterThan(0);
   await page.getByLabel('Dokumentname', { exact: true }).fill('Mein geprüfter Dokumentname');
   // An older request may fail after the newer rule result was already shown.
   await post.fulfill({ json: { status: 'error', suggestion: '', meta: { analysis_job_id: 'progress', analysis_sequence: 1, analysis_pending: false } } });
-  await expect(page.locator('.isd-ai-status-btn--failed')).toHaveCount(0);
   finished = true;
   await expect(page.getByLabel('Notizen', { exact: true })).toHaveValue('Deine Mitgliedschaft endet am 30. Juni 2026.');
   await expect(page.getByLabel('Dokumentname', { exact: true })).toHaveValue('Mein geprüfter Dokumentname');
   await expect(page.locator('[data-field="date"] .pm-metadata-ai-chip')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Absender wird zugeordnet', exact: true })).toBeVisible();
+  await expect(page.locator('.isd-footer-feedback')).toBeEmpty();
+  const menu = await openImportPreparation(page);
+  await expect(menu.getByRole('button', { name: 'Absender wird zugeordnet', exact: true }).locator('.v-progress-circular')).toBeVisible();
   expect(posts).toBe(1);
   await expect.poll(() => lookups.some(route => new URL(route.request().url()).pathname === '/api/correspondents')).toBe(true);
   for (const route of lookups) await route.fulfill({ json: { items: [] } });
-  await expect(page.locator('.isd-ai-status-btn--busy')).toHaveCount(0);
+  await expect(page.locator('.isd-preparation-trigger[aria-busy="true"]')).toHaveCount(0);
+  await menu.getByRole('button', { name: 'Vorbereiten schließen', exact: true }).click();
+  await expect(menu).toBeHidden();
   await page.screenshot({ path: '/private/tmp/papermind-progressive-import-filled.png' });
 });
 
@@ -604,11 +659,14 @@ test('a lost request keeps observing the server job without a false failure or d
     ? { status: 'ready', suggestion: 'Erkannter Brief', meta: { analysis_phase: 'llm', analysis_pending: false, date: '2026-10-15' } }
     : { status: 'pending_ocr', suggestion: '', meta: { analysis_pending: true, progress_phase: 'ocr' } } }));
   await startImportAnalysis(page);
-  await expect(page.getByRole('button', { name: 'Text wird erkannt', exact: true })).toBeVisible();
-  await expect(page.locator('.isd-ai-status-btn--failed')).toHaveCount(0);
+  await expect(page.locator('.isd-footer-feedback')).toBeEmpty();
+  const menu = await openImportPreparation(page);
+  await expect(menu.getByRole('button', { name: 'Text wird erkannt', exact: true })).toBeDisabled();
+  await menu.getByRole('button', { name: 'Vorbereiten schließen', exact: true }).click();
+  await expect(menu).toBeHidden();
   finished = true;
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026');
-  await expect(page.locator('.isd-ai-status-btn--busy')).toHaveCount(0);
+  await expect(page.locator('.isd-preparation-trigger[aria-busy="true"]')).toHaveCount(0);
   expect(posts).toBe(1);
 });
 
@@ -623,10 +681,10 @@ test('missing status replies do not stop an analysis request that is still runni
   });
   await startImportAnalysis(page);
   await expect.poll(() => reads, { timeout: 15000 }).toBeGreaterThanOrEqual(5);
-  await expect(page.locator('.isd-ai-status-btn--busy')).toBeVisible();
+  await expect(page.locator('.isd-preparation-trigger[aria-busy="true"]')).toBeVisible();
   await post.fulfill({ json: { status: 'ready', suggestion: 'Erkannter Brief', meta: { date: '2026-10-15', analysis_pending: false } } });
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026');
-  await expect(page.locator('.isd-ai-status-btn--partial')).toBeVisible();
+  await expect(page.locator('.isd-preparation-trigger')).toHaveAttribute('aria-busy', 'false');
 });
 
 for (const missing of ['worker-result', 'initial-request']) test(`recovers an automatic scan analysis without a ${missing}`, async ({ page }) => {
@@ -650,7 +708,7 @@ for (const missing of ['worker-result', 'initial-request']) test(`recovers an au
   });
 
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026', { timeout: 15000 });
-  await expect(page.locator('.isd-ai-status-btn--partial')).toBeVisible();
+  await expect(page.locator('.isd-preparation-trigger')).toHaveAttribute('aria-busy', 'false');
   expect(posts).toHaveLength(2);
   expect(posts[1]).toEqual(posts[0]);
   expect(posts[0].force).toBe(false);
@@ -667,8 +725,12 @@ test('a failed refinement retains early fields and leaves missing fields editabl
   await startImportAnalysis(page);
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026');
   finished = true;
-  await expect(page.locator('.isd-ai-status-btn--partial')).toBeVisible();
-  await expect(page.locator('.isd-ai-status-btn--failed')).toHaveCount(0);
+  await expect(page.locator('.isd-preparation-trigger')).toHaveAttribute('aria-busy', 'false');
+  await expect(page.locator('.isd-footer-feedback')).toBeEmpty();
+  const menu = await openImportPreparation(page);
+  await expect(menu.getByText('Angaben teilweise erkannt', { exact: true })).toBeVisible();
+  await menu.getByRole('button', { name: 'Vorbereiten schließen', exact: true }).click();
+  await expect(menu).toBeHidden();
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026');
   await expect(page.getByLabel('Notizen', { exact: true })).toHaveAttribute('placeholder', 'Notiz hinzufügen…');
   await page.getByLabel('Notizen', { exact: true }).fill('Manuell ergänzt');
@@ -692,7 +754,7 @@ test('a cached preliminary result starts observation even though the title is al
   }] }));
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('16.03.2026');
   await expect(page.getByLabel('Notizen', { exact: true })).toHaveValue('Die Mitgliedschaft endet am 30. Juni 2026.');
-  await expect(page.locator('.isd-ai-status-btn--busy')).toHaveCount(0);
+  await expect(page.locator('.isd-preparation-trigger[aria-busy="true"]')).toHaveCount(0);
   expect(posts).toBe(1);
 });
 
@@ -706,16 +768,16 @@ test('the 90-second browser timeout leaves an active server analysis running', a
     ? { status: 'ready', suggestion: 'Später erkannter Brief', meta: { analysis_pending: false, analysis_phase: 'llm', date: '2026-10-15' } }
     : { status: 'pending_ocr', suggestion: '', meta: { analysis_pending: true, progress_phase: 'llm' } } }));
   await startImportAnalysis(page);
-  const statusButton = page.getByRole('button', { name: 'KI analysiert Dokument', exact: true });
-  await expect(statusButton).toBeVisible();
+  const statusButton = page.getByRole('button', { name: 'Vorbereiten', exact: true });
+  await expect(statusButton).toHaveAttribute('aria-busy', 'true');
   await page.clock.fastForward(91000);
-  await expect(page.locator('.isd-ai-status-btn--busy')).toBeVisible();
-  await expect(page.locator('.isd-ai-status-btn--failed')).toHaveCount(0);
+  await expect(page.locator('.isd-preparation-trigger[aria-busy="true"]')).toBeVisible();
+  await expect(page.locator('.isd-footer-feedback')).toBeEmpty();
   await expect(statusButton).toHaveAccessibleDescription(/Die Erkennung dauert etwas länger/);
   finished = true;
   await page.clock.fastForward(11000);
   await expect(page.getByLabel('Dokumentdatum', { exact: true })).toHaveValue('15.10.2026');
-  await expect(page.locator('.isd-ai-status-btn--busy')).toHaveCount(0);
+  await expect(page.locator('.isd-preparation-trigger[aria-busy="true"]')).toHaveCount(0);
   expect(posts).toBe(1);
 });
 
@@ -728,58 +790,70 @@ test('checking an interrupted analysis reuses the job instead of forcing new wor
   });
   await page.getByLabel('Dokumentname', { exact: true }).fill('Eigener Dokumentname');
   await page.evaluate(() => { window.importFixture.store.documents[0].meta.titleSuggestionStatus = 'interrupted'; });
-  await page.getByRole('button', { name: 'Analysestatus aktualisieren', exact: true }).click();
+  await expect(page.locator('.isd-footer-feedback')).toBeEmpty();
+  await expect(page.getByRole('button', { name: 'Vorbereiten', exact: true })).toHaveAccessibleDescription('Status nicht verfügbar');
+  await startImportAnalysis(page, 'Analysestatus aktualisieren');
   await expect.poll(() => body?.force).toBe(false);
   expect(body.repeatOcr).toBe(false);
   await expect(page.getByLabel('Dokumentname', { exact: true })).toHaveValue('Eigener Dokumentname');
 });
 
-test('selection import preserves unselected pages and never sends a discard request', async ({ page }) => {
+test('choosing a page only changes the preview and imports every page', async ({ page }) => {
   const requests = await mount(page);
   await completeRequiredMetadata(page);
-  let discards = 0;
-  page.on('request', request => { if (request.url().includes('discard') || request.method() === 'DELETE') discards++; });
-  await page.getByTitle('Seiten auswählen', { exact: true }).click();
-  await page.locator('.isd-page-card').nth(1).click();
-  await page.getByRole('button', { name: 'Auswahl importieren (1)' }).click();
+  const thumbnails = page.locator('.isd-page-card');
+
+  await expect(page.getByRole('button', { name: 'Seiten auswählen', exact: true })).toHaveCount(0);
+  await thumbnails.nth(1).click({ modifiers: ['Meta'] });
+  await thumbnails.nth(2).click({ modifiers: ['Shift'] });
+  await expect(thumbnails.nth(2)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.isd-page-card[aria-pressed="true"]')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Auswahl importieren/ })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Importieren', exact: true }).click();
   await expect.poll(() => requests.length).toBe(1);
-  expect(requests[0].documents[0].pages.map(page => page.page_index)).toEqual([1]);
-  expect(requests[0].preserve_source_ids).toHaveLength(1);
-  await expect(page.locator('.isd-page-card')).toHaveCount(2);
-  expect(discards).toBe(0);
+  expect(requests[0].documents[0].pages.map(page => page.page_index)).toEqual([0, 1, 2]);
 });
 
-test('failed selection validation leaves every page intact', async ({ page }) => {
+test('a saved request from the old selection import can still be retried', async ({ page }) => {
   const requests = await mount(page);
   await completeRequiredMetadata(page);
-  await page.getByLabel('Dokumentname', { exact: true }).fill('');
-  await page.getByTitle('Seiten auswählen', { exact: true }).click();
-  await page.locator('.isd-page-card').nth(1).click();
-  await expect(page.getByRole('button', { name: 'Auswahl importieren (1)' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Auswahl importieren (1)' }).dispatchEvent('click');
-  await expect(page.locator('.isd-page-card')).toHaveCount(3);
-  expect(requests).toHaveLength(0);
-  await expect(page.locator('.pm-metadata-error, .pm-metadata-control--error')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Auswahl importieren (1)' })).toBeVisible();
+  const original = await page.evaluate(() => {
+    const { store } = window.importFixture;
+    const doc = store.documents[0];
+    const page = doc.pages[1];
+    const body = {
+      request_id: '20000000-0000-4000-8000-000000000001',
+      documents: [{
+        client_document_id: doc.id, title: doc.title,
+        pages: [{ source_file_id: page.sourceFileId, page_index: page.pageIndex }],
+      }],
+      preserve_source_ids: [page.sourceFileId],
+    };
+    store.pendingCommit = { body, submitted: { [doc.id]: [page.id] } };
+    return body;
+  });
+  await page.getByRole('button', { name: 'Importstatus prüfen', exact: true }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toEqual(original);
+  await expect(page.locator('.isd-page-card')).toHaveCount(2);
+  expect(await page.evaluate(() => window.importFixture.store.documents[0].pages.map(page => page.pageIndex))).toEqual([0, 2]);
 });
 
-test('selection import validates every selected document without blocking on unselected documents', async ({ page }) => {
+test('import requires valid metadata for every document even when another document is in preview', async ({ page }) => {
   const requests = await mount(page, { documents: 2 });
   await completeRequiredMetadata(page);
   await page.evaluate(() => { window.importFixture.store.documents[1].meta.form.date = ''; });
-  await expect(page.getByRole('button', { name: 'Importieren', exact: true })).toBeDisabled();
-  await page.getByTitle('Seiten auswählen', { exact: true }).click();
   await page.locator('.isd-page-card').nth(0).click();
-  await expect(page.getByRole('button', { name: 'Auswahl importieren (1)' })).toBeEnabled();
+  const importButton = page.getByRole('button', { name: 'Importieren', exact: true });
+  await expect(importButton).toBeDisabled();
+  await expect(page.locator('.isd-page-card')).toHaveCount(6);
+  expect(requests).toHaveLength(0);
   await page.locator('.isd-page-card').nth(3).click();
-  await expect(page.getByRole('button', { name: 'Auswahl importieren (2)' })).toBeDisabled();
-  await page.locator('.isd-page-card').nth(3).click();
-  await page.getByRole('button', { name: 'Auswahl importieren (1)' }).click();
+  await page.getByLabel('Dokumentdatum', { exact: true }).fill('20.10.2026');
+  await importButton.click();
   await expect.poll(() => requests.length).toBe(1);
-  expect(requests[0].documents).toHaveLength(1);
-  expect(requests[0].documents[0].title).toBe('Arbeitsstätte');
-  await expect(page.locator('.isd-page-card')).toHaveCount(5);
-  await expect(page.getByRole('button', { name: 'Importieren', exact: true })).toBeDisabled();
+  expect(requests[0].documents.map(document => document.pages.length)).toEqual([3, 3]);
 });
 
 test('lost commit response retries the identical request and preserves all pages', async ({ page }) => {
@@ -811,33 +885,34 @@ test('scanner session can be cancelled from the scan preview', async ({ page }) 
   expect(await page.evaluate(() => window.importFixture.commands)).toContain('cancel');
 });
 
-for (const width of [1440, 430]) test.describe(`preparation status at ${width}px`, () => {
-  test.use({ viewport: { width, height: 1000 }, hasTouch: width === 430 });
-  test('stays left of the compact header text without opening a tooltip', async ({ page }) => {
+for (const width of [1440, 430, 320]) test.describe(`preparation status at ${width}px`, () => {
+  test.use({ viewport: { width, height: 1000 }, hasTouch: width < 600 });
+  test('keeps the scan spinner in the footer and shows the AI spinner only in the preparation menu', async ({ page }) => {
     await mount(page);
     await completeRequiredMetadata(page);
     await page.evaluate(() => {
       const fixture = window.importFixture;
       for (const meta of fixture.store.sourceMetaById.values()) meta.scanCleanup = { status: 'running' };
     });
-    const statusButton = page.getByRole('button', { name: 'Scan wird verbessert', exact: true });
+    const statusButton = page.getByRole('button', { name: 'Vorbereiten', exact: true });
     await expect(statusButton).toBeVisible();
-    await expect(page.locator('.isd-props-heading .v-progress-circular')).toHaveCount(1);
+    await expect(page.locator('.isd-footer-feedback .v-progress-circular')).toHaveCount(1);
     await expect(page.locator('.isd-preview-panel .v-progress-circular')).toHaveCount(0);
     await page.mouse.move(0, 0);
     if (width === 1440) await expect(page.getByRole('toolbar', { name: 'Seitenwerkzeuge' })).toHaveCSS('opacity', '0');
-    await expect(page.locator('.isd-props-heading [role="status"]')).toHaveText('Scan wird verbessert');
+    const feedback = page.locator('.isd-footer-feedback');
+    await expect(feedback).toHaveText('Scan wird verbessert');
     await expect(page.locator('.isd-footer')).not.toContainText('Die Scan-Seiten werden noch verbessert.');
     await expect(page.getByRole('button', { name: 'Importieren', exact: true })).toBeDisabled();
-    const fits = await statusButton.evaluate((button, limit) => {
+    const fits = await statusButton.evaluate((button, minHeight) => {
       const rect = button.getBoundingClientRect();
-      const header = button.closest('.isd-props-heading');
-      const bounds = header.getBoundingClientRect();
-      const title = header.querySelector('.isd-props-title').getBoundingClientRect();
-      const heading = header.querySelector('h3').getBoundingClientRect();
-      const status = header.querySelector('p').getBoundingClientRect();
-      return rect.width <= limit && rect.left >= bounds.left + 16 && rect.right + 8 <= title.left
-        && status.top - heading.bottom < 1 && heading.top - bounds.top >= 8 && bounds.bottom - status.bottom >= 8;
+      const footer = button.closest('.isd-footer');
+      const status = footer.querySelector('.isd-footer-feedback').getBoundingClientRect();
+      const submit = button.nextElementSibling.getBoundingClientRect();
+      const bounds = footer.getBoundingClientRect();
+      return rect.height >= minHeight && Math.abs(status.left - bounds.left) < 1
+        && (status.right <= rect.left || status.bottom <= rect.top)
+        && rect.left >= bounds.left - 1 && rect.right <= submit.left && submit.right <= bounds.right + 1;
     }, width === 1440 ? 36 : 44);
     expect(fits).toBe(true);
     if (width === 1440) await statusButton.hover();
@@ -845,19 +920,42 @@ for (const width of [1440, 430]) test.describe(`preparation status at ${width}px
     await expect(statusButton).toHaveAccessibleDescription(/Die Scan-Seiten werden noch verbessert\./);
     await expect(page.getByRole('tooltip')).toHaveCount(0);
     await page.screenshot({ path: `/private/tmp/papermind-import-preparation-${width}.png` });
+    await page.evaluate(() => { window.importFixture.store.documents[0].meta.form.date = ''; });
+    const menu = await openImportPreparation(page);
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByText('1 offen', { exact: true })).toBeVisible();
+    await expect(menu.getByRole('button', { name: 'Angaben automatisch ausfüllen', exact: true })).toBeDisabled();
+    await expect(menu.locator('.v-progress-circular')).toHaveCount(0);
+    if (width === 320) {
+      await page.evaluate(() => window.importFixture.setTheme('dark'));
+      await page.screenshot({ path: '/private/tmp/papermind-import-preparation-menu-320.png', animations: 'disabled' });
+    }
+    await menu.getByRole('button', { name: 'Dokumentdatum ergänzen', exact: true }).click();
+    await expect(menu).toBeHidden();
+    await expect(page.getByLabel('Dokumentdatum', { exact: true })).toBeFocused();
+    await completeRequiredMetadata(page);
     await page.evaluate(() => {
       const fixture = window.importFixture;
       fixture.store.documents[0].meta.titleSuggestionStatus = 'working';
       for (const meta of fixture.store.sourceMetaById.values()) meta.scanCleanup = { status: 'ready' };
     });
-    await expect(page.getByRole('button', { name: 'KI analysiert Dokument', exact: true })).toBeVisible();
-    await expect(page.locator('.isd-props-heading [role="status"]')).toHaveText('KI analysiert Dokument');
+    await expect(statusButton).toHaveAttribute('aria-busy', 'true');
+    await expect(statusButton.locator('.v-icon')).toBeVisible();
+    await expect(statusButton.locator('.v-progress-circular')).toHaveCount(0);
+    await expect(feedback).toBeEmpty();
+    await openImportPreparation(page);
+    const analysis = menu.getByRole('button', { name: 'KI analysiert Dokument', exact: true });
+    await expect(analysis).toBeDisabled();
+    await expect(analysis.locator('.v-progress-circular')).toBeVisible();
     await page.evaluate(() => { window.importFixture.store.documents[0].meta.titleSuggestionStatus = 'ready'; });
-    await expect(page.locator('.isd-ai-status-btn--busy')).toHaveCount(0);
+    await expect(page.locator('.isd-preparation-trigger[aria-busy="true"]')).toHaveCount(0);
+    await expect(menu.locator('.v-progress-circular')).toHaveCount(0);
+    await expect(menu.getByRole('button', { name: 'Angaben automatisch ausfüllen', exact: true })).toBeEnabled();
+    await expect(feedback).toBeEmpty();
     await expect(page.getByRole('button', { name: 'Importieren', exact: true })).toBeEnabled();
   });
 
-  test('keeps the AI action visible while scrolling the form', async ({ page }) => {
+  test('keeps the preparation menu visible while scrolling the form', async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
     await mount(page);
     await page.evaluate(() => {
@@ -865,22 +963,23 @@ for (const width of [1440, 430]) test.describe(`preparation status at ${width}px
       doc.meta.titleSuggestionStatus = 'working';
       doc.meta.analysisPhase = 'ocr';
     });
-    const status = page.locator('.isd-props-heading [role="status"]');
-    await expect(status).toHaveText('Text wird erkannt');
+    const status = page.locator('.isd-footer-feedback');
+    await expect(status).toBeEmpty();
+    const footer = page.locator('.isd-footer');
+    const footerTop = (await footer.boundingBox()).y;
     await page.getByLabel('Notizen', { exact: true }).scrollIntoViewIfNeeded();
     await expect(page.getByLabel('Notizen', { exact: true })).toBeInViewport();
-    const button = page.getByRole('button', { name: 'Text wird erkannt', exact: true });
+    const button = page.getByRole('button', { name: 'Vorbereiten', exact: true });
     await expect(button).toBeInViewport();
-    await expect.poll(() => page.evaluate(() => {
-      const heading = document.querySelector('.isd-props-heading').getBoundingClientRect();
-      const body = document.querySelector('.isd-body').getBoundingClientRect();
-      return Math.abs(heading.top - body.top);
-    })).toBeLessThan(2);
+    expect((await footer.boundingBox()).y).toBeCloseTo(footerTop);
+    const menu = await openImportPreparation(page);
+    await expect(menu.getByRole('button', { name: 'Text wird erkannt', exact: true }).locator('.v-progress-circular')).toBeVisible();
     await page.evaluate(() => { window.importFixture.store.documents[0].meta.analysisPhase = 'llm'; });
-    await expect(status).toHaveText('KI analysiert Dokument');
-    const updatedButton = page.getByRole('button', { name: 'KI analysiert Dokument', exact: true });
-    await expect(updatedButton).toHaveAccessibleDescription(/Du kannst die Formularfelder bereits bearbeiten\./);
-    await page.screenshot({ path: `/private/tmp/papermind-import-analysis-header-scroll-${width}.png` });
+    await expect(status).toBeEmpty();
+    const analysis = menu.getByRole('button', { name: 'KI analysiert Dokument', exact: true });
+    await expect(analysis).toHaveAccessibleDescription(/Du kannst die Formularfelder bereits bearbeiten\./);
+    await expect(analysis.locator('.v-progress-circular')).toBeVisible();
+    await page.screenshot({ path: `/private/tmp/papermind-import-analysis-menu-${width}.png`, animations: 'disabled' });
   });
 });
 
@@ -983,47 +1082,37 @@ test('the page list stays vertical beside a persistent preview and its tools at 
   }
 });
 
-test('the translucent page-list footer overlays scrolling thumbnails while the active page stays unobscured', async ({ page }) => {
+test('the page list uses its full height and keyboard navigation keeps the active page in view', async ({ page }) => {
   await mount(page, { pages: 10 });
+  const rail = page.locator('.isd-grid-scroll');
   for (const width of [1440, 430]) {
     await page.setViewportSize({ width, height: 1000 });
     for (const theme of ['light', 'dark']) {
       await page.evaluate(theme => window.importFixture.setTheme(theme), theme);
-      const card = page.locator('.isd-page-card').nth(6);
-      await card.scrollIntoViewIfNeeded();
-      await expect.poll(() => card.locator('img').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
-      const footerTop = await page.evaluate(() => {
-        const footer = document.querySelector('.isd-pages-footer');
-        const rail = document.querySelector('.isd-grid-scroll');
-        const thumb = document.querySelectorAll('.isd-page-card')[6];
-        const bar = footer.getBoundingClientRect();
-        const page = thumb.getBoundingClientRect();
-        rail.scrollTop += page.top + page.height / 2 - (bar.top + bar.height / 2);
-        return bar.top;
-      });
-      await expect.poll(() => card.evaluate(element => {
-        const page = element.getBoundingClientRect();
-        const footer = document.querySelector('.isd-pages-footer').getBoundingClientRect();
-        const rail = document.querySelector('.isd-grid-scroll').getBoundingClientRect();
-        return page.top < footer.bottom && page.bottom > footer.top
-          && Math.abs(footer.bottom - rail.bottom) < 1;
+      await expect(page.locator('.isd-pages-footer')).toHaveCount(0);
+      await expect.poll(() => rail.evaluate(element => {
+        const style = getComputedStyle(element);
+        const preview = element.parentElement.querySelector('.isd-preview-panel');
+        return style.paddingBottom === style.paddingTop
+          && Math.abs(element.getBoundingClientRect().bottom - preview.getBoundingClientRect().bottom) < 1;
       })).toBe(true);
-      await page.mouse.move(0, 0);
-      await page.locator('.isd-left').screenshot({ path: `/private/tmp/papermind-page-list-glass-${width}-${theme}.png` });
+
       await page.locator('.isd-page-card').first().click();
       for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowDown');
       await expect(page.locator('.isd-preview-image')).toHaveAttribute('alt', 'Seite 10 von 10');
       await expect.poll(() => page.locator('.isd-page-card--selected').evaluate(element => {
         const page = element.getBoundingClientRect();
-        const bar = document.querySelector('.isd-pages-footer').getBoundingClientRect();
-        return page.bottom <= bar.top;
+        const list = element.closest('.isd-grid-scroll').getBoundingClientRect();
+        return page.top >= list.top - 1 && page.bottom <= list.bottom + 1;
       })).toBe(true);
-      expect((await page.locator('.isd-pages-footer').boundingBox()).y).toBe(footerTop);
+      const addPage = rail.locator('.isd-add-page-card');
+      await addPage.scrollIntoViewIfNeeded();
+      await expect(addPage).toBeInViewport({ ratio: 0.99 });
     }
   }
 });
 
-test('floating import tools stay hidden on hover after deselecting the page', async ({ page }) => {
+test('deselecting the page hides the preview tools while the footer can still run the analysis', async ({ page }) => {
   await mount(page, { pages: 1 });
   const thumbnail = page.locator('.isd-page-card');
   const preview = page.getByRole('region', { name: 'Seitenvorschau' });
@@ -1034,6 +1123,11 @@ test('floating import tools stay hidden on hover after deselecting the page', as
   await expect(preview.locator('.isd-preview-empty--illustrated')).toBeVisible();
   await preview.hover();
   await expect(toolbar).toHaveCount(0);
+  await page.route('**/suggest-title', route => route.fulfill({ json: {
+    status: 'ready', suggestion: 'Erkannter Brief', meta: { analysis_phase: 'llm' },
+  } }));
+  await startImportAnalysis(page);
+  await expect(page.getByLabel('Dokumentname', { exact: true })).toHaveValue('Erkannter Brief');
 
   await thumbnail.click();
   await revealImportTools(page);
@@ -1102,7 +1196,6 @@ test('thumbnail frames fit complete portrait, landscape and cropped pages withou
 
 test('color adjustments cover all import pages, later scans and the exported documents', async ({ page }) => {
   const requests = await mount(page, { documents: 2, pages: 2 });
-  await page.getByTitle('Seiten auswählen', { exact: true }).click();
   await page.locator('.isd-page-card').nth(2).click();
   await revealImportTools(page);
   const colors = page.getByRole('group', { name: 'Farbmodus für alle Seiten', exact: true });
@@ -1126,7 +1219,6 @@ test('color adjustments cover all import pages, later scans and the exported doc
     fixture.scannerActive.value = false;
     fixture.scanner.value = { ...fixture.scanner.value, scan_progress: null, live_preview_url: null };
   });
-  await page.getByTitle('Auswahl beenden', { exact: true }).click();
   await page.evaluate(() => {
     const { store } = window.importFixture;
     const sourceFileId = '10000000-0000-4000-8000-000000000099';
@@ -1160,7 +1252,7 @@ test('preview zoom fits the page and editing tools work through deleting the las
   await expect.poll(() => page.evaluate(() => window.importFixture.store.documents[0].pages[0].colorMode)).toBe('auto');
   await page.getByRole('button', { name: 'Nach links drehen', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.importFixture.store.documents[0].pages[0].rotation)).toBe(0);
-  await page.getByRole('button', { name: 'Ausgewählte Seiten löschen', exact: true }).click();
+  await page.getByRole('button', { name: 'Seite löschen', exact: true }).click();
   await expect(page.locator('.isd-dropzone')).toBeVisible();
   await expect(page.locator('.isd-page-card')).toHaveCount(0);
 });
@@ -1461,7 +1553,7 @@ test('preview navigation crosses document boundaries, follows reordering and kee
   expect(inView).toBe(true);
   expect((await page.locator('.isd-toolbar').boundingBox()).y).toBe(toolbarTop);
   await revealImportTools(page);
-  await page.getByTitle('Ausgewählte Seiten löschen', { exact: true }).click();
+  await page.getByTitle('Seite löschen', { exact: true }).click();
   await expect(page.locator('.isd-preview-image')).toHaveAttribute('alt', 'Seite 8 von 11');
   await expect(page.locator('.isd-page-card--selected')).toHaveCount(1);
 });
@@ -1483,7 +1575,7 @@ test('dragging below a page inserts after it regardless of the horizontal pointe
   await dataTransfer.dispose();
 });
 
-test('a static placeholder and retained preview keep only the form header spinning', async ({ page }) => {
+test('a static placeholder and retained preview keep only the footer spinning', async ({ page }) => {
   await mount(page, { pages: 1, thumbnails: false });
   const stage = page.locator('.isd-preview-stage');
   await expect(stage).toHaveAttribute('aria-busy', 'false');
@@ -1500,7 +1592,7 @@ test('a static placeholder and retained preview keep only the form header spinni
   await expect(page.getByText('Vorschau wird vorbereitet', { exact: true })).toBeVisible();
   await expect(page.locator('.isd-preview-image')).toHaveCount(0);
   await expect(page.locator('.isd-card .v-progress-circular')).toHaveCount(1);
-  await expect(page.locator('.isd-props-heading .v-progress-circular')).toBeVisible();
+  await expect(page.locator('.isd-footer .v-progress-circular')).toBeVisible();
   await page.screenshot({ path: '/private/tmp/papermind-import-single-spinner-placeholder.png' });
   await pending[0].fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1400"><rect width="1000" height="1400" fill="white"/><text x="100" y="200" font-size="50">Scanvorschau</text></svg>' });
   await expect(stage).toHaveAttribute('aria-busy', 'false');

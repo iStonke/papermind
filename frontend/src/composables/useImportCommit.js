@@ -63,7 +63,7 @@ export function useImportCommit({ store, correspondents, settings, retentionEnab
         notify({ type: 'success', message: created.some(item => item.processing_queued) ? 'Import gespeichert. Die Texterkennung läuft im Hintergrund.' : 'Import gespeichert.' });
         onEmpty();
       } else if (errors.length) notify({ type: 'warning', message: `${created.length ? `${created.length} Dokumente gespeichert. ` : ''}${errors[0].message}` });
-      else notify({ type: 'success', message: 'Auswahl importiert. Übrige Seiten bleiben im Entwurf.' });
+      else notify({ type: 'success', message: 'Import gespeichert. Übrige Seiten bleiben im Entwurf.' });
     } catch (error) {
       if ([400, 403, 409, 413, 422].includes(error.status)) store.pendingCommit = null;
       notify({ type: 'error', message: mapApiError(error, 'Importstatus konnte nicht bestätigt werden. Bitte erneut prüfen; alle Seiten bleiben erhalten.') });

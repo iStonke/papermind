@@ -59,7 +59,6 @@
   --pm-metadata-field-hover-bg: #ffffff;
   --pm-metadata-field-hover-border: #899faa;
   --pm-metadata-field-focus-ring: rgba(var(--v-theme-primary), .12);
-  --pm-import-pages-footer-bg: color-mix(in srgb, var(--pm-app-surface) 68%, transparent);
 
   /* Trennlinien & Schatten */
   --pm-divider:      #d8dfe1;   /* --pm-border */
@@ -185,7 +184,6 @@
   --pm-metadata-field-hover-bg: #2d3d45;
   --pm-metadata-field-hover-border: #8099a6;
   --pm-metadata-field-focus-ring: rgba(var(--v-theme-primary), .18);
-  --pm-import-pages-footer-bg: color-mix(in srgb, var(--pm-app-surface) 78%, transparent);
 
   /* Trennlinien & Schatten */
   --pm-divider:    #3e484c;   /* --pm-border */
@@ -300,6 +298,66 @@
   --pm-error:   #ef7f74;
   --pm-info:    #a5b2b7;
 }
+
+/* ── Popover der Dokumentenschublade ───────────────────────────────────────── */
+.pm-drawer-popover {
+  width: 380px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--pm-divider);
+  border-radius: 18px;
+  background: var(--pm-app-surface-raised, #fff);
+  color: var(--pm-text);
+  box-shadow: 0 14px 48px rgb(0 0 0 / .2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .pm-drawer-popover {
+    background: color-mix(in srgb, var(--pm-app-surface-raised, #fff) var(--pm-drawer-popover-opacity, 86%), transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    backdrop-filter: blur(14px) saturate(140%);
+  }
+}
+
+.pm-drawer-popover__header {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0 12px;
+  padding: 20px 20px 0;
+}
+
+.pm-drawer-popover__title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -.02em;
+}
+
+.pm-drawer-popover__body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px 20px;
+}
+
+.pm-drawer-popover__close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--pm-muted);
+}
+
+.pm-drawer-popover__close:hover { background: rgba(var(--v-theme-on-surface), .06); }
+.pm-drawer-popover__close:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 3px; border-radius: 4px; }
 
 /* ── Animationen deaktiviert ───────────────────────────────────────────────── */
 .papermind-app.pm-no-animations {

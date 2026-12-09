@@ -9,18 +9,18 @@
           <span v-if="details.missing.length" :id="`${titleId}-missing`" class="document-knowledge-trigger__count">· {{ details.missing.length }} offen</span>
         </button>
       </template>
-      <section class="document-knowledge" :class="{ 'document-knowledge--no-motion': !motionEnabled }" role="dialog" :aria-labelledby="titleId" @click.stop @keydown.esc.stop.prevent="close">
-        <header class="document-knowledge__header">
-          <div><div class="document-knowledge__title-row"><h3 :id="titleId">Wissen</h3>
+      <section class="document-knowledge pm-drawer-popover" :class="{ 'document-knowledge--no-motion': !motionEnabled }" role="dialog" :aria-labelledby="titleId" @click.stop @keydown.esc.stop.prevent="close">
+        <header class="document-knowledge__header pm-drawer-popover__header">
+          <div><div class="document-knowledge__title-row"><h3 :id="titleId" class="pm-drawer-popover__title">Wissen</h3>
             <button type="button" class="document-knowledge__info" :class="{ 'document-knowledge__info--active': showHelp }"
               aria-label="Was zeigt Wissen?" :aria-expanded="showHelp" :aria-controls="`${titleId}-help`" title="Was zeigt Wissen?" @click="toggleHelp" @keydown.enter.stop @keydown.space.stop><v-icon size="16" aria-hidden="true">mdi-information-outline</v-icon></button>
           </div><p>Ergebnisse der KI-Auswertung</p></div>
-          <button type="button" class="document-knowledge__close" aria-label="Wissen schließen" @click="close"><v-icon size="19" aria-hidden="true">mdi-close</v-icon></button>
+          <button type="button" class="pm-drawer-popover__close" aria-label="Wissen schließen" @click="close"><v-icon size="19" aria-hidden="true">mdi-close</v-icon></button>
           <v-expand-transition :disabled="!helpMotionEnabled">
             <div v-show="showHelp" :id="`${titleId}-help`" class="document-knowledge__help" :aria-hidden="!showHelp"><aside class="document-knowledge__explanation"><strong>Was zeigt Wissen?</strong><p>Wissen zeigt die KI-Kurzfassung und erkannte Angaben. Die Skala zeigt, welche Dokumentfelder bereits ausgefüllt sind.</p></aside></div>
           </v-expand-transition>
         </header>
-        <div class="document-knowledge__body">
+        <div class="pm-drawer-popover__body">
           <p v-if="details.message" class="document-knowledge__state" :class="`document-knowledge__state--${details.state}`" role="status">{{ details.message }}</p>
           <section v-if="details.summary" class="document-knowledge__section document-knowledge__summary-card">
             <h4>Kurzfassung</h4><p class="document-knowledge__summary" tabindex="0" aria-label="Kurzfassung der KI-Auswertung">{{ details.summary }}</p>
@@ -173,24 +173,12 @@ async function save() {
 .document-knowledge-trigger:focus-visible { outline:2px solid var(--pm-accent); outline-offset:4px; }
 :global(.pm-no-animations .document-knowledge-trigger::before) { transition:none; }
 @media(prefers-reduced-motion:reduce) { .document-knowledge-trigger::before { transition:none; } }
-.document-knowledge { width:380px; max-width:calc(100vw - 24px); max-height:calc(100dvh - 32px); display:flex; flex-direction:column; overflow:hidden; border:1px solid var(--pm-divider); border-radius:18px; background:var(--pm-app-surface-raised, #fff); color:var(--pm-text); box-shadow:0 14px 48px rgb(0 0 0 / .2); font-size:12px; line-height:1.5; }
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .document-knowledge {
-    background: color-mix(in srgb, var(--pm-app-surface-raised, #fff) 86%, transparent);
-    -webkit-backdrop-filter: blur(14px) saturate(140%);
-    backdrop-filter: blur(14px) saturate(140%);
-  }
-}
-.document-knowledge__header { flex:none; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:0 12px; padding:20px 20px 0; }
-.document-knowledge__body { min-height:0; overflow-y:auto; padding:18px 20px 20px; }
+.document-knowledge__header { flex-wrap:wrap; }
 .document-knowledge__title-row { display:flex; align-items:center; gap:6px; }
 .document-knowledge__info { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; color:var(--pm-muted); }
 .document-knowledge__info:hover, .document-knowledge__info--active { color:var(--pm-accent); background:color-mix(in srgb, var(--pm-accent) 8%, transparent); }
 .document-knowledge__info:focus-visible { outline:2px solid var(--pm-accent); outline-offset:2px; }
-.document-knowledge__header h3 { margin:0; font-size:17px; font-weight:650; letter-spacing:-.02em; }
 .document-knowledge__header p { margin:2px 0 0; color:var(--pm-muted); }
-.document-knowledge__close { display:grid; place-items:center; flex:0 0 28px; width:28px; height:28px; border-radius:50%; color:var(--pm-muted); }
-.document-knowledge__close:hover { background:rgba(var(--v-theme-on-surface), .06); }
 .document-knowledge h4 { margin:0 0 8px; font-size:12px; font-weight:650; }
 .document-knowledge__state { margin:0 0 16px; padding:12px 14px; border:1px solid var(--pm-divider); border-radius:12px; color:var(--pm-muted); }
 .document-knowledge__state--error { border-color:rgba(var(--v-theme-error), .35); }
@@ -258,5 +246,5 @@ async function save() {
 .document-knowledge__explanation { margin-top:12px; padding:12px 14px; border-radius:12px; background:color-mix(in srgb, var(--pm-muted) 6%, transparent); }
 .document-knowledge__explanation strong { font-weight:600; }
 .document-knowledge__explanation p { margin:4px 0 0; color:var(--pm-muted); }
-.document-knowledge__close:focus-visible, .document-knowledge__summary:focus-visible { outline:2px solid var(--pm-accent); outline-offset:3px; border-radius:4px; }
+.document-knowledge__summary:focus-visible { outline:2px solid var(--pm-accent); outline-offset:3px; border-radius:4px; }
 </style>

@@ -9,7 +9,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue';
 const props = defineProps({ modelValue: Number, controls: String });
 const emit = defineEmits(['update:modelValue']);
 const handle = ref(null);
-const minimum = 300;
+const minimum = 360;
 const maximum = ref(600);
 let drag;
 let observer;

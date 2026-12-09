@@ -206,15 +206,14 @@
               class="isd-page-card import-staging-page"
               :data-page-id="page.id"
               role="button" :tabindex="isPageSelected(doc.id, page.id) || (!selected?.pageId && globalIndex === 0) ? 0 : -1" :aria-label="`Seite ${globalIndex + 1}, ${doc.title}`"
-              :aria-pressed="isSelectMode ? isPageMultiSelected(page.id) : isPageSelected(doc.id, page.id) || isPageMultiSelected(page.id)"
-              @keydown.enter.prevent="onPageGridClick($event, doc, page, globalIndex)"
-              @keydown.space.prevent="onPageGridClick($event, doc, page, globalIndex)"
+              :aria-pressed="isPageSelected(doc.id, page.id)"
+              @keydown.enter.prevent="onPageClick($event, doc.id, page.id, globalIndex)"
+              @keydown.space.prevent="onPageClick($event, doc.id, page.id, globalIndex)"
               :data-page-index="pageIndexInDoc"
               :draggable="!isCommitting && !stagingStore.pendingCommit"
               :class="{
                 'isd-page-card--selected': isPageSelected(doc.id, page.id),
                 'isd-page-card--scan-arrival': scannerPreviewFlight?.pageId === page.id,
-                'isd-page-card--multi': isPageMultiSelected(page.id),
                 'isd-page-card--dragging': isDraggingPage(page.id),
                 'isd-page-card--drop-before':
                   pageDragState.active && pageDragState.overDocId === doc.id &&
@@ -223,7 +222,7 @@
                   pageDragState.active && pageDragState.overDocId === doc.id &&
                   pageDragState.dropIndex === pageIndexInDoc + 1 && !isDraggingPage(page.id)
               }"
-              @click="onPageGridClick($event, doc, page, globalIndex)"
+              @click="onPageClick($event, doc.id, page.id, globalIndex)"
               @dblclick="onPageDoubleClick($event, doc.id, page.id, globalIndex)"
               @dragstart="onPageDragStart($event, doc.id, page.id, pageIndexInDoc)"
               @dragend="onPageDragEnd()"
@@ -253,14 +252,6 @@
                       draggable="false" alt=""
                     />
                   </Transition>
-                </div>
-                <!-- Select-Mode Checkbox-Indikator -->
-                <div
-                  v-if="isSelectMode"
-                  class="isd-page-select-indicator"
-                  :class="{ 'isd-page-select-indicator--checked': isPageMultiSelected(page.id) }"
-                >
-                  <v-icon v-if="isPageMultiSelected(page.id)" size="14">mdi-check</v-icon>
                 </div>
               </div>
               <div class="isd-page-num">{{ globalIndex + 1 }}</div>
@@ -373,24 +364,6 @@
           </div>
 
         </div>
-        <div v-if="!isEmptyLayout" class="isd-pages-footer">
-          <strong>Seiten</strong>
-          <span class="isd-page-count" :aria-label="`${totalPages} ${totalPages === 1 ? 'Seite' : 'Seiten'}`">{{ totalPages }}</span>
-          <!-- Auswahlwerkzeuge gehören zur Seitenliste. -->
-          <v-btn
-            icon
-            size="x-small"
-            :variant="isSelectMode ? 'flat' : 'text'"
-            :color="isSelectMode ? 'primary' : undefined"
-            :title="isSelectMode ? 'Auswahl beenden' : 'Seiten auswählen'"
-            :aria-label="isSelectMode ? 'Auswahl beenden' : 'Seiten auswählen'"
-            class="isd-toolbar-select-btn"
-            :class="{ 'isd-toolbar-select-btn--active': isSelectMode }"
-            @click="toggleSelectMode"
-          >
-            <v-icon size="20">mdi-checkbox-multiple-outline</v-icon>
-          </v-btn>
-        </div>
         <div v-if="primaryDocument?.meta?.commitError" class="isd-import-error isd-workspace-error" role="alert">
           {{ primaryDocument.meta.commitError.message }}
           <button v-if="primaryDocument.meta.commitError.existing_doc_id" type="button" @click="requestCloseImport(); emit('open-document', primaryDocument.meta.commitError.existing_doc_id)">Vorhandenes Dokument öffnen</button>
@@ -406,7 +379,7 @@
               <span class="pm-preview-toolbar__divider" aria-hidden="true" />
               <button type="button" tabindex="0" class="isd-tool-btn" aria-label="Nach links drehen" title="Nach links drehen" :disabled="pageToolsDisabled" @click="rotateAnySelectedPage(-90)"><v-icon size="17">mdi-rotate-left</v-icon></button>
               <button type="button" tabindex="0" class="isd-tool-btn" aria-label="Nach rechts drehen" title="Nach rechts drehen" :disabled="pageToolsDisabled" @click="rotateAnySelectedPage(90)"><v-icon size="17">mdi-rotate-right</v-icon></button>
-              <button type="button" tabindex="0" class="isd-tool-btn" aria-label="Ausgewählte Seiten löschen" title="Ausgewählte Seiten löschen" :disabled="!isDeleteEnabled || isCommitting || Boolean(stagingStore.pendingCommit)" @click="deleteSelectedPages"><v-icon size="17">mdi-trash-can-outline</v-icon></button>
+              <button type="button" tabindex="0" class="isd-tool-btn" aria-label="Seite löschen" title="Seite löschen" :disabled="pageToolsDisabled" @click="removeSelectedPage"><v-icon size="17">mdi-trash-can-outline</v-icon></button>
             </div>
             <div class="isd-color-group" role="group" aria-label="Farbmodus für alle Seiten">
               <span class="pm-preview-toolbar__divider" aria-hidden="true" />
@@ -469,27 +442,8 @@
            Wird im Leerzustand ausgeblendet und erst eingeblendet (Slide/Expand),
            sobald mindestens eine Seite hinzugefügt wurde. -->
       <Transition name="isd-props-reveal">
-      <div v-if="!isEmptyLayout" :id="detailsPaneId" class="isd-props">
+      <div v-if="!isEmptyLayout" :id="detailsPaneId" class="isd-props" role="region" aria-label="Dokumentdetails">
         <ImportPaneDivider v-model="detailsPaneWidth" :controls="detailsPaneId" />
-        <div class="isd-props-heading">
-          <v-btn icon size="36" variant="text" class="isd-ai-status-btn"
-            :class="`isd-ai-status-btn--${prepStatus.kind}`"
-            :aria-label="prepStatus.busy ? prepStatus.label : analysisActionLabel"
-            :aria-description="analysisButtonDescription"
-            :aria-busy="prepStatus.busy"
-            :aria-disabled="prepStatus.busy || undefined"
-            :disabled="!prepStatus.busy && (isCommitting || Boolean(stagingStore.pendingCommit) || totalPages === 0)"
-            @click.stop="onImportAnalysisClick">
-            <v-progress-circular v-if="prepStatus.busy" class="isd-ai-status-ring" indeterminate size="24" width="2" color="primary" aria-hidden="true" />
-            <v-icon v-if="prepStatus.busy" size="14" color="primary" aria-hidden="true">mdi-creation</v-icon>
-            <v-icon v-else-if="aiAnalysis.kind === 'failed'" size="20" aria-hidden="true">mdi-alert-circle-outline</v-icon>
-            <v-icon v-else size="20" aria-hidden="true">mdi-creation</v-icon>
-          </v-btn>
-          <div class="isd-props-title">
-            <h3>Dokumentdetails</h3>
-            <p :class="{ 'isd-analysis-progress': prepStatus.busy }" role="status" aria-live="polite">{{ analysisHeaderStatus }}</p>
-          </div>
-        </div>
         <div class="isd-props-scroll">
         <DocumentMetadataFields :name="primaryDocTitle" :date="docDate" :category="docCategory"
           :correspondent="docCorrespondentId" :note="docNote" :categories="categoryItems" :correspondents="correspondentItems"
@@ -529,21 +483,19 @@
 
     <template #footer>
       <div class="isd-footer">
-        <span v-if="!isEmptyLayout && footerValidationHint" class="isd-footer-hint isd-review-hint" role="status">{{ footerValidationHint }}</span>
-        <div class="isd-footer-end">
-          <ImportReadinessHelp v-if="!isEmptyLayout && importReadinessBlockers.length && !isCommitting && !stagingStore.pendingCommit" :blockers="importReadinessBlockers" @navigate="navigateToImportField" />
-          <span v-if="isCommitting" class="isd-footer-status">
-            Verarbeitung läuft…
+        <div class="isd-footer-feedback" role="status" aria-live="polite" aria-atomic="true">
+          <span v-if="footerPreparationStatus" class="isd-footer-status">
+            <v-progress-circular indeterminate size="16" width="2" aria-hidden="true" />
+            {{ footerPreparationStatus }}
           </span>
-          <v-btn
-            v-if="!isEmptyLayout && hasMultiSelection"
-            variant="tonal"
-            color="primary"
-            :disabled="isSelectionImportDisabled"
-            @click="commitSelectionImport"
-          >
-            Auswahl importieren ({{ multiSelectionCount }})
-          </v-btn>
+          <span v-else-if="!isEmptyLayout && footerValidationHint" class="isd-footer-hint isd-review-hint">{{ footerValidationHint }}</span>
+        </div>
+        <div class="isd-footer-end">
+          <ImportPreparationMenu v-if="!isEmptyLayout" :blockers="importReadinessBlockers"
+            :analysis-label="analysisActionLabel" :analysis-description="analysisButtonDescription"
+            :analysis-progress-label="prepStatus.isAnalysis ? prepStatus.label : undefined" :analysis-status="analysisStatus"
+            :analysis-busy="prepStatus.busy" :disabled="isCommitting || Boolean(stagingStore.pendingCommit)"
+            @navigate="navigateToImportField" @analyze="onImportAnalysisClick" />
           <v-btn
             color="primary"
             variant="flat"
@@ -576,7 +528,7 @@ import { authedUrl, authHeaders } from '../api/client.js';
 import BaseDialog from './BaseDialog.vue';
 import DocumentMetadataFields from './DocumentMetadataFields.vue';
 import ImportFieldSource from './ImportFieldSource.vue';
-import ImportReadinessHelp from './ImportReadinessHelp.vue';
+import ImportPreparationMenu from './ImportPreparationMenu.vue';
 import ImportCorrespondentDialog from './ImportCorrespondentDialog.vue';
 import ImportPaneDivider from './ImportPaneDivider.vue';
 import ImportScannerError from './ImportScannerError.vue';
@@ -589,7 +541,7 @@ import { useContinuousPagePreview } from '../composables/useContinuousPagePrevie
 import TagInlineEditor from './TagInlineEditor.vue';
 import { useImportDocumentForm } from '../composables/useImportDocumentForm.js';
 import { useScannerPreviewTransition } from '../composables/useScannerPreviewTransition.js';
-import { canOfferTitle, meaningfulSuggestion, ensureImportForm, sourcePages, analysisRevision, pageDisplayRevision, validateImportDocument, applyFieldProposal, commitSubset, isGeneratedScanTitle, scanFallbackTitle } from '../utils/importWorkflow.js';
+import { canOfferTitle, meaningfulSuggestion, ensureImportForm, sourcePages, analysisRevision, pageDisplayRevision, validateImportDocument, applyFieldProposal, isGeneratedScanTitle, scanFallbackTitle } from '../utils/importWorkflow.js';
 import { parseDocumentDateInput } from '../utils/dates.js';
 import { apiFetch } from '../api/client.js';
 import { useImportPdfRenderer } from '../composables/useImportPdfRenderer.js';
@@ -1132,7 +1084,6 @@ const allTagNamesForPool = computed(() => {
 // Ein Tag-Name ist "neu", wenn dazu (noch) kein bestehendes Tag existiert –
 // er würde beim Import erst angelegt. Solche Chips werden gestrichelt dargestellt.
 
-const hasAnySelectedPage = computed(() => Boolean(selected.value?.pageId));
 // Der Farbmodus gilt für den gesamten Import, unabhängig von der Seitenauswahl.
 const pageToolsDisabled = computed(() => isCommitting.value || Boolean(stagingStore.pendingCommit));
 const colorToolsDisabled = computed(() => totalPages.value === 0 || isCommitting.value || Boolean(stagingStore.pendingCommit));
@@ -1240,104 +1191,6 @@ const isImportActionBusy = computed(() => processState.value.blocksCommit);
 // Request wiederholt. Für neue Importe müssen die aktuellen Felder gültig sein.
 const isImportActionDisabled = computed(() => isImportActionBusy.value || (!stagingStore.pendingCommit && (isEmptyLayout.value || !areRequiredFieldsFilled.value)));
 
-/* ── Multi-Selektion ── */
-const multiSelectedPageIds = ref(new Set());
-const hasMultiSelection = computed(() => multiSelectedPageIds.value.size > 0);
-const multiSelectionCount = computed(() => multiSelectedPageIds.value.size);
-const isSelectionImportDisabled = computed(() => {
-  if (isImportActionBusy.value || !hasMultiSelection.value) return true;
-  if (stagingStore.pendingCommit) return false;
-  const entries = commitSubset(documents.value, multiSelectedPageIds.value);
-  return !entries.length || entries.some(({ document, pages }) => Object.keys(validateImportDocument({ ...document, pages })).length > 0);
-});
-const isSelectMode = ref(false);
-const isDeleteEnabled = computed(() => hasMultiSelection.value || hasAnySelectedPage.value);
-
-function isPageMultiSelected(pageId) {
-  return multiSelectedPageIds.value.has(pageId);
-}
-
-function clearMultiSelection() {
-  if (multiSelectedPageIds.value.size > 0) {
-    multiSelectedPageIds.value = new Set();
-  }
-}
-
-
-function toggleSelectMode() {
-  isSelectMode.value = !isSelectMode.value;
-  if (!isSelectMode.value) {
-    clearMultiSelection();
-  }
-}
-
-async function deleteSelectedPages() {
-  if (hasMultiSelection.value) {
-    const toDelete = [...multiSelectedPageIds.value];
-    clearMultiSelection();
-    for (const pageId of toDelete) {
-      await removePage(pageId);
-    }
-    if (isSelectMode.value && totalPages.value === 0) {
-      isSelectMode.value = false;
-    }
-  } else if (selected.value?.pageId) {
-    await removeSelectedPage(selected.value.stageId);
-  }
-}
-
-function onPageGridClick(event, doc, page, globalIndex) {
-  if (isSelectMode.value) {
-    const next = new Set(multiSelectedPageIds.value);
-    if (next.has(page.id)) {
-      next.delete(page.id);
-    } else {
-      next.add(page.id);
-    }
-    multiSelectedPageIds.value = next;
-    selectPage(doc.id, page.id, globalIndex);
-    return;
-  }
-  if (event.metaKey || event.ctrlKey) {
-    const next = new Set(multiSelectedPageIds.value);
-    if (next.size === 0 && selected.value?.pageId) {
-      // Bestehende Einzelselektion beim ersten CMD+Click mit übernehmen
-      if (selected.value.pageId === page.id) {
-        // CMD+Click auf die bereits aktive Seite → komplett deselektieren
-        clearActiveSelection();
-        return;
-      }
-      next.add(selected.value.pageId);
-    }
-    if (next.has(page.id)) {
-      next.delete(page.id);
-      // Einzelselektion auf dieselbe Seite ebenfalls aufheben
-      if (selected.value?.pageId === page.id) {
-        selected.value = null;
-      }
-    } else {
-      next.add(page.id);
-      selectPage(doc.id, page.id, globalIndex);
-    }
-    multiSelectedPageIds.value = next;
-  } else if (event.shiftKey) {
-    const flat = allPagesFlat.value;
-    const anchorIndex = selected.value?.pageId
-      ? flat.findIndex(({ page: p }) => p.id === selected.value.pageId)
-      : 0;
-    const start = Math.min(anchorIndex < 0 ? 0 : anchorIndex, globalIndex);
-    const end = Math.max(anchorIndex < 0 ? 0 : anchorIndex, globalIndex);
-    const next = new Set(multiSelectedPageIds.value);
-    for (let i = start; i <= end; i++) {
-      if (flat[i]) next.add(flat[i].page.id);
-    }
-    multiSelectedPageIds.value = next;
-  } else {
-    clearMultiSelection();
-    onPageClick(event, doc.id, page.id, globalIndex);
-  }
-}
-
 function onMiniatureAreaClick(event) {
   if (isUploadingSources.value || isCommitting.value) {
     return;
@@ -1362,15 +1215,10 @@ function onMiniatureAreaClick(event) {
   // und ohne isEmpty-Abbruch: die Add-Karte ist auch im Leerzustand sichtbar,
   // dort gibt es aber keine Auswahl, die aufzuheben wäre.
   addSourceChooserOpen.value = false;
-  if (!selected.value?.pageId && multiSelectedPageIds.value.size === 0) {
+  if (!selected.value?.pageId) {
     return;
   }
   clearActiveSelection();
-}
-
-async function commitSelectionImport() {
-  if (isSelectionImportDisabled.value) return;
-  await commitImport(new Set(multiSelectedPageIds.value));
 }
 
 const allPagesFlat = computed(() => {
@@ -1493,22 +1341,20 @@ const aiAnalysis = computed(() => {
   return { kind: 'idle', fields: [] };
 });
 
-// Vereint Seitenverbesserung und KI-Analyse im Formularheader.
-// Priorität: erst wird der Scan bereinigt, dann analysiert die KI – nie beides
-// als getrennter Spinner.
+// Die Scan- und Dateivorbereitung hat Vorrang vor der KI-Analyse.
 const prepStatus = computed(() => {
   const phase = processState.value.phase;
   if (phase === 'scanning') {
-    return { busy: true, label: 'Scan läuft', description: 'Der Scanner erfasst weitere Seiten für den Import.', kind: 'busy' };
+    return { busy: true, label: 'Scan läuft', description: 'Der Scanner erfasst weitere Seiten für den Import.' };
   }
   if (phase === 'cleanup') {
-    return { busy: true, label: 'Scan wird verbessert', description: 'Die Scan-Seiten werden noch verbessert. Der Import ist verfügbar, sobald die Vorbereitung abgeschlossen ist.', kind: 'busy' };
+    return { busy: true, label: 'Scan wird verbessert', description: 'Die Scan-Seiten werden noch verbessert. Der Import ist verfügbar, sobald die Vorbereitung abgeschlossen ist.' };
   }
   if (phase === 'refreshing') {
-    return { busy: true, label: 'Vorschau wird geladen', description: 'Die aktualisierten Seiten werden für die Vorschau vorbereitet.', kind: 'busy' };
+    return { busy: true, label: 'Vorschau wird geladen', description: 'Die aktualisierten Seiten werden für die Vorschau vorbereitet.' };
   }
   if (phase === 'uploading') {
-    return { busy: true, label: preparationProgressLabel.value || 'Dateien werden vorbereitet', description: 'Die Seiten werden für die Vorschau und den Import vorbereitet.', kind: 'busy' };
+    return { busy: true, label: preparationProgressLabel.value || 'Dateien werden vorbereitet', description: 'Die Seiten werden für die Vorschau und den Import vorbereitet.' };
   }
   if (isRetryingAnalysis.value || aiAnalysis.value.kind === 'busy') {
     const meta = primaryDocument.value?.meta || {};
@@ -1516,12 +1362,12 @@ const prepStatus = computed(() => {
     const description = meta.analysisReconnecting ? 'Die Verbindung wird erneut geprüft. Bereits erkannte Angaben bleiben erhalten.'
       : meta.analysisSlow ? 'Die Erkennung dauert etwas länger und läuft im Hintergrund weiter. Du kannst die Formularfelder bereits bearbeiten.'
         : 'Verfügbare Angaben erscheinen nach und nach. Du kannst die Formularfelder bereits bearbeiten.';
-    return { busy: true, label, description, kind: 'busy' };
+    return { busy: true, isAnalysis: true, label, description };
   }
   if (primaryDocument.value?.meta?.analysisLookupPending) {
-    return { busy: true, label: 'Absender wird zugeordnet', description: 'Die erkannten Angaben sind bereits verfügbar. Der passende Korrespondent wird noch zugeordnet.', kind: 'busy', lookupOnly: true };
+    return { busy: true, isAnalysis: true, label: 'Absender wird zugeordnet', description: 'Die erkannten Angaben sind bereits verfügbar. Der passende Korrespondent wird noch zugeordnet.', lookupOnly: true };
   }
-  return { busy: false, label: '', kind: aiAnalysis.value.kind };
+  return { busy: false, label: '' };
 });
 const pendingMetadataFields = computed(() => {
   if (!prepStatus.value.busy) return {};
@@ -1553,8 +1399,18 @@ const analysisResultDescription = computed(() => {
   return 'Die KI erkennt Dokumentname, Datum, Dokumenttyp, Korrespondent, Tags und Notizen.';
 });
 const analysisActionLabel = computed(() => ({ failed: 'Analyse wiederholen', interrupted: 'Analysestatus aktualisieren' })[aiAnalysis.value.kind] || 'Angaben automatisch ausfüllen');
-const analysisHeaderStatus = computed(() => prepStatus.value.busy ? prepStatus.value.label
-  : ({ failed: 'Erkennung fehlgeschlagen', interrupted: 'Status nicht verfügbar' })[aiAnalysis.value.kind] || 'Nur Notizen sind optional.');
+const footerPreparationStatus = computed(() => {
+  if (isEmptyLayout.value || isCommitting.value || stagingStore.pendingCommit) return '';
+  return prepStatus.value.busy && !prepStatus.value.isAnalysis ? prepStatus.value.label : '';
+});
+const analysisStatus = computed(() => {
+  if (prepStatus.value.busy) return '';
+  const meta = primaryDocument.value?.meta;
+  if (aiAnalysis.value.kind === 'partial' && (meta?.titleSuggestionStatus === 'error' || meta?.titleSuggestionMeta?.refinement_failed)) {
+    return 'Angaben teilweise erkannt';
+  }
+  return ({ failed: 'Erkennung fehlgeschlagen', interrupted: 'Status nicht verfügbar' })[aiAnalysis.value.kind] || '';
+});
 const analysisScopeHint = computed(() => {
   const doc = primaryDocument.value;
   if (!doc || doc.meta.analysisRevision !== analysisRevision(doc, stagingStore.sourceMetaById)) return '';
@@ -2789,8 +2645,7 @@ async function requestScanTitleSuggestion(stageId, pageScope = 'all_pages', opti
   if (!doc?.pages?.length || props.scannerActive || isCommitting.value) return;
   if (titleSuggestJobByStage.has(stageId)) return titleSuggestJobByStage.get(stageId);
   const revision = analysisRevision(doc, stagingStore.sourceMetaById);
-  const analysisPages = options.analysisPageIds ? doc.pages.filter(page => options.analysisPageIds.has(page.id)) : doc.pages;
-  const pages = sourcePages({ ...doc, pages: analysisPages }, stagingStore.sourceMetaById).map(page => ({ ...page, color_mode: 'auto' }));
+  const pages = sourcePages(doc, stagingStore.sourceMetaById).map(page => ({ ...page, color_mode: 'auto' }));
   if (!pages.length) return;
   const sourceFileIds = [...new Set(pages.map(page => page.source_file_id))];
   const meta = ensureScanMeta(doc);
@@ -2854,7 +2709,6 @@ async function requestScanTitleSuggestion(stageId, pageScope = 'all_pages', opti
           }
         } else {
           misses = 0;
-          if (options.analysisPageIds) payload.meta = { ...payload.meta, analysis_selection: true };
           await applyImportAnalysisPayload(stageId, payload, { ...options, documentRevision: revision, fieldRevisions });
           if (!analysisPending(payload) && !meta.analysisPending) return;
           if (settled && (payload.meta?.restart_after_preanalysis
@@ -3310,17 +3164,10 @@ async function refreshImportInboxSourceFile(sourceFileId, pageCount, metaPatch =
   return task;
 }
 
-async function removePage(pageId) {
-  if (isCommitting.value || stagingStore.pendingCommit) return;
-  stagingStore.removePage(pageId);
-}
-
-async function removeSelectedPage(documentId) {
-  const selectedPage = resolveSelectedPage(documentId);
-  if (!selectedPage) {
-    return;
-  }
-  await removePage(selectedPage.id);
+function removeSelectedPage() {
+  const page = selectedPageEntry.value;
+  if (!page || pageToolsDisabled.value) return;
+  stagingStore.removePage(page.id);
 }
 
 function deleteDocument(documentId) {
@@ -3446,7 +3293,6 @@ function closePeek() {
 
 function clearActiveSelection() {
   selected.value = null;
-  clearMultiSelection();
   closePeek();
   peekAnchorEl.value = null;
 }
@@ -3469,6 +3315,10 @@ function selectPage(documentId, pageId, pageIndex, options = {}) {
 }
 
 function onPageClick(event, documentId, pageId, pageIndex) {
+  if ((event.metaKey || event.ctrlKey) && isPageSelected(documentId, pageId)) {
+    clearActiveSelection();
+    return;
+  }
   const anchorEl = event?.currentTarget instanceof HTMLElement ? event.currentTarget : getSelectedAnchorEl();
   selectPage(documentId, pageId, pageIndex, { anchorEl });
   closePeek();
@@ -3554,7 +3404,7 @@ function onGlobalViewportChange() {
 
 function onGlobalKeydown(event) {
   if (!isOpen.value || correspondentDialogOpen.value || event.defaultPrevented
-    || event.target?.closest?.('.isd-field-proposal, .isd-readiness-card')) {
+    || event.target?.closest?.('.isd-field-proposal, .isd-preparation-card')) {
     return;
   }
   // Enter activates the focused button. It must not also submit the import.
@@ -4033,16 +3883,16 @@ const commitTransaction = useImportCommit({
   store: stagingStore, correspondents: correspondentStore, settings: settingsStore, retentionEnabled: isRetentionEnabled,
   autoEmbed: () => props.autoEmbed, persistence: draftPersistence, notify, diagnostics,
   onCreated: payload => emit('committed', payload), onEmpty: () => { isOpen.value = false; },
-  onSelectionCleared: () => { clearMultiSelection(); clearActiveSelection(); },
+  onSelectionCleared: clearActiveSelection,
 });
 
-async function commitImport(selectedPageIds = null) {
+async function commitImport() {
   if (isEmptyLayout.value && stagingStore.pendingCommit && !isImportActionBusy.value) {
     sourceChoicesRequested.value = false;
     await nextTick();
   }
   if (isEmptyLayout.value || isImportActionBusy.value) return;
-  const entries = commitSubset(documents.value, selectedPageIds instanceof Set ? selectedPageIds : null);
+  const entries = stagingStore.importableDocuments.map(document => ({ document, pages: [...document.pages] }));
   if (!entries.length) return;
   validationAttempted.value = true;
   const invalid = entries.find(({ document, pages }) => Object.keys(validateImportDocument({ ...document, pages })).length);
@@ -4360,7 +4210,6 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
-  --isd-bar-height: 49px;
 }
 
 .isd-left {
@@ -4370,8 +4219,8 @@ onBeforeUnmount(() => {
   position: relative;
   display: grid;
   grid-template-columns: var(--isd-rail-width) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) var(--isd-bar-height) auto;
-  grid-template-areas: 'pages preview' 'pages-footer preview' 'error error';
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: 'pages preview' 'error error';
   min-height: 0;
   overflow: hidden;
   border-right: 1px solid var(--pm-divider);
@@ -4379,27 +4228,8 @@ onBeforeUnmount(() => {
 
 .isd-card--empty .isd-left { display: flex; flex-direction: column; border-right: 0; }
 
-.isd-pages-footer {
-  grid-area: pages-footer;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 0 12px;
-  background: var(--pm-import-pages-footer-bg);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
-  border-top: 1px solid var(--pm-divider-soft, rgba(15, 23, 42, 0.08));
-  border-right: 1px solid var(--pm-divider-soft, rgba(15, 23, 42, 0.08));
-}
-.isd-pages-footer strong { font-size: 12px; font-weight: 650; }
-.isd-pages-footer .isd-toolbar-select-btn { margin-left: auto; }
-.isd-pages-footer .isd-page-count { padding: 2px 6px; }
-
 .isd-grid-scroll {
   grid-area: pages;
-  grid-row: 1 / 3;
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
@@ -4408,8 +4238,7 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   padding: 16px;
-  padding-bottom: calc(16px + var(--isd-bar-height));
-  scroll-padding-bottom: calc(12px + var(--isd-bar-height));
+  scroll-padding-bottom: 12px;
   border-right: 1px solid var(--pm-divider-soft, rgba(15, 23, 42, 0.08));
   background: rgba(var(--v-theme-on-surface), .018);
 }
@@ -5099,28 +4928,6 @@ button.isd-dropzone__action:active:not(:disabled) {
   border-bottom: 3px solid rgb(var(--v-theme-primary));
 }
 
-.isd-page-card--multi .isd-page-thumb-wrap {
-  outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: 0;
-  border-color: transparent;
-}
-
-.isd-page-card--multi::after {
-  content: '';
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: rgb(var(--v-theme-primary));
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='white' d='M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'/%3E%3C/svg%3E");
-  background-size: 12px;
-  background-repeat: no-repeat;
-  background-position: center;
-  pointer-events: none;
-}
-
 .isd-page-card--selected .isd-page-thumb-wrap {
   outline: 2px solid rgb(var(--v-theme-primary));
   outline-offset: 0;
@@ -5147,28 +4954,6 @@ button.isd-dropzone__action:active:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.isd-page-select-indicator {
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.9);
-  background: rgba(0, 0, 0, 0.25);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  transition: background 0.12s, border-color 0.12s;
-}
-
-.isd-page-select-indicator--checked {
-  background: rgb(var(--v-theme-primary));
-  border-color: rgb(var(--v-theme-primary));
-  color: #fff;
 }
 
 .isd-page-thumb {
@@ -5448,32 +5233,9 @@ button.isd-dropzone__action:active:not(:disabled) {
 .isd-tool-btn--active { background: rgba(var(--v-theme-primary), .12); color: rgb(var(--v-theme-primary)); }
 .isd-tool-btn:disabled { opacity: .3; cursor: default; }
 .isd-tool-btn:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
-.isd-toolbar-select-btn--active { box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), .22); }
 
 .isd-page-card {
   position: relative;
-}
-
-.isd-ai-status-btn {
-  flex-shrink: 0;
-  color: rgba(var(--v-theme-on-surface), .72);
-}
-
-.isd-ai-status-ring {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-}
-
-.isd-page-count {
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-  padding: 3px 10px;
-  border-radius: 20px;
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  color: rgba(var(--v-theme-on-surface), 0.6);
-  flex-shrink: 0;
 }
 
 /* Werkzeuggruppen umbrechen bei wenig Platz; alle Aktionen bleiben direkt erreichbar. */
@@ -5513,28 +5275,6 @@ button.isd-dropzone__action:active:not(:disabled) {
   }
 }
 
-.isd-props-heading {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-  min-height: var(--isd-bar-height);
-  margin: 0;
-  padding: 6px 20px;
-  background: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid var(--pm-divider-soft, rgba(15, 23, 42, 0.08));
-  font-size: 12px;
-  font-weight: 650;
-}
-.isd-props-title { min-width: 0; }
-.isd-props-heading h3, .isd-props-heading p { margin: 0; line-height: 1.2; }
-.isd-props-heading h3 { font-size: inherit; font-weight: inherit; }
-.isd-props-heading p { color: var(--pm-muted, #687076); font-size: 11px; font-weight: 400; }
-.isd-props-heading .isd-analysis-progress { color: rgb(var(--v-theme-primary)); }
-
 .isd-props-scroll {
   flex: 1 1 auto;
   display: flex;
@@ -5544,6 +5284,20 @@ button.isd-dropzone__action:active:not(:disabled) {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 18px 20px;
+}
+
+.isd-props-scroll :deep(.pm-metadata-row) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'label label' 'value value';
+  gap: 4px 8px;
+}
+.isd-props-scroll :deep(.pm-metadata-row--ai) {
+  grid-template-areas: 'label source' 'value value';
+}
+.isd-props-scroll :deep(.pm-metadata-label) {
+  align-self: center;
+  line-height: 20px;
+  padding-top: 0;
 }
 
 .isd-preview-panel {
@@ -5669,8 +5423,6 @@ button.isd-dropzone__action:active:not(:disabled) {
 
 /* ── Fields ── */
 
-/* Formularkörper: Trenner zur Kopfzeile, gleichmäßige Flucht der Felder. */
-
 .isd-field {
   display: flex;
   flex-direction: column;
@@ -5691,8 +5443,11 @@ button.isd-dropzone__action:active:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   width: 100%;
 }
+
+.isd-footer-feedback { min-width: 0; }
 
 .isd-footer-end {
   display: flex;
@@ -5702,9 +5457,13 @@ button.isd-dropzone__action:active:not(:disabled) {
 }
 
 .isd-footer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
-  color: rgba(var(--v-theme-on-surface), 0.54);
+  color: rgb(var(--v-theme-primary));
 }
+.isd-footer-status .v-progress-circular { flex-shrink: 0; }
 
 /* ── Import-Button: Zustände klar differenzieren ──────────────────────────
    Deaktiviert (Analyse läuft noch oder Pflichtfelder fehlen): gedämpfte,
@@ -5798,9 +5557,6 @@ button.isd-dropzone__action:active:not(:disabled) {
     min-height: 62px;
   }
 
-  .isd-footer-status {
-    display: none;
-  }
 }
 
 .isd-dropzone.isd-dropzone--scanning {
@@ -5883,7 +5639,6 @@ button.isd-dropzone__action:active:not(:disabled) {
   .isd-card .isd-toolbar .pm-preview-toolbar__divider { display:none; }
   .isd-card .isd-toolbar .pdf-preview__zoom-seg { width:44px; height:44px; }
   .isd-card .isd-toolbar .pdf-preview__zoom-value { min-width:44px; height:44px; }
-  .isd-card .isd-ai-status-btn.v-btn, .isd-card .isd-toolbar-select-btn.v-btn,
   .isd-card .pm-dialog__close-btn.v-btn { min-width:44px; min-height:44px; width:44px; height:44px; }
   .isd-card .isd-props .pm-metadata-row { row-gap:12px; }
   .isd-card .isd-props .pm-metadata-control .v-field__input { min-height:44px; }
@@ -5905,19 +5660,14 @@ button.isd-dropzone__action:active:not(:disabled) {
   .isd-card:not(.isd-card--empty) .isd-left { --isd-rail-width:112px; flex:0 0 clamp(280px, 45vh, 420px); width:100%; border-right:0; border-bottom:1px solid rgba(var(--v-theme-on-surface),.1); }
   .isd-card .isd-props { flex:0 0 auto; width:100%; max-width:none; min-height:0; overflow:visible; }
   .isd-card .isd-props-scroll { overflow:visible; padding:16px 20px; }
-  .isd-card .isd-props-heading { min-height:42px; }
 }
 @media (max-width:600px) {
   .isd-card:not(.isd-card--empty) .isd-left { --isd-rail-width:88px; flex-basis:clamp(260px, 40vh, 340px); }
   .isd-card .isd-grid-scroll { padding:12px; }
-  .isd-card:not(.isd-card--empty) .isd-grid-scroll { padding-bottom:calc(12px + var(--isd-bar-height)); }
-  .isd-card .isd-pages-footer { justify-content:center; gap:4px; padding:0 6px; }
-  .isd-card .isd-pages-footer strong { display:none; }
-  .isd-card .isd-pages-footer .isd-toolbar-select-btn { margin-left:0; }
   .isd-card .isd-preview-panel { padding:10px 6px; }
   .isd-card .isd-props-scroll { padding:12px 16px; }
   .isd-card .isd-footer { flex-wrap:wrap; gap:4px; }
-  .isd-card .isd-footer-end { margin-left:auto; min-width:0; flex-wrap:wrap; }
+  .isd-card .isd-footer-end { min-width:0; justify-content:flex-end; }
   .isd-card .isd-footer-hint { min-width:0; }
 }
 @media (max-width:400px) {

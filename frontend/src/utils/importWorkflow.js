@@ -110,7 +110,3 @@ export function applyFieldProposal(document, field, value, expectedRevision, rea
   delete form.proposals[field];
   return true;
 }
-export function commitSubset(documents, selectedPageIds = null) {
-  return documents.map(document => ({ document, pages: document.pages.filter(page => !selectedPageIds || selectedPageIds.has(page.id)) }))
-    .filter(entry => entry.pages.length > 0);
-}

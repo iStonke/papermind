@@ -24,8 +24,17 @@ export async function revealImportTools(page) {
   await page.locator('.isd-preview-panel').hover();
   await expect(page.getByRole('toolbar', { name: 'Seitenwerkzeuge' })).toHaveCSS('opacity', '1');
 }
-export async function startImportAnalysis(page) {
-  await page.locator('.isd-props-heading .isd-ai-status-btn').click();
+export async function openImportPreparation(page) {
+  await page.getByRole('button', { name: 'Vorbereiten', exact: true }).click();
+  const menu = page.getByRole('dialog', { name: 'Vorbereiten', exact: true });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+export async function startImportAnalysis(page, label = 'Angaben automatisch ausfüllen') {
+  const menu = await openImportPreparation(page);
+  await menu.getByRole('button', { name: label, exact: true }).click();
+  await expect(menu).toBeHidden();
 }
 
 export async function completeRequiredMetadata(page) {
