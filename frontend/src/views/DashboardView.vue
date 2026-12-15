@@ -16,6 +16,8 @@
           >
             <v-icon size="16">mdi-tray-arrow-down</v-icon>
             Dokument importieren
+            <span v-if="mailNews.attachments" class="dash-btn__news" :title="mailNewsLabel(mailNews)"
+              :aria-label="mailNewsLabel(mailNews)">{{ mailNews.attachments }} neu</span>
           </button>
           <button
             v-if="showNoteAction"
@@ -56,6 +58,7 @@
 </template>
 
 <script setup>
+import { mailNewsLabel, useMailNews } from '../composables/useMailNews.js';
 import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAuthStore } from '../stores/auth.js';
@@ -123,6 +126,7 @@ onBeforeUnmount(() => {
 });
 
 const isEmpty = computed(() => hasLoadedOnce.value && overview.value.stats.documents_total === 0);
+const mailNews = useMailNews();
 const showImportAction = computed(() => settingsStore.settings.ui.dashboard_show_import_action !== false);
 const showNoteAction = computed(() => settingsStore.settings.ui.dashboard_show_note_action !== false);
 

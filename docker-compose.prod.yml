@@ -99,6 +99,9 @@ services:
           cpus: "1.5"
           memory: 1G
     environment:
+      ICLOUD_OWNER_ID: ${ICLOUD_OWNER_ID:-}
+      ICLOUD_LOGIN: ${ICLOUD_LOGIN:-}
+      ICLOUD_APP_PASSWORD: ${ICLOUD_APP_PASSWORD:-}
       BACKEND_PORT: 8040
       PRODUCTION_MODE: "true"
       DATABASE_URL: ${DATABASE_URL}

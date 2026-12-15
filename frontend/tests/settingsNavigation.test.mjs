@@ -83,3 +83,11 @@ test('notes and documents are separate top-level settings groups', () => {
 
   assert.deepEqual(groups, ['surface', 'notes', 'documents', 'import', 'ai', 'system', 'development']);
 });
+
+test('personal mail configuration is accessible under Import', () => {
+  const entry = navigation.split('\n').find(line => line.includes("value: 'mail_inbox'"));
+  assert.match(entry, /label: 'Mail-Inbox'.*group: 'import'/);
+  assert.doesNotMatch(entry, /adminOnly: true/);
+  assert.match(source, /modelValue && activeCategory === 'mail_inbox'/);
+  assert.match(source, /<MailSettingsPanel \/>/);
+});

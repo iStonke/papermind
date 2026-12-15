@@ -1,3 +1,4 @@
+import { withMailOrigin } from '../utils/mailOrigin.js';
 import { toValue } from 'vue';
 import { apiFetch } from '../api/client.js';
 import { mapApiError } from '../stores/notifications';
@@ -26,7 +27,7 @@ export function useImportCommit({ store, correspondents, settings, retentionEnab
             manual_fields: Object.entries(form.touched).filter(([, touched]) => touched).map(([field]) => field),
             tag_ids: doc.tags || [], tag_names: doc.meta?.pendingTagNames || [], pages: sourcePages({ ...doc, pages }, store.sourceMetaById),
             document_type: form.category || null, correspondent_id: correspondent?.id || null,
-            note: String(form.note || '').trim() || null, date: parseDocumentDateInput(form.date).iso,
+            note: withMailOrigin(form.note, doc.meta?.mailOrigins) || null, date: parseDocumentDateInput(form.date).iso,
             retention: toValue(retentionEnabled) && form.retention ? {
               status: form.retention.status || 'manual', period_years: form.retention.period_years ?? null,
               paper_original: form.retention.paper_original || 'unclear', reason: form.retention.reason || null,

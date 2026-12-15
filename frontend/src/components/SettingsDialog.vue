@@ -1111,6 +1111,12 @@
           </div>
         </section>
 
+        <section v-if="modelValue && activeCategory === 'mail_inbox'" class="pm-settings-section">
+          <div class="pm-settings-content">
+            <MailSettingsPanel />
+          </div>
+        </section>
+
         <section v-if="activeCategory === 'scanner'" class="pm-settings-section">
           <div class="pm-settings-content">
             <ScannerSettingsPanel />
@@ -2388,6 +2394,7 @@ import SettingsInfoCard from './SettingsInfoCard.vue';
 // geladen, damit sie den Haupt-Chunk des Dialogs nicht aufblähen.
 const RelatedDocumentSettings = defineAsyncComponent(() => import('./RelatedDocumentSettings.vue'));
 const NoteSpeechSettings = defineAsyncComponent(() => import('./notes/NoteSpeechSettings.vue'));
+const MailSettingsPanel = defineAsyncComponent(() => import('./MailSettingsPanel.vue'));
 const ScannerSettingsPanel = defineAsyncComponent(() => import('./ScannerSettingsPanel.vue'));
 const ServiceStatusPanel = defineAsyncComponent(() => import('./ServiceStatusPanel.vue'));
 const SystemStatusPanel = defineAsyncComponent(() => import('./SystemStatusPanel.vue'));
@@ -2584,6 +2591,7 @@ const settingsCategories = [
   { value: 'notes_replacements', label: 'Textersetzung', icon: 'mdi-text-box-outline', group: 'notes' },
   { value: 'import', label: 'Importieren', icon: 'mdi-tray-arrow-up', group: 'import', adminOnly: true },
   { value: 'scanner', label: 'Scanner', icon: 'mdi-scanner', group: 'import', adminOnly: true },
+  { value: 'mail_inbox', label: 'Mail-Inbox', icon: 'mdi-email-outline', group: 'import' },
   { value: 'ai', label: 'Texterkennung', icon: 'mdi-text-recognition', group: 'import', adminOnly: true },
   { value: 'local_ai', label: 'KI-Anbieter', icon: 'mdi-robot-outline', group: 'ai', adminOnly: true },
   { value: 'wiki', label: 'Wissen', icon: 'mdi-source-merge', group: 'ai', adminOnly: true },

@@ -98,7 +98,8 @@ export function applyFieldProposal(document, field, value, expectedRevision, rea
   const clearerTitle = field === 'title' && origin === 'KI' && form.aiFilled[field] === 'Regeln'
     && words(current).length > 0 && String(value).length > String(current).length && words(current).every(word => words(value).includes(word));
   const expandedTags = field === 'tags' && Array.isArray(value) && Array.isArray(current) && current.every(tag => value.includes(tag));
-  const replacesAutomaticValue = form.aiFilled[field] && current != null && current !== ''
+  // Values taken from the mail are only defaults: the document's own analysis replaces them.
+  const replacesAutomaticValue = form.aiFilled[field] && form.aiFilled[field] !== 'Mail' && current != null && current !== ''
     && !clearerTitle && !expandedTags;
   if ((form.revisions[field] || 0) !== expectedRevision || form.touched[field] || replacesAutomaticValue) {
     if (value != null && value !== '') form.proposals[field] = { value, origin };

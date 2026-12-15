@@ -46,6 +46,7 @@ export function useImportPdfRenderer(files) {
     try {
       lease = await pool.acquire(key(file), file);
       if (signal?.aborted) return '';
+      entry.onPageCount?.(lease.pdf.numPages);
       page = await lease.pdf.getPage(Number(entry.pageIndex || 0) + 1);
       if (signal?.aborted) return '';
       const angle = ((Number(rotation) % 360) + 360) % 360;

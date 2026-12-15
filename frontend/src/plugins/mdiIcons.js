@@ -41,6 +41,7 @@ export {
   mdiArrowTopRight,
   mdiArrowUp,
   mdiAutoFix,
+  mdiAutorenew,
   mdiBackupRestore,
   mdiBookOpenPageVariantOutline,
   mdiBrain,

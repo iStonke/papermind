@@ -88,6 +88,11 @@
   border-color: color-mix(in srgb, var(--pm-accent) 26%, transparent);
 }
 
+.dash-btn__news {
+  margin-left: 2px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 650;
+  background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary));
+}
+
 .dash-btn--quick:hover {
   color: var(--pm-accent-text);
   background: color-mix(in srgb, var(--pm-accent) 16%, transparent);

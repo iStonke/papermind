@@ -2,9 +2,9 @@
   <v-menu v-if="proposal" v-model="open" :close-on-content-click="false" location="bottom end" :max-width="320" transition="fade-transition">
     <template #activator="{ props: activator }">
       <span class="isd-source-target"><button v-bind="activator" type="button" class="isd-source-trigger" :disabled="disabled"
-        :aria-label="`KI-Vorschlag für ${label} anzeigen`"><span class="pm-metadata-ai-chip v-chip"><v-icon size="11">mdi-creation</v-icon>KI<span class="isd-source-dot" aria-hidden="true" /></span></button></span>
+        :aria-label="`${proposalName} für ${label} anzeigen`"><span class="pm-metadata-ai-chip v-chip"><v-icon size="11">{{ fromMail ? 'mdi-email-outline' : 'mdi-creation' }}</v-icon>{{ fromMail ? 'Mail' : 'KI' }}<span class="isd-source-dot" aria-hidden="true" /></span></button></span>
     </template>
-    <div class="isd-field-proposal" role="dialog" :aria-label="`KI-Vorschlag für ${label}`" @keydown.enter.stop>
+    <div class="isd-field-proposal" role="dialog" :aria-label="`${proposalName} für ${label}`" @keydown.enter.stop>
       <strong>{{ label }}</strong><p>{{ text }}</p>
       <div class="isd-field-proposal__actions">
         <v-btn size="small" variant="text" :disabled="disabled" @click="emit('dismiss'); open = false">Verwerfen</v-btn>
@@ -12,13 +12,19 @@
       </div>
     </div>
   </v-menu>
+  <v-chip v-else-if="source === 'Mail'" class="pm-metadata-ai-chip" size="x-small" variant="flat" rounded="pill" :ripple="false"
+    title="Aus der E-Mail übernommen" aria-label="Aus der E-Mail übernommen">
+    <v-icon start size="11" aria-hidden="true">mdi-email-outline</v-icon>Mail
+  </v-chip>
   <v-chip v-else-if="source" class="pm-metadata-ai-chip" size="x-small" variant="flat" rounded="pill" :ripple="false" title="Von der KI erkannt" aria-label="Von der KI erkannt">
     <v-icon start size="11" aria-hidden="true">mdi-creation</v-icon>KI
   </v-chip>
 </template>
 <script setup>
-import { ref } from 'vue';
-defineProps({ source: [String, Boolean], proposal: Object, label: String, text: String, disabled: Boolean, create: Boolean });
+import { computed, ref } from 'vue';
+const props = defineProps({ source: [String, Boolean], proposal: Object, label: String, text: String, disabled: Boolean, create: Boolean });
+const fromMail = computed(() => props.proposal?.origin === 'Mail');
+const proposalName = computed(() => (fromMail.value ? 'Vorschlag aus der E-Mail' : 'KI-Vorschlag'));
 const emit = defineEmits(['accept', 'dismiss']);
 const open = ref(false);
 </script>

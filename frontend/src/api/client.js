@@ -125,7 +125,7 @@ async function responseError(response, generation) {
  */
 export async function apiFetch(path, options = {}) {
   const generation = apiSessionGeneration();
-  const { handleUnauthorized = true, timeoutMs = 0, ...fetchOptions } = options;
+  const { handleUnauthorized = true, timeoutMs = 0, pdfBlob = false, onPdfHeaders, ...fetchOptions } = options;
   const url = `${BASE_URL}${path}`;
   if (!targetsApi(url)) throw new Error('Ungültiges API-Ziel.');
   const headers = new Headers(fetchOptions.headers);
@@ -157,6 +157,12 @@ export async function apiFetch(path, options = {}) {
     if (!response.ok) throw await responseError(response, generation);
     if (response.status === 204) return null;
     const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+    if (pdfBlob && contentType.startsWith('application/pdf')) {
+      const blob = await response.blob();
+      assertApiSession(generation);
+      onPdfHeaders?.(response.headers);
+      return blob;
+    }
     if (!contentType.includes('application/json')) throw new Error('Keine gültige Antwort vom Server.');
     const data = await response.json();
     assertApiSession(generation);

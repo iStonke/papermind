@@ -5,9 +5,13 @@
     :max-width="MODAL_WORK_WIDTH_SPLIT"
     :card-class="['isd-card', { 'isd-card--empty': isEmptyLayout }]"
     title="Importieren"
-    header-subtitle="Seiten zu einem neuen Dokument zusammenführen"
+    :header-subtitle="mailOpen ? ['Mail-Inbox · iCloud Mail', mailInbox?.coverage].filter(Boolean).join(' · ') : 'Seiten zu einem neuen Dokument zusammenführen'"
     @request-close="requestCloseImport"
   >
+    <template v-if="mailOpen" #icon>
+      <v-btn class="isd-mail-back" icon="mdi-arrow-left" variant="text" size="small" aria-label="Zurück zur Quellenauswahl"
+        @click="mailOpen = false" />
+    </template>
 
     <div class="isd-body" :style="{ '--isd-props-width': `${detailsPaneWidth}px` }">
       <input ref="fileInput" class="d-none" type="file" accept="application/pdf" multiple @change="onFileInputChange" />
@@ -24,9 +28,13 @@
           @click="onMiniatureAreaClick"
         >
 
-          <!-- Dropzone (empty state) -->
+          <Transition v-if="isEmptyLayout" name="isd-source" mode="out-in" @after-enter="focusSource">
+          <MailInbox v-if="mailOpen" ref="mailInbox" @files="(files, options) => mailOpen && addPickedFiles(files, options)"
+            :disabled="isUploadingSources || isCommitting || Boolean(stagingStore.pendingCommit)"
+            @open-document="emit('open-document', $event)"
+            @close="mailOpen = false" />
           <div
-            v-if="isEmptyLayout"
+            v-else
             class="isd-dropzone"
             :class="{
               'isd-dropzone--over': isDropzoneDragOver,
@@ -160,6 +168,16 @@
                       </small>
                     </span>
                   </button>
+                  <button type="button" class="isd-dropzone__action"
+                    :disabled="isUploadingSources || isCommitting || Boolean(stagingStore.pendingCommit)"
+                    ref="mailTrigger" @click.stop="mailOpen = true">
+                    <span class="isd-dropzone__action-icon"><v-icon size="22">mdi-email-outline</v-icon></span>
+                    <span class="isd-dropzone__action-copy">
+                      <strong>Mail-Inbox <span v-if="mailCounts?.fresh" class="mail-badge">{{ mailCounts.fresh }} neu</span></strong>
+                      <small v-if="mailCounts">{{ mailCounts.open }} offen · {{ mailCounts.total }} PDFs gefunden</small>
+                      <small v-else>PDF-Anhänge aus iCloud Mail auswählen</small>
+                    </span>
+                  </button>
                   <div v-if="availablePageCount > 0"
                     class="isd-dropzone__action isd-dropzone__available-pages"
                     @click="openAvailablePages">
@@ -185,6 +203,8 @@
               </div>
             </div>
           </div>
+
+          </Transition>
 
           <!-- Einspaltige, unabhängig scrollende Seitenliste -->
           <div
@@ -445,6 +465,11 @@
       <div v-if="!isEmptyLayout" :id="detailsPaneId" class="isd-props" role="region" aria-label="Dokumentdetails">
         <ImportPaneDivider v-model="detailsPaneWidth" :controls="detailsPaneId" />
         <div class="isd-props-scroll">
+        <p v-if="primaryMailOrigin" class="isd-mail-origin" :title="mailOriginNote(primaryDocument.meta.mailOrigins)">
+          <v-icon size="15" aria-hidden="true">mdi-email-outline</v-icon>
+          <span>Aus E-Mail von <strong>{{ primaryMailOrigin.from }}</strong><template v-if="primaryMailOrigin.more">
+            und {{ primaryMailOrigin.more }} weiteren</template> · Herkunft wird in der Notiz vermerkt</span>
+        </p>
         <DocumentMetadataFields :name="primaryDocTitle" :date="docDate" :category="docCategory"
           :correspondent="docCorrespondentId" :note="docNote" :categories="categoryItems" :correspondents="correspondentItems"
           :errors="{ ...fieldErrors, name: fieldErrors.title }" :sources="metadataSources" :pending="pendingMetadataFields" required-fields :disabled="isCommitting || Boolean(stagingStore.pendingCommit) || correspondentDialogOpen"
@@ -482,7 +507,10 @@
     </div>
 
     <template #footer>
-      <div class="isd-footer">
+      <div v-if="mailOpen" class="isd-footer">
+        <MailSelectionBar :inbox="mailInbox" />
+      </div>
+      <div v-else class="isd-footer">
         <div class="isd-footer-feedback" role="status" aria-live="polite" aria-atomic="true">
           <span v-if="footerPreparationStatus" class="isd-footer-status">
             <v-progress-circular indeterminate size="16" width="2" aria-hidden="true" />
@@ -531,6 +559,9 @@ import ImportFieldSource from './ImportFieldSource.vue';
 import ImportPreparationMenu from './ImportPreparationMenu.vue';
 import ImportCorrespondentDialog from './ImportCorrespondentDialog.vue';
 import ImportPaneDivider from './ImportPaneDivider.vue';
+import { matchesTab } from '../utils/mailStatus.js';
+import MailInbox from './MailInbox.vue';
+import MailSelectionBar from './MailSelectionBar.vue';
 import ImportScannerError from './ImportScannerError.vue';
 import { useAvailableImportRemoval } from '../composables/useAvailableImportRemoval.js';
 import { useImportFieldFocus } from '../composables/useImportFieldFocus.js';
@@ -559,6 +590,8 @@ import { useImportStagingStore } from '../stores/importStaging';
 import { useSettingsStore } from '../stores/settings';
 import { useCategoryStore } from '../stores/categories';
 import { useCorrespondentStore } from '../stores/correspondents';
+import { findCorrespondentSuggestions } from '../utils/correspondentSuggestions.js';
+import { MAIL_ORIGIN, cleanSubject, isMeaninglessFileName, mailDate, mailOriginNote, parseSender } from '../utils/mailOrigin.js';
 import {
   SHORTCUT_ACTIONS,
   handleShortcut,
@@ -719,6 +752,14 @@ const previewIsThumbnail = ref(false);
 let previewImages = null;
 const stageTagPool = ref([]);
 const fileInput = ref(null);
+const mailOpen = ref(false);
+const mailTrigger = ref(null);
+const mailInbox = ref(null);
+function focusSource() {
+  if (mailOpen.value) mailInbox.value?.focus();
+  else mailTrigger.value?.focus();
+}
+watch(() => props.modelValue, open => { if (!open) mailOpen.value = false; });
 const peekPanelRef = ref(null);
 const peekAnchorEl = ref(null);
 const bodyScrollRef = ref(null);
@@ -859,6 +900,12 @@ const metadataSources = computed(() => Object.fromEntries(Object.entries(importF
     ({ title: 'name', correspondent: 'correspondent', category: 'category' })[key] || key,
     value,
   ])));
+const primaryMailOrigin = computed(() => {
+  const origins = primaryDocument.value?.meta?.mailOrigins;
+  if (!origins?.length) return null;
+  const mails = new Set(origins.map(origin => [origin.sender, origin.subject, origin.date].join('|')));
+  return { from: origins[0].from || parseSender(origins[0].sender).address, more: mails.size - 1 };
+});
 const isRetentionEnabled = computed(() => settingsStore.settings?.retention?.enabled !== false);
 const aiFieldGlowActive = ref(false);
 const isRetryingAnalysis = ref(false);
@@ -904,8 +951,42 @@ const isEmpty = computed(() => documentCount.value === 0 && totalPages.value ===
 // Die zuletzt sichtbare Anordnung bleibt während der Schließanimation erhalten,
 // auch wenn gespeicherte oder abgelegte Seiten bereits aus dem aktiven Entwurf entfallen.
 const isEmptyLayout = ref(isEmpty.value);
+const mailCounts = ref(null);
+// Poll only while the entry tile is on screen. Listing does not advance visit cursors.
+watch(() => props.modelValue && isEmptyLayout.value && !mailOpen.value, (visible, _, cleanup) => {
+  mailCounts.value = null;
+  if (!visible) return;
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer;
+  async function refresh() {
+    try {
+      if (document.hidden) return;
+      const queue = ['INBOX'];
+      const counts = { fresh: 0, open: 0, total: 0 };
+      for (const folder of queue) {
+        const page = await apiFetch('/api/import/mail?' + new URLSearchParams({ folder }), { signal, timeoutMs: 45000 });
+        if (signal.aborted || page.configured === false) return;
+        for (const entry of page.folders || []) queue.push(entry.folder);
+        for (const item of page.items) {
+          counts.total++;
+          if (matchesTab(item, 'Offen')) counts.open++;
+          if (matchesTab(item, 'Neu')) counts.fresh++;
+        }
+      }
+      if (!signal.aborted) mailCounts.value = counts;
+    } catch {
+      if (!signal.aborted) mailCounts.value = null;
+    } finally {
+      if (!signal.aborted) timer = setTimeout(refresh, 300000);
+    }
+  }
+  timer = setTimeout(refresh, 600);
+  cleanup(() => { clearTimeout(timer); controller.abort(); });
+}, { immediate: true });
 watch([() => props.modelValue, isEmpty, sourceChoicesRequested], ([open, empty, sourceChoices]) => {
   if (open) isEmptyLayout.value = empty || sourceChoices;
+  if (!isEmptyLayout.value) mailOpen.value = false;
 });
 const dropzoneSubtitle = computed(() => {
   if (isDropzoneDragOver.value) return 'Die neuen Seiten werden gleich für die Vorschau vorbereitet';
@@ -1807,7 +1888,12 @@ watch(
   }
 );
 
-function requestCloseImport() {
+// The X always closes the import; Esc and the backdrop step back out of the mail inbox first.
+function requestCloseImport(source) {
+  if (mailOpen.value && source === 'dismiss') {
+    mailOpen.value = false;
+    return;
+  }
   isOpen.value = false;
 }
 
@@ -2828,16 +2914,63 @@ function fileListToCandidates(files, source = 'file') {
 }
 
 async function onFileInputChange(event) {
-  const candidates = fileListToCandidates(event.target?.files, 'auto');
+  const files = Array.from(event.target?.files || []);
   event.target.value = '';
+  await addPickedFiles(files);
+}
+
+async function addPickedFiles(files, options = {}) {
+  const candidates = fileListToCandidates(files, 'auto');
   if (candidates.length <= 0) {
     return;
   }
 
+  const existing = new Set(documents.value.map(doc => doc.id));
   try {
-    await addFilesToStaging(candidates);
+    await addFilesToStaging(candidates, options.merge ? { createSingleDocument: true } : {});
   } catch (error) {
     notify({ type: 'error', message: mapApiError(error, 'Import-Quellen konnten nicht hochgeladen werden.') });
+    return;
+  }
+  const origins = options.origins || [];
+  if (!origins.length) return;
+  const created = documents.value.filter(doc => !existing.has(doc.id));
+  // A merged document carries every mail; single documents carry their own attachment's mail.
+  await Promise.all(created.map((doc, index) =>
+    applyMailOrigin(doc, options.merge || created.length !== origins.length ? origins : [origins[index]])));
+}
+
+// Mail sender, subject and date become defaults that the analysis may still replace.
+async function applyMailOrigin(doc, origins) {
+  if (!doc || !origins.length) return;
+  doc.meta ||= {};
+  doc.meta.mailOrigins = origins.map(({ sender, from, subject, date, name }) => ({ sender, from, subject, date, name }));
+  const form = ensureImportForm(doc);
+  const [first] = origins;
+  const subject = cleanSubject(first.subject);
+  if (!form.touched.title && subject && origins.every(origin => isMeaninglessFileName(origin.name))) {
+    stagingStore.renameDocument(doc.id, subject);
+    form.aiFilled.title = MAIL_ORIGIN;
+  }
+  const date = mailDate(first.date);
+  if (!form.touched.date && !form.date && date) {
+    form.date = date;
+    form.aiFilled.date = MAIL_ORIGIN;
+  }
+  if (form.touched.correspondent || form.correspondentId) return;
+  const { name, address } = parseSender(first.sender);
+  const domain = address.split('@')[1]?.split('.').slice(-2, -1)[0] || '';
+  try { await correspondentStore.ensureLoaded(); } catch { /* matching is optional */ }
+  if (getDocumentById(doc.id) !== doc || form.correspondentId) return;
+  const [match] = [name, domain].filter(value => value.length >= 3)
+    .flatMap(value => findCorrespondentSuggestions(correspondentStore.correspondents, value))
+    .sort((a, b) => b.score - a.score);
+  if (match?.score >= 2) {
+    form.correspondentId = match.correspondent.id;
+    form.aiFilled.correspondent = MAIL_ORIGIN;
+  } else if (match || name) {
+    const value = match ? match.correspondent.name : name;
+    if (form.dismissed.correspondent !== value) form.proposals.correspondent = { value, origin: MAIL_ORIGIN };
   }
 }
 
@@ -3403,6 +3536,7 @@ function onGlobalViewportChange() {
 }
 
 function onGlobalKeydown(event) {
+  if (mailOpen.value) return;
   if (!isOpen.value || correspondentDialogOpen.value || event.defaultPrevented
     || event.target?.closest?.('.isd-field-proposal, .isd-preparation-card')) {
     return;
@@ -4228,6 +4362,21 @@ onBeforeUnmount(() => {
 
 .isd-card--empty .isd-left { display: flex; flex-direction: column; border-right: 0; }
 
+.isd-mail-origin {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 8px 12px; border-radius: 10px;
+  background: rgba(var(--v-theme-primary), .06); color: rgba(var(--v-theme-on-surface), .78); font-size: 12.5px; line-height: 1.4;
+}
+.isd-mail-origin .v-icon { flex: none; color: rgb(var(--v-theme-primary)); }
+.isd-mail-origin strong { font-weight: 600; color: rgb(var(--v-theme-on-surface)); }
+.mail-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 7px;
+  border-radius: 12px;
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+  font-size: .72rem;
+}
 .isd-grid-scroll {
   grid-area: pages;
   flex: 1 1 auto;
@@ -4243,13 +4392,29 @@ onBeforeUnmount(() => {
   background: rgba(var(--v-theme-on-surface), .018);
 }
 .isd-card--empty .isd-grid-scroll {
+  /* Size container: the start screen fits its illustration to the height that is actually left. */
+  container: isd-start / size;
   display: flex;
   flex-direction: column;
-  padding: 24px;
+  padding: 12px 24px 16px;
   border-right: 0;
   background: transparent;
 }
 .isd-workspace-error { grid-area: error; }
+
+.isd-grid-scroll > .isd-source-enter-active,
+.isd-grid-scroll > .isd-source-leave-active {
+  transition: opacity 160ms ease, transform 180ms ease-out;
+}
+.isd-source-leave-active { pointer-events: none; }
+.isd-source-enter-from, .isd-source-leave-to { opacity: 0; transform: translateX(24px); }
+.isd-dropzone.isd-source-enter-from, .isd-dropzone.isd-source-leave-to { transform: translateX(-24px); }
+:global(.pm-no-animations .isd-grid-scroll > .isd-source-enter-active),
+:global(.pm-no-animations .isd-grid-scroll > .isd-source-leave-active) { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .isd-grid-scroll > .isd-source-enter-active,
+  .isd-grid-scroll > .isd-source-leave-active { transition: none; }
+}
 
 /* ── Dropzone ── */
 @keyframes isd-dz-scan {
@@ -4276,7 +4441,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 0;
-  padding: 30px;
+  padding: 14px 30px;
   overflow: visible;
   text-align: center;
   border: 1px solid transparent;
@@ -4294,7 +4459,7 @@ onBeforeUnmount(() => {
 .isd-dropzone::before {
   content: '';
   position: absolute;
-  inset: 18px;
+  inset: 10px;
   z-index: 0;
   pointer-events: none;
   opacity: 0.28;
@@ -4325,7 +4490,7 @@ onBeforeUnmount(() => {
 }
 
 .isd-dropzone--over::before {
-  inset: 13px;
+  inset: 6px;
   opacity: 0.88;
 }
 
@@ -4336,7 +4501,7 @@ onBeforeUnmount(() => {
   height: calc(194px * var(--isd-dz-scale));
   max-width: 100%;
   flex: none;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
   transition:
     width 320ms cubic-bezier(0.22, 1, 0.36, 1),
     height 320ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -4709,7 +4874,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   width: 400px;
   max-width: 100%;
-  margin-top: 25px;
+  margin-top: 18px;
   transition: row-gap 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -5494,36 +5659,28 @@ button.isd-dropzone__action:active:not(:disabled) {
 /* Three source choices need the compact illustration at every window height.
    The start screen grows with its content; its outer area scrolls when needed. */
 .isd-dropzone--available-pages {
-  --isd-dz-scale: 0.72;
-  padding-block: 10px;
+  --isd-dz-scale: 0.68;
 }
 
 .isd-dropzone--available-pages .isd-dropzone__actions {
   margin-top: 14px;
 }
 
-@media (max-height: 760px) and (min-width: 601px) {
-  .isd-card--empty .isd-grid-scroll { padding: 16px; }
+/* Lower dialogs shrink the illustration first, so every source choice stays on screen.
+   Thresholds compare the scroll area's content height (dialog minus header, footer, padding):
+   about 558px at full dialog height, 494px at 768px windows, 452px at 720px windows. */
+@container isd-start (max-height: 540px) {
+  .isd-dropzone:not(.isd-dropzone--scanning) { --isd-dz-scale: 0.76; }
+  .isd-dropzone--available-pages:not(.isd-dropzone--scanning) { --isd-dz-scale: 0.4; }
+  .isd-dropzone:not(.isd-dropzone--scanning) .isd-dz-scene { margin-bottom: 12px; }
+  .isd-dropzone__actions { margin-top: 14px; }
+}
 
-  .isd-dropzone {
-    min-height: 430px;
-    padding: 22px;
-    overflow: visible;
-  }
-
-  .isd-dropzone:not(.isd-dropzone--available-pages) { --isd-dz-scale: 0.84; }
-
-  .isd-dropzone--available-pages {
-    --isd-dz-scale: 0.64;
-    padding-block: 10px;
-  }
-
-  .isd-dropzone--available-pages .isd-dz-scene { margin-bottom: 16px; }
-
-  .isd-dropzone__actions {
-    margin-top: 14px;
-  }
-
+@container isd-start (max-height: 470px) {
+  .isd-dropzone:not(.isd-dropzone--scanning) { --isd-dz-scale: 0.6; }
+  .isd-dropzone { padding-block: 8px; }
+  /* Four choices leave no room for artwork here; it returns while scanning. */
+  .isd-dropzone--available-pages:not(.isd-dropzone--scanning) .isd-dz-scene { display: none; }
 }
 
 @media (max-width: 600px) {

@@ -190,9 +190,10 @@ const isPrimaryDisabled = computed(() => {
   return props.loading || props.primaryDisabled || !isDangerConfirmationValid.value;
 });
 
-function closeDialog() {
+// `source` tells guarded dialogs whether the close button ('button') or Esc/backdrop ('dismiss') asked.
+function closeDialog(source = 'button') {
   if (props.guardClose) {
-    emit('request-close');
+    emit('request-close', source);
     return;
   }
   emit('update:modelValue', false);
@@ -219,7 +220,7 @@ function registerClose() {
 
 function onModelUpdate(value) {
   if (!value && props.guardClose) {
-    emit('request-close');
+    emit('request-close', 'dismiss');
     return;
   }
   emit('update:modelValue', value);

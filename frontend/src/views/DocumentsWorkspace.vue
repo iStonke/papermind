@@ -739,11 +739,13 @@
                 color="primary"
                 variant="tonal"
                 icon
-                :aria-label="availableImportButtonLabel"
-                :title="availableImportButtonLabel"
+                :aria-label="[availableImportButtonLabel, mailNewsLabel(mailNews)].filter(Boolean).join(' · ')"
+                :title="[availableImportButtonLabel, mailNewsLabel(mailNews)].filter(Boolean).join(' · ')"
                 @click="openImport"
               >
-                <v-icon size="20">mdi-plus</v-icon>
+                <v-badge :model-value="mailNews.attachments > 0" dot color="primary" offset-x="-2" offset-y="-2">
+                  <v-icon size="20">mdi-plus</v-icon>
+                </v-badge>
               </v-btn>
             </div>
 
@@ -1506,6 +1508,7 @@
 
 <script setup>
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
+import { mailNewsLabel, useMailNews } from '../composables/useMailNews.js';
 import { useDocumentTypeEditor } from '../composables/useDocumentTypeEditor.js';
 import { findDocumentTypeRetentionRule, retentionTypeKey } from '../utils/retentionRules.js';
 import { assignDocumentType } from '../api/documentTypes.js';
@@ -1583,6 +1586,7 @@ import RetentionStatusBar from '../components/RetentionStatusBar.vue';
 // und teils sehr groß (ImportStagingDialog/SmartFolderEditor) → eigene Chunks,
 // damit sie nicht den kritischen Boot-Pfad von DocumentsView blockieren.
 const DeleteDocumentDialog = defineAsyncComponent(() => import('../components/DeleteDocumentDialog.vue'));
+const mailNews = useMailNews();
 const ImportStagingDialog = defineAsyncComponent(() => import('../components/ImportStagingDialog.vue'));
 const BatchTagDialog = defineAsyncComponent(() => import('../components/BatchTagDialog.vue'));
 const SmartFolderEditor = defineAsyncComponent(() => import('../components/SmartFolderEditor.vue'));

@@ -25,6 +25,7 @@ from app.models.document import Document
 from app.models.tag import Tag
 from app.models.document_tag import document_tags
 from app.services.import_analysis_quality import meaningful_value, text_quality, evidence_for, date_supported, grounded_summary, amount_supported
+from app.services.import_fingerprints import complete_source_hashes
 from app.services.import_analysis_job import ImportAnalysisJob
 from app.services.document_dates import extract_document_date_candidates
 from app.schemas.import_analysis import ImportAnalysisFields
@@ -2547,6 +2548,9 @@ class ImportStagingService:
             except Exception as exc:
                 raise BadRequestError("Die Quelldatei konnte nicht gelesen werden. Bitte die betroffene Seite ersetzen.") from exc
             reader_cache[cache_key] = reader
+            # Also index the unmodified source snapshot for multi-file imports.
+            if source_path == self._source_pdf_path(page.source_file_id):
+                reader_cache.setdefault(page.source_file_id, reader)
         if page.page_index >= len(reader.pages):
             raise BadRequestError(
                 "Die Seitenauswahl passt nicht mehr zur Quelldatei. Bitte die aktuelle Vorschau prüfen.",
@@ -2819,7 +2823,10 @@ class ImportStagingService:
                 scan_cleanup_mode = "manual" if has_manual_color_mode else self._scan_cleanup_mode_for_committed_pages(staging_doc.pages)
                 # Fresh readers belong exclusively to this document. They load a
                 # snapshot, so concurrent atomic replacements cannot mix pages.
-                assembled_path, assembled_page_count = self._build_document_pdf(title, staging_doc.pages, {})
+                readers = {}
+                assembled_path, assembled_page_count = self._build_document_pdf(title, staging_doc.pages, readers)
+                source_hashes = complete_source_hashes(staging_doc.pages, readers)
+                readers.clear()
                 if any(self.source_revision(source_id) != revision for source_id, revision in observed_revisions.items()):
                     raise ConflictError("Die Seiten wurden während der Vorbereitung aktualisiert. Bitte die aktuelle Vorschau prüfen.", details={"kind": "source_changed", "retryable": True})
                 upload_file = _LocalPdfUpload(self._safe_document_filename(title), assembled_path)
@@ -2851,6 +2858,8 @@ class ImportStagingService:
                         except ForbiddenError:
                             pass
                     flags = dict(document.flags or {})
+                    if source_hashes:
+                        flags["import_source_hashes"] = source_hashes
                     flags["import_processing"] = payload.options.model_dump(mode="json")
                     flags["import_manual_fields"] = staging_doc.manual_fields
                     if payload.request_id and client_id:

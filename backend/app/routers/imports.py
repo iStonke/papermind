@@ -9,7 +9,12 @@ from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, Depends, File, Header, Query, Request, status, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from cryptography.fernet import InvalidToken
+from pydantic import BaseModel, Field, SecretStr
+
+from app.services import mail_state, mail_credentials, mail_inbox as mail
 
 from fastapi import HTTPException
 
@@ -467,3 +472,171 @@ def suggest_import_stage_title(
         usedFallback=bool(result.get("used_fallback", result.get("usedFallback", False))),
         meta=dict(result.get("meta") or {}),
     )
+
+
+class MailSettingsInput(BaseModel):
+    login: str = Field(min_length=1, max_length=254, pattern=r"^[a-zA-Z0-9._+-]+(@[a-zA-Z0-9.-]+)?$")
+    password: SecretStr = Field(min_length=1, max_length=128)
+
+
+def _mail_account(db, owner):
+    try:
+        return mail_credentials.read_account(db, owner, settings.auth_secret_key.strip())
+    except mail_credentials.MailSchemaMissing:
+        raise HTTPException(503, "Mail-Inbox benötigt die Datenbankmigration 121.") from None
+    except InvalidToken:
+        raise HTTPException(409, "Bitte die Mail-Zugangsdaten erneut speichern.") from None
+
+
+@router.get("/mail/settings")
+def get_mail_settings(response: Response, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db, scope="function")):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        account = _mail_account(db, user.id)
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        return {"login": "", "managed": False, "reset": True}
+    return {"login": account[0] if account else "", "managed": mail.configured(user.id)}
+
+
+@router.put("/mail/settings")
+def save_mail_settings(body: MailSettingsInput, user: User = Depends(get_current_user),
+                       db: Session = Depends(get_db, scope="function")):
+    if mail.configured(user.id):
+        raise HTTPException(409, "Die Mail-Inbox wird auf dem Server verwaltet.")
+    secret = settings.auth_secret_key.strip()
+    if not secret:
+        raise HTTPException(503, "Zum Speichern muss auf dem Server AUTH_SECRET_KEY eingerichtet sein.")
+    password = body.password.get_secret_value().strip()
+    if not password or not password.isascii() or not password.isprintable():
+        raise HTTPException(422, "Bitte das app-spezifische Passwort prüfen.")
+    try:
+        with mail.mailbox(body.login, password):
+            pass
+    except mail.LoginRejected:
+        raise HTTPException(422, "iCloud hat die Anmeldung abgelehnt. Prüfe den Benutzernamen und das app-spezifische Passwort.") from None
+    except Exception:
+        raise HTTPException(502, "Der iCloud-Posteingang konnte nicht geöffnet werden. Prüfe die Serververbindung.") from None
+    mail_credentials.save_account(db, user.id, secret, body.login, password)
+    return Response(status_code=204)
+
+
+@router.delete("/mail/settings")
+def delete_mail_settings(user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db, scope="function")):
+    if mail.configured(user.id):
+        raise HTTPException(409, "Die Mail-Inbox wird auf dem Server verwaltet.")
+    mail_credentials.remove_account(db, user.id)
+    return Response(status_code=204)
+
+
+class MailStateInput(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=500)
+    ignored: bool | None = None
+    last_uid: int | None = Field(default=None, ge=0, le=4294967295)
+
+
+@router.post("/mail/state", status_code=204)
+def update_mail_state(body: MailStateInput, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db, scope="function")):
+    if (any(len(key) != 64 or key.strip("0123456789abcdef") for key in body.keys)
+            or (body.last_uid is None) == (body.ignored is None)
+            or (body.last_uid is not None and len(body.keys) != 1)):
+        raise HTTPException(422, "Ungültiger Mailstatus.")
+    if not mail_state.available(db):
+        raise HTTPException(503, "Für den Mailstatus fehlt Datenbankmigration 122.")
+    mail_state.update(db, user.id, body.keys, body.ignored, body.last_uid)
+    return Response(status_code=204)
+
+
+@router.get("/mail/news")
+def mail_news(response: Response, user: User = Depends(get_current_user),
+              db: Session = Depends(get_db, scope="function")):
+    """Count open PDF attachments in messages that arrived after the last inbox visit."""
+    response.headers["Cache-Control"] = "private, no-store"
+    account = _mail_account(db, user.id)
+    if not account:
+        return {"configured": False, "attachments": 0, "mails": 0}
+    if not mail_state.available(db):
+        return {"configured": True, "attachments": 0, "mails": 0}
+    found = []
+    try:
+        with mail.mailbox(*account) as (client, validity):
+            for folder in ["INBOX", *(entry["folder"] for entry in mail.folders(client))]:
+                current = validity if folder == "INBOX" else mail.select_folder(client, folder)
+                cursor = mail_state.identity(account[0], folder, current)
+                last = mail_state.cursors(db, user.id, [cursor]).get(cursor)
+                if last is None:
+                    continue
+                items = mail.since(client, last)
+                found += [(folder, item["uid"]) for item in
+                          mail_state.fresh(db, user.id, account[0], folder, current, items)]
+    except mail.LoginRejected:
+        raise HTTPException(403, "iCloud hat die Anmeldung abgelehnt. Bitte aktualisiere das App-Passwort.") from None
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.warning("Mail news state unavailable: %s", type(exc).__name__)
+        raise HTTPException(503, "Der lokale Mailstatus ist vorübergehend nicht verfügbar.") from None
+    except Exception as exc:
+        logger.warning("Mail news failed: %s", type(exc).__name__)
+        raise HTTPException(502, "iCloud Mail konnte nicht gelesen werden.") from None
+    return {"configured": True, "attachments": len(found), "mails": len(set(found))}
+
+
+@router.get("/mail")
+def mail_inbox(response: Response, folder: str = Query("INBOX", min_length=1, max_length=1024),
+               key: str = Query("", max_length=64), before: int = Query(0, ge=0),
+               validity: int = Query(0, ge=0), uid: int = Query(0, ge=0),
+               part: str = Query("", max_length=128), user: User = Depends(get_current_user),
+               db: Session = Depends(get_db, scope="function")):
+
+    response.headers["Cache-Control"] = "private, no-store"
+    account = _mail_account(db, user.id)
+    if not account:
+        return {"configured": False, "items": [], "before": None}
+    try:
+        with mail.mailbox(*account, folder=folder) as (client, current):
+            if (before or uid) and validity != current:
+                raise HTTPException(409, "Postfach geändert. Bitte neu laden.")
+            if uid:
+                if key != mail_state.identity(account[0], folder, current, uid, part):
+                    raise HTTPException(409, "Postfach geändert. Bitte neu laden.")
+                pdf = mail.download(client, uid, part)
+            else:
+                page = mail.browse(client, before)
+                if folder == "INBOX" and not before:
+                    page["folders"] = mail.folders(client)
+    except HTTPException:
+        raise
+    except mail.LoginRejected:
+        raise HTTPException(403, "iCloud hat die Anmeldung abgelehnt. Bitte aktualisiere das App-Passwort.") from None
+    except (ValueError, LookupError) as exc:
+        if uid:
+            raise HTTPException(422, "Anhang nicht verfügbar, ungültig oder größer als 25 MiB.") from exc
+        logger.warning("Mail listing invalid: %s", type(exc).__name__)
+        raise HTTPException(502, "Die Nachrichten dieses Ordners konnten nicht ausgewertet werden.") from None
+    except Exception as exc:
+        logger.warning("Mail retrieval failed: %s", type(exc).__name__)
+        raise HTTPException(502, "iCloud Mail konnte nicht gelesen werden. Bitte Verbindung und Anmeldung prüfen.") from None
+
+    # A failed local status lookup must not discard a successful IMAP result.
+    if uid:
+        headers = {"Cache-Control": "private, no-store", "Content-Disposition": "attachment",
+                   "Access-Control-Expose-Headers": "X-Archive-Document"}
+        try:
+            headers["X-Archive-Document"] = mail_state.remember(db, user.id, key, pdf) or ""
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logger.warning("Mail archive check unavailable: %s", type(exc).__name__)
+        return Response(pdf, media_type="application/pdf", headers=headers)
+
+    try:
+        mail_state.annotate(db, user.id, account[0], folder, current, page)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.warning("Mail state unavailable: %s", type(exc).__name__)
+        page["state_warning"] = "Der lokale Mailstatus ist vorübergehend nicht verfügbar."
+        page["state_issue"] = "temporary"
+    return {"validity": current, **page}

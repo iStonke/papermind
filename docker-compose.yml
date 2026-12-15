@@ -52,6 +52,9 @@ services:
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload --reload-dir /app/app --timeout-graceful-shutdown 3 --no-access-log"
     restart: unless-stopped
     environment:
+      ICLOUD_OWNER_ID: ${ICLOUD_OWNER_ID:-}
+      ICLOUD_LOGIN: ${ICLOUD_LOGIN:-}
+      ICLOUD_APP_PASSWORD: ${ICLOUD_APP_PASSWORD:-}
       BACKEND_PORT: ${BACKEND_PORT}
       DATABASE_URL: ${DATABASE_URL}
       APP_DATABASE_URL: ${APP_DATABASE_URL}
