@@ -239,22 +239,54 @@
         <div class="facts" :class="{ 'facts--documents': active === 'docs' }">
           <!-- Im Dokumente-Tab zeigt die Spalte die Archiv-Vorschläge. -->
           <template v-if="active !== 'docs'">
-          <h2>Auf einen Blick</h2>
-          <dl>
-            <div><dt>Zeitraum</dt><dd>{{ period(file) }}</dd></div>
-            <div><dt>Dokumente</dt><dd>{{ documentTotal }}<small v-if="originSplit">{{ originSplit }}</small></dd></div>
-            <div><dt>Beteiligte</dt><dd>{{ peopleSummary }}</dd></div>
-            <div><dt>Automatik</dt><dd>{{ ruleSummary }}</dd></div>
-            <div v-if="file.updated_at"><dt>Zuletzt geändert</dt><dd>{{ new Date(file.updated_at).toLocaleDateString('de-DE') }}</dd></div>
-          </dl>
-          <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-auto-fix"
-            @click="emit('edit', file, { automation: true, addRule: true })">Regel hinzufügen</v-btn>
-          <section v-if="related.length" class="facts-related">
-            <h3>Verknüpfte Dossiers</h3>
-            <button v-for="row in related" :key="row.id" type="button" @click="emit('open', row.id)">
-              {{ row.title }}
-            </button>
-          </section>
+            <h2 class="facts-title">Auf einen Blick</h2>
+            <dl class="facts-metrics">
+              <div>
+                <dt><v-icon size="17" aria-hidden="true">mdi-file-document-outline</v-icon> Dokumente</dt>
+                <dd>{{ documentTotal }}<small v-if="originSplit">{{ originSplit }}</small></dd>
+              </div>
+              <div>
+                <dt><v-icon size="17" aria-hidden="true">mdi-calendar-range</v-icon> Zeitraum</dt>
+                <dd>{{ period(file) }}</dd>
+              </div>
+            </dl>
+            <section class="facts-people">
+              <div class="facts-people__head">
+                <h3>Beteiligte <span v-if="people.length">{{ people.length }}</span></h3>
+                <button v-if="people.length" type="button" class="facts-people__link" @click="selectTab('people')">
+                  Alle ansehen <v-icon size="16" aria-hidden="true">mdi-chevron-right</v-icon>
+                </button>
+              </div>
+              <ul v-if="people.length">
+                <li v-for="person in people.slice(0, 3)" :key="person.id">
+                  <span class="avatar" aria-hidden="true">{{ initials(person.title) }}</span>
+                  <span class="facts-people__name">
+                    <strong>{{ person.title }}</strong>
+                    <small v-if="person.role">{{ person.role }}</small>
+                  </span>
+                </li>
+              </ul>
+              <p v-else class="facts-people__empty">Noch keine Beteiligten</p>
+            </section>
+            <section class="facts-automation">
+              <div>
+                <h3>Automatische Zuordnung</h3>
+                <p :class="{ 'is-enabled': file.rules_enabled }">{{ ruleSummary }}</p>
+              </div>
+              <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-plus"
+                @click="emit('edit', file, { automation: true, addRule: true })">Regel hinzufügen</v-btn>
+            </section>
+            <section v-if="related.length" class="facts-related">
+              <h3>Verknüpfte Dossiers</h3>
+              <button v-for="row in related" :key="row.id" type="button" @click="emit('open', row.id)">
+                <v-icon size="16" aria-hidden="true">mdi-link-variant</v-icon>
+                <span>{{ row.title }}</span>
+              </button>
+            </section>
+            <footer v-if="file.updated_at" class="facts-updated">
+              <span><v-icon size="16" aria-hidden="true">mdi-clock-outline</v-icon> Zuletzt geändert</span>
+              <time :datetime="file.updated_at">{{ new Date(file.updated_at).toLocaleDateString('de-DE') }}</time>
+            </footer>
           </template>
           <!-- Im Dokumente-Tab stehen die Archiv-Vorschläge hier statt unter der Liste. -->
           <CaseFileSuggestions v-if="showSuggestions && active === 'docs'" :file="file" kind="document" heading="Aus dem Archiv"
@@ -667,12 +699,10 @@ watch(previewId, async id => {
 const documentTotal = computed(() => file.value?.document_count ?? documents.value.length);
 const originSplit = computed(() => {
   if (!showOriginFilter.value || file.value?.documents_truncated) return '';
-  return ' · ' + origins.value[1].count + ' manuell, ' + origins.value[2].count + ' automatisch';
-});
-const peopleSummary = computed(() => {
-  const names = people.value.map(person => person.title);
-  if (!names.length) return 'Noch niemand';
-  return names.slice(0, 3).join(', ') + (names.length > 3 ? ' und ' + (names.length - 3) + ' weitere' : '');
+  return [
+    origins.value[1].count ? origins.value[1].count + ' manuell' : '',
+    origins.value[2].count ? origins.value[2].count + ' automatisch' : '',
+  ].filter(Boolean).join(' · ');
 });
 function countRules(group) {
   return (group?.rules || []).reduce((sum, rule) => sum + (rule.type === 'group' ? countRules(rule.group) : 1), 0);
@@ -842,18 +872,71 @@ nav span { font-size: .76rem; margin-left: 4px; }
 .reader :deep(.doc-overlay) { background: rgb(var(--v-theme-surface)); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .facts { display: grid; gap: 18px; padding: 24px clamp(20px, 3cqw, 36px) 32px; }
 .facts--documents { min-height: 100%; padding-block: 24px; }
-.facts h2 { font-size: .95rem; }
-.facts dl { display: grid; gap: 12px; margin: 0; }
-.facts dl div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; }
-.facts dt { color: var(--muted); font-size: .82rem; }
+.facts-title { font-size: 1.05rem; font-weight: 650; letter-spacing: -.015em; }
+.facts-metrics { margin: 0; min-width: 0; }
+.facts dt { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: .79rem; }
+.facts dt .v-icon { color: var(--ink); }
 .facts dd { margin: 0; font-size: .88rem; font-weight: 560; overflow-wrap: anywhere; }
-.facts dd small { color: var(--muted); font-weight: 450; }
-.facts > .v-btn { justify-self: start; }
+.facts-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px;
+}
+.facts-metrics > div {
+  padding: 14px; border: 1px solid var(--line); border-radius: 14px;
+  background: linear-gradient(145deg, var(--wash), transparent 90%);
+}
+.facts-metrics dd {
+  margin-top: 8px; font-size: 1rem; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.facts-metrics > div:first-child dd { font-size: 1.35rem; line-height: 1.2; }
+.facts-metrics small { display: block; margin-top: 4px; font-size: .75rem; font-weight: 450; }
+.facts-people {
+  min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 14px;
+}
+.facts-people__head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+}
+.facts-people__head h3 { display: flex; align-items: center; gap: 7px; font-size: .85rem; font-weight: 620; }
+.facts-people__head h3 span {
+  padding: 1px 6px; border-radius: 6px; color: var(--ink); background: var(--wash);
+  font-size: .72rem; font-variant-numeric: tabular-nums;
+}
+.facts-people__link {
+  display: inline-flex; align-items: center; gap: 2px; margin: -4px; padding: 4px;
+  border-radius: 6px; color: var(--ink); font-size: .77rem;
+}
+.facts-people__link:is(:hover, :focus-visible) { background: var(--wash); }
+.facts-people ul { list-style: none; margin: 10px 0 0; padding: 0; }
+.facts-people li { display: flex; align-items: center; gap: 9px; padding: 7px 0; }
+.facts-people li + li { border-top: 1px solid var(--line); }
+.facts-people .avatar { width: 28px; height: 28px; border-radius: 9px; font-size: .68rem; }
+.facts-people__name { min-width: 0; overflow-wrap: anywhere; }
+.facts-people__name strong { font-size: .84rem; font-weight: 570; }
+.facts-people__name small { display: block; font-size: .74rem; }
+.facts-people__empty { margin-top: 8px; color: var(--muted); font-size: .8rem; }
+.facts-updated {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; justify-content: space-between;
+  padding: 12px 2px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .76rem;
+}
+.facts-updated > span { display: flex; align-items: center; gap: 6px; }
+.facts-updated time { font-variant-numeric: tabular-nums; }
+.facts-automation {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px;
+}
+.facts-automation h3, .facts-related h3 { font-size: .85rem; font-weight: 620; }
+.facts-automation p {
+  display: flex; align-items: center; gap: 7px; margin-top: 4px; color: var(--muted); font-size: .78rem;
+}
+.facts-automation p::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.facts-automation .is-enabled { color: var(--ink); }
 .facts-related { display: grid; gap: 4px; }
-.facts-related h3 { margin-bottom: 4px; font-size: .82rem; font-weight: 600; color: var(--muted); }
-.facts-related button { display: grid; text-align: left; padding: 8px 10px; border-radius: 10px; font-size: .88rem; font-weight: 560; }
-.facts-related button:hover { background: rgba(var(--v-theme-on-surface), .045); }
-.facts-related small { color: var(--muted); font-size: .74rem; font-weight: 450; }
+.facts-related h3 { margin-bottom: 4px; }
+.facts-related button {
+  display: flex; align-items: center; gap: 8px; text-align: left; padding: 8px;
+  border-radius: 10px; font-size: .85rem; overflow-wrap: anywhere;
+}
+.facts-related button .v-icon { flex: none; color: var(--ink); }
+.facts-related button:is(:hover, :focus-visible) { background: var(--wash); }
 .overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(235px, 1fr); gap: 32px; }
 aside { border-left: 1px solid var(--line); padding-left: 24px; min-width: 0; }
 .description, .body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
