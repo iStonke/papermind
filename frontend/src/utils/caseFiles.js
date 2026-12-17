@@ -20,6 +20,11 @@ export function groupFiles(items, categories, { search = '', category, state, gr
   rows.sort(SORTS[sort] || SORTS.updated);
   const mode = grouped === true ? 'category' : grouped || 'none';
   if (mode === 'hierarchy') return hierarchyGroups(rows, items);
+  // Regelbasierte Dossiers zuerst, dann rein manuell gepflegte.
+  if (mode === 'automation') {
+    return [{ title: 'Automatisch', rows: rows.filter(row => row.rules_enabled) },
+      { title: 'Manuell', rows: rows.filter(row => !row.rules_enabled) }].filter(group => group.rows.length);
+  }
   if (mode !== 'category') return rows.length ? [{ title: '', rows }] : [];
   return categories.map(c => ({ title: c.title, rows: rows.filter(row => row.category === c.value) }))
     .filter(group => group.rows.length);

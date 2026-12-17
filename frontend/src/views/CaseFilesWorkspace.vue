@@ -302,7 +302,7 @@ const sorts = [{ value: 'updated', title: 'Zuletzt geändert' }, { value: 'name'
 const kinds = [{ value: 'all', title: 'Alle Dossiers' }, { value: 'auto', title: 'Mit automatischer Zuordnung' },
   { value: 'manual', title: 'Nur manuell' }];
 const groupings = [{ value: 'none', title: 'Keine' }, { value: 'category', title: 'Nach Kategorie' },
-  { value: 'hierarchy', title: 'Nach Haupt- und Unterdossiers' }];
+  { value: 'automation', title: 'Automatisch / Manuell' }, { value: 'hierarchy', title: 'Nach Haupt- und Unterdossiers' }];
 // Ansicht und Filter bleiben über Sitzungen erhalten (ohne Suchbegriff).
 const VIEW_KEY = 'pm.caseFiles.view.v1';
 const DEFAULTS = { category: null, state: 'all', grouped: 'none', sort: 'updated', kind: 'all', favorites: false };
@@ -650,7 +650,7 @@ onMounted(load);
 .list .identity { padding: 0; }
 .list .metrics { border: 0; padding: 0; }
 .list .body { display: none; }
-.compact .record { border-radius: 10px; margin-bottom: 3px; }
+.compact .record { border-radius: 10px; margin-bottom: 8px; }
 .compact .open {
   min-height: 42px; padding: 4px 84px 4px 10px; gap: 10px;
   grid-template-columns: auto minmax(0, 1fr) 90px minmax(120px, 190px) 100px;

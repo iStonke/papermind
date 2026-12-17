@@ -91,6 +91,9 @@ test('overview filters automatic, favourite and document-count views', () => {
   assert.deepEqual(groupFiles(rows, categories, { kind: 'manual' })[0].rows.map(r => r.id), ['2']);
   assert.deepEqual(groupFiles(rows, categories, { favorites: true })[0].rows.map(r => r.id), ['2']);
   assert.deepEqual(groupFiles(rows, categories, { sort: 'documents' })[0].rows.map(r => r.id), ['2', '1']);
+  assert.deepEqual(groupFiles(rows, categories, { grouped: 'automation' }).map(g => [g.title, g.rows.map(r => r.id)]),
+    [['Automatisch', ['1']], ['Manuell', ['2']]]);
+  assert.deepEqual(groupFiles(rows, categories, { grouped: 'automation', kind: 'manual' }).map(g => g.title), ['Manuell']);
   assert.equal(groupFiles(rows, categories, { grouped: 'category' })[0].title, 'Wohnen');
 });
 
