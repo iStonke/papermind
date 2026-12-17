@@ -2,14 +2,6 @@
   <div ref="detailEl" class="detail" :style="{ '--accent': file?.color || 'currentColor' }" @click.capture="clickOrigin = $event.target">
     <div class="head">
       <v-btn variant="text" size="small" prepend-icon="mdi-arrow-left" @click="emit('back')">Dossiers</v-btn>
-      <span class="head-actions">
-        <v-btn v-if="file" :icon="file.is_favorite ? 'mdi-star' : 'mdi-star-outline'" variant="text" size="small"
-          :class="{ favorite: file.is_favorite }" :aria-pressed="!!file.is_favorite"
-          :aria-label="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'"
-          :title="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'" @click="toggleFavorite" />
-        <v-btn v-if="file && categoryNames.size" variant="text" size="small" prepend-icon="mdi-pencil-outline"
-          :disabled="saving" @click="emit('edit', file)">Bearbeiten</v-btn>
-      </span>
     </div>
     <v-progress-linear v-if="loading" indeterminate color="primary" />
     <div v-if="failure" class="issue" role="alert">{{ failure }}
@@ -19,11 +11,21 @@
       <header class="hero">
         <v-icon class="watermark" :icon="file.icon" aria-hidden="true" />
         <span class="symbol"><v-icon :icon="file.icon" size="32" /></span>
-        <div>
+        <div class="hero-text">
           <small>{{ categoryNames.get(file.category) }}</small>
-          <h1 :title="file.title">{{ file.title }}</h1>
+          <div class="hero-title">
+            <h1 :title="file.title">{{ file.title }}</h1>
+            <v-btn :icon="file.is_favorite ? 'mdi-star' : 'mdi-star-outline'" variant="text" size="small" density="comfortable"
+              class="hero-star" :class="{ favorite: file.is_favorite }" :aria-pressed="!!file.is_favorite"
+              :aria-label="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'"
+              :title="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'" @click="toggleFavorite" />
+          </div>
           <small>{{ period(file) }}</small>
         </div>
+        <v-btn v-if="categoryNames.size" class="hero-edit" variant="flat" size="small" prepend-icon="mdi-pencil-outline"
+          aria-label="Dossier bearbeiten" title="Dossier bearbeiten" :disabled="saving" @click="emit('edit', file)">
+          <span class="hero-edit-label">Bearbeiten</span>
+        </v-btn>
       </header>
       <!-- Die Tab-Zeile trägt zugleich Filter und Aktionen des aktiven Tabs. -->
       <div class="tabbar">
@@ -33,6 +35,18 @@
           </button>
         </nav>
         <div v-if="tools" class="tab-actions">
+          <v-menu v-if="active === 'docs' && documents.length" location="bottom end" :offset="4">
+            <template #activator="{ props: menu }">
+              <v-btn v-bind="menu" variant="text" size="small" class="tool-filter" :prepend-icon="currentDocView.icon"
+                append-icon="mdi-chevron-down" :aria-label="'Ansicht: ' + currentDocView.title" :title="'Ansicht: ' + currentDocView.title">
+                <span class="tool-label">{{ currentDocView.title }}</span>
+              </v-btn>
+            </template>
+            <v-list density="compact" class="pm-menu" min-width="200" aria-label="Ansicht">
+              <v-list-item v-for="view in docViews" :key="view.value" :title="view.title" :prepend-icon="view.icon"
+                :active="docView === view.value" color="primary" @click="setDocView(view.value)" />
+            </v-list>
+          </v-menu>
           <v-menu v-if="tools.filter" location="bottom end" :offset="4">
             <template #activator="{ props: menu }">
               <v-btn v-bind="menu" variant="text" size="small" class="tool-filter" :class="{ filtered: tools.filter.value !== 'all' }"
@@ -176,7 +190,23 @@
             </article>
           </div>
           <template v-else>
-            <article v-for="row in active === 'docs' ? shownDocuments : notes" :key="row.id" class="row"
+            <!-- Miniaturansicht der Dokumente: große Vorschaubilder im Raster. -->
+            <div v-if="active === 'docs' && docView === 'grid' && shownDocuments.length" class="doc-grid">
+              <article v-for="row in shownDocuments" :key="row.id" class="tile"
+                :class="{ automatic: row.origin === 'rule', previewed: isPreviewed(row) }" @contextmenu="openRowMenu(row, $event)">
+                <button class="tile-open" :aria-label="'PDF öffnen – ' + docTitle(row)" @click="inspect(row)">
+                  <CaseFilePaper :id="row.document_id" />
+                  <span class="tile-text">
+                    <b :title="docTitle(row)">{{ docTitle(row) }}</b>
+                    <small><v-icon v-if="row.origin === 'rule'" size="12" class="origin-mark" aria-label="Automatisch zugeordnet"
+                      title="Automatisch über die Regeln zugeordnet">mdi-auto-fix</v-icon>{{ [dateLabel(row.document_date), row.sender].filter(Boolean).join(' · ') }}</small>
+                  </span>
+                </button>
+                <v-btn class="tile-menu" icon="mdi-dots-horizontal" variant="flat" size="x-small"
+                  :aria-label="'Aktionen für ' + docTitle(row)" @click="openRowMenu(row, $event)" />
+              </article>
+            </div>
+            <article v-for="row in active === 'docs' ? (docView === 'grid' ? [] : shownDocuments) : notes" :key="row.id" class="row"
               :class="{ automatic: row.origin === 'rule', previewed: isPreviewed(row) }" @contextmenu="row.document_id && openRowMenu(row, $event)">
               <button v-if="row.document_id" :aria-label="'PDF öffnen – ' + docTitle(row)" @click="inspect(row)">
                 <CaseFilePaper :id="row.document_id" />
@@ -351,6 +381,19 @@ const notes = computed(() => file.value.links.filter(row => row.note_id));
 const origin = ref('all');
 const showOriginFilter = computed(() => !!file.value.rules_enabled || documents.value.some(row => row.origin === 'rule'));
 const shownDocuments = computed(() => filterByOrigin(documents.value, origin.value));
+// Ansicht des Dokumente-Tabs (Liste oder Miniaturen), geräteweit gemerkt.
+const DOC_VIEW_KEY = 'pm.caseFiles.docView';
+const docViews = [{ value: 'list', title: 'Liste', icon: 'mdi-view-list-outline' },
+  { value: 'grid', title: 'Miniaturen', icon: 'mdi-view-grid-outline' }];
+const docView = ref(readDocView());
+const currentDocView = computed(() => docViews.find(view => view.value === docView.value) || docViews[0]);
+function readDocView() {
+  try { return localStorage.getItem(DOC_VIEW_KEY) === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
+}
+function setDocView(value) {
+  docView.value = value;
+  try { localStorage.setItem(DOC_VIEW_KEY, value); } catch { /* privater Modus */ }
+}
 const origins = computed(() => [
   { value: 'all', title: 'Alle', count: documents.value.length },
   { value: 'manual', title: 'Manuell', count: filterByOrigin(documents.value, 'manual').length },
@@ -750,7 +793,7 @@ async function submit() {
 .head, .bar, .hero, nav, .row, .line, .year-title { display: flex; align-items: center; gap: 12px; }
 .head { justify-content: space-between; padding: 10px 16px 0; }
 .hero { gap: 18px; }
-.hero div { min-width: 0; }
+.hero-text { flex: 1; min-width: 0; }
 .symbol, .marker { display: grid; place-items: center; color: var(--ink); background: var(--wash); flex: none; }
 .symbol { width: 62px; height: 62px; border-radius: 18px; }
 h1 { font-size: clamp(1.2rem, 3cqw, 1.65rem); line-height: 1.3; font-weight: 650; margin: 3px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -758,6 +801,26 @@ small { font-size: .8rem; color: var(--muted, rgba(var(--v-theme-on-surface), .6
 .tabbar { display: flex; flex: none; gap: 12px; padding: 0 clamp(16px, 3cqw, 40px); border-bottom: 1px solid var(--line); }
 nav { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; gap: 22px; }
 .tab-actions { display: flex; flex: none; align-items: center; gap: 4px; }
+/* Miniaturansicht im Dokumente-Tab. */
+.doc-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px;
+  max-width: 980px; padding: 16px 0 8px;
+}
+.tile { position: relative; min-width: 0; }
+.tile-open { display: grid; gap: 10px; width: 100%; padding: 8px; border-radius: 12px; text-align: left; }
+.tile-open:hover { background: rgba(var(--v-theme-on-surface), .045); }
+.tile .paper { width: 100%; border-radius: 6px; transition: transform .16s ease, box-shadow .16s ease; }
+.tile-open:hover .paper { transform: translateY(-2px); box-shadow: 0 2px 5px #16213730, 0 10px 22px #16213722; }
+.tile-text { min-width: 0; }
+.tile-text b {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: .86rem; font-weight: 600; line-height: 1.3;
+}
+.tile-text small { display: block; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: .75rem; }
+.tile-menu { position: absolute; top: 14px; right: 14px; opacity: 0; transition: opacity .12s; }
+.tile:is(:hover, :focus-within) .tile-menu { opacity: 1; }
+.tile.previewed .tile-open { background: var(--wash); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+@media (hover: none) { .tile-menu { opacity: 1; } }
 .tool-filter { color: var(--muted); }
 .tool-filter.filtered { color: rgb(var(--v-theme-primary)); }
 .tool-count { padding-left: 12px; font-size: .78rem; opacity: .65; font-variant-numeric: tabular-nums; }
@@ -843,11 +906,19 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
   border-radius: 20px; background: var(--wash);
 }
 .watermark { position: absolute; z-index: -1; right: 5%; font-size: 190px; color: var(--accent); opacity: .13; transform: rotate(-12deg); }
-.hero div { padding-right: 14%; }
+/* Stern direkt am Titel; „Bearbeiten“ rechts im Banner. */
+.hero-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.hero-title h1 { min-width: 0; }
+.hero-star { flex: none; color: var(--muted); }
+.hero-star.favorite { color: #d49a1f; }
+.hero-edit {
+  flex: none; align-self: center;
+  background: rgb(var(--v-theme-surface)) !important; color: rgb(var(--v-theme-on-surface)) !important;
+  box-shadow: 0 0 0 1px rgba(var(--v-theme-on-surface), .10);
+}
+.hero-edit:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
 .hero h1 { font-size: clamp(1.38rem, 3cqw, 2rem); letter-spacing: -.025em; }
 .hero .symbol { background: rgb(var(--v-theme-surface)); box-shadow: 0 4px 16px #13263710; }
-.head-actions { display: inline-flex; align-items: center; gap: 2px; }
-.head-actions .favorite { color: #d49a1f; }
 .origin-mark { margin-right: 5px; vertical-align: -1px; color: color-mix(in srgb, var(--accent) 70%, rgb(var(--v-theme-on-surface))); opacity: .8; }
 .filter-empty { padding: 26px 4px; color: var(--muted); font-size: .9rem; }
 .main { min-width: 0; }
@@ -863,7 +934,9 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 @keyframes reveal-detail { from { opacity: 0; transform: translateY(5px); } }
 @container (max-width: 510px) {
   .hero { padding: 14px; gap: 12px; }
-  .hero div { padding-right: 0; }
+  .hero-edit-label { display: none; }
+  .hero-edit { min-width: 0; padding: 0 8px; }
+  .hero-edit :deep(.v-btn__prepend) { margin-inline: 0; }
   .watermark { display: none; }
   .point { padding: 8px; }
   .entry .paper { float: none; margin-bottom: 6px; }

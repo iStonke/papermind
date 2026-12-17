@@ -60,11 +60,10 @@
           <article v-for="item in group.rows" :key="item.id" class="record"
             :class="{ favorite: item.is_favorite }"
             :style="{ '--accent': item.color }" @contextmenu="openMenu(item, $event)">
-            <button type="button" class="open" :data-file-id="item.id" @click="openFile(item.id)" :aria-label="item.title + ' öffnen'">
-              <span class="badge"><v-icon :icon="item.icon" :size="mode === 'compact' ? 17 : 23" />
-                <span v-if="item.rules_enabled" class="badge-auto" role="img" aria-label="Automatische Zuordnung aktiv"
-                  title="Automatische Zuordnung aktiv"><v-icon :size="mode === 'compact' ? 9 : 11">mdi-auto-fix</v-icon></span>
-              </span>
+            <button type="button" class="open" :data-file-id="item.id" @click="openFile(item.id)"
+              :aria-label="item.title + ' öffnen' + (item.rules_enabled ? ', automatische Zuordnung aktiv' : '')">
+              <span class="badge" :class="{ 'badge--auto': item.rules_enabled }"
+                :title="item.rules_enabled ? 'Automatische Zuordnung aktiv' : undefined"><v-icon :icon="item.icon" :size="mode === 'compact' ? 17 : 23" /></span>
               <span class="identity">
                 <small>{{ categoryNames.get(item.category) }}</small>
                 <strong>{{ item.title }}</strong>
@@ -115,7 +114,7 @@
         <nav class="edit-tabs" role="tablist" aria-label="Bereiche">
           <button v-for="tab in editTabs" :id="'case-edit-tab-' + tab.value" :key="tab.value" type="button" role="tab"
             :aria-selected="editTab === tab.value" :aria-controls="'case-edit-' + tab.value" @click="editTab = tab.value">
-            {{ tab.title }}<span v-if="tab.value === 'rules' && auto.enabled" class="edit-tab-state">An</span>
+            {{ tab.title }}
           </button>
         </nav>
         <div v-if="editTab === 'general'" id="case-edit-general" class="edit-panel" role="tabpanel"
@@ -583,13 +582,8 @@ onMounted(load);
   background: color-mix(in srgb, var(--accent) 13%, transparent);
   color: color-mix(in srgb, var(--accent) 80%, rgb(var(--v-theme-on-surface)));
 }
-/* Automatische Zuordnung als Abzeichen unten rechts am Symbol. */
-.badge-auto {
-  position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center;
-  width: 18px; height: 18px; border-radius: 50%;
-  color: rgb(var(--v-theme-surface)); background: color-mix(in srgb, var(--accent) 82%, rgb(var(--v-theme-on-surface)));
-  box-shadow: 0 0 0 2px rgb(var(--v-theme-surface));
-}
+/* Automatische Zuordnung: Akzent-Kontur um die Symbolkachel. */
+.badge--auto { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 72%, transparent); }
 .identity { min-width: 0; grid-column: 2 / -1; padding-right: 64px; }
 .identity small, .identity strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .identity small, .dates, .metrics { color: var(--muted); font-size: .76rem; }
@@ -640,10 +634,10 @@ onMounted(load);
 .compact .identity small { display: none; }
 .compact .identity strong { font-size: .92rem; margin: 0; }
 .compact .badge { width: 30px; height: 30px; border-radius: 9px; }
-.compact .badge-auto { width: 14px; height: 14px; right: -4px; bottom: -4px; }
 .compact .metrics { border: 0; padding: 0; }
 .compact .body { display: none; }
-.compact .record .options, .compact .record .star { top: 50%; transform: translateY(-50%); }
+.compact .record .options, .compact .record .star,
+.list .record .options, .list .record .star { top: 50%; transform: translateY(-50%); }
 .fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 6px; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 /* Kategorienamen sind länger als die Ansichtsnamen. */
@@ -662,6 +656,8 @@ fieldset button[aria-pressed=true] { box-shadow: inset 0 0 0 2px rgb(var(--v-the
   .list .open { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
   .list .dates { grid-column: 2; }
   .list .metrics { display: none; }
+  /* Kachel über Titel- und Datumszeile, damit sie vertikal mittig sitzt. */
+  .list .badge { grid-row: span 2; }
 }
 @container cases (max-width: 640px) {
   .list .open { padding-right: 40px; }
@@ -688,6 +684,8 @@ fieldset button[aria-pressed=true] { box-shadow: inset 0 0 0 2px rgb(var(--v-the
   .list .open { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
   .list .metrics { display: none; }
   .list .dates { grid-column: 2; }
+  /* Kachel über Titel- und Datumszeile, damit sie vertikal mittig sitzt. */
+  .list .badge { grid-row: span 2; }
 }
 @media (max-width: 520px) { .pair { grid-template-columns: minmax(0, 1fr); } }
 /* Der Dialog wird teleportiert: nur --v-theme-* verwenden, keine .cases-Variablen. */
@@ -701,10 +699,6 @@ fieldset button[aria-pressed=true] { box-shadow: inset 0 0 0 2px rgb(var(--v-the
 }
 .edit-tabs button:hover { color: rgb(var(--v-theme-on-surface)); }
 .edit-tabs button[aria-selected=true] { color: rgb(var(--v-theme-on-surface)); border-bottom-color: rgb(var(--v-theme-primary)); }
-.edit-tab-state {
-  padding: 0 6px; border-radius: 999px; font-size: .7rem; font-weight: 650; line-height: 1.6;
-  color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .12);
-}
 .edit-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .automation { display: grid; gap: 0; }
 .automation-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 2px 0 14px; cursor: pointer; }
