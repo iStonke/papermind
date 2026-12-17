@@ -14,7 +14,7 @@ const VIEW_VALUES = new Set([
   'tags',
   'categories',
 ]);
-const ROUTE_VALUES = new Set(['dossiers', 'wiki']);
+const ROUTE_VALUES = new Set(['case-files', 'wiki']);
 const VALUE_KINDS = new Set(['saved-search', 'tag', 'category']);
 
 function normalizeValue(value) {

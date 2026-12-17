@@ -13,6 +13,15 @@
  * komplette Icon-Set (~780 KB gzip) einbinden.
  */
 export {
+  mdiHammerWrench,
+  mdiAirplane,
+  mdiCalculatorVariantOutline,
+  mdiBankOutline,
+  mdiHeartOutline,
+  mdiScaleBalance,
+  mdiPackageVariant,
+  mdiCarOutline,
+  mdiHomeOutline,
   mdiAccount,
   mdiAccountCircleOutline,
   mdiAccountGroupOutline,
@@ -228,6 +237,7 @@ export {
   mdiShuffleVariant,
   mdiSort,
   mdiSortVariant,
+  mdiSourceBranch,
   mdiSourceMerge,
   mdiSpeedometer,
   mdiSquareEditOutline,

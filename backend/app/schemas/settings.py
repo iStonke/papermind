@@ -376,7 +376,7 @@ class UISettingsRead(BaseModel):
     sidebar_show_untagged: bool = True
     sidebar_show_no_text: bool = True
     sidebar_show_chat: bool = True
-    sidebar_show_dossiers: bool = True
+    sidebar_show_case_files: bool = True
     sidebar_show_lernraum: bool = True
     sidebar_primary_order: Literal["notes_first", "documents_first"] = "notes_first"
     sidebar_sections: list[SidebarSectionConfig] = Field(default_factory=_default_sidebar_sections)
@@ -607,7 +607,7 @@ class UISettingsPatch(BaseModel):
     sidebar_show_untagged: bool | None = None
     sidebar_show_no_text: bool | None = None
     sidebar_show_chat: bool | None = None
-    sidebar_show_dossiers: bool | None = None
+    sidebar_show_case_files: bool | None = None
     sidebar_show_lernraum: bool | None = None
     sidebar_primary_order: Literal["notes_first", "documents_first"] | None = None
     sidebar_sections: list[SidebarSectionConfig] | None = None

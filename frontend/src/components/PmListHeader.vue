@@ -27,6 +27,7 @@
     >
       <v-text-field
         ref="searchFieldRef"
+        :disabled="searchDisabled"
         :model-value="search"
         class="pm-searchbar__field"
         prepend-inner-icon="mdi-magnify"
@@ -74,7 +75,7 @@
       </template>
     </div>
 
-    <div v-if="$slots.actions || viewModes.length || createLabel" class="pm-list-header__actions">
+    <div v-if="$slots.actions || $slots.create || viewModes.length || createLabel" class="pm-list-header__actions">
       <slot name="actions" />
       <PmViewModeMenu
         v-if="viewModes.length > 1"
@@ -82,18 +83,20 @@
         :model-value="viewMode"
         @update:model-value="emit('update:viewMode', $event)"
       />
-      <v-btn
-        v-if="createLabel"
-        class="list-header-btn pm-header-icon-btn"
-        color="primary"
-        variant="tonal"
-        icon
-        :aria-label="createLabel"
-        :title="createLabel"
-        @click="emit('create')"
-      >
-        <v-icon size="20">mdi-plus</v-icon>
-      </v-btn>
+      <slot name="create">
+        <v-btn
+          v-if="createLabel"
+          class="list-header-btn pm-header-icon-btn"
+          color="primary"
+          variant="tonal"
+          icon
+          :aria-label="createLabel"
+          :title="createLabel"
+          @click="emit('create')"
+        >
+          <v-icon size="20">mdi-plus</v-icon>
+        </v-btn>
+      </slot>
     </div>
   </header>
 </template>
@@ -106,6 +109,7 @@ const props = defineProps({
   title: { type: String, required: true },
   subtitle: { type: String, default: '' },
   search: { type: String, default: '' },
+  searchDisabled: Boolean,
   searchPlaceholder: { type: String, default: 'Suchen …' },
   searchLabel: { type: String, default: 'Liste durchsuchen' },
   /** Optionaler Bereichsfilter der Suche: [{ value, label, icon }]; erster Eintrag = ungefiltert. */

@@ -59,7 +59,7 @@ class SettingsValidationTest(unittest.TestCase):
                     "previewDrawerGradientEnabled": False,
                     "drawerRememberState": True,
                     "tagDrawerRememberState": False,
-                    "sidebar_show_dossiers": False,
+                    "sidebar_show_case_files": False,
                     "sidebar_show_lernraum": False,
                     "dashboard_show_import_action": False,
                     "dashboard_show_note_action": False,
@@ -70,7 +70,7 @@ class SettingsValidationTest(unittest.TestCase):
         self.assertIs(payload.ui.previewDrawerGradientEnabled, False)
         self.assertIs(payload.ui.drawerRememberState, True)
         self.assertIs(payload.ui.tagDrawerRememberState, False)
-        self.assertIs(payload.ui.sidebar_show_dossiers, False)
+        self.assertIs(payload.ui.sidebar_show_case_files, False)
         self.assertIs(payload.ui.sidebar_show_lernraum, False)
         self.assertIs(payload.ui.dashboard_show_import_action, False)
         self.assertIs(payload.ui.dashboard_show_note_action, False)
@@ -81,7 +81,7 @@ class SettingsValidationTest(unittest.TestCase):
         self.assertIs(payload.ui.previewDrawerGradientEnabled, True)
         self.assertIs(payload.ui.drawerRememberState, True)
         self.assertIs(payload.ui.tagDrawerRememberState, True)
-        self.assertIs(payload.ui.sidebar_show_dossiers, True)
+        self.assertIs(payload.ui.sidebar_show_case_files, True)
         self.assertIs(payload.ui.sidebar_show_lernraum, True)
         self.assertIs(payload.ui.dashboard_show_import_action, True)
         self.assertIs(payload.ui.dashboard_show_note_action, True)

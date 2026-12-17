@@ -16,6 +16,7 @@ test("createEmptyCounts includes library counters", () => {
 test("normalizeCounts preserves favorites and trash counts", () => {
   const normalized = normalizeCounts({
     all_documents: 7,
+    case_files_total: 3,
     favorites_count: 3,
     trash_count: 2,
     pending_import_inbox_count: 4,
@@ -23,6 +24,7 @@ test("normalizeCounts preserves favorites and trash counts", () => {
   });
 
   assert.equal(normalized.all_documents, 7);
+  assert.equal(normalized.case_files_total, 3);
   assert.equal(normalized.favorites_count, 3);
   assert.equal(normalized.trash_count, 2);
   assert.equal(normalized.pending_import_inbox_count, 4);

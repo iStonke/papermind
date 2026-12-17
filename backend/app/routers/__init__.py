@@ -6,7 +6,6 @@ from app.routers.categories import router as categories_router
 from app.routers.correspondents import router as correspondents_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.document_types import router as document_types_router
-from app.routers.dossiers import router as dossiers_router
 from app.routers.direct_upload import router as direct_upload_router
 from app.routers.documents import router as documents_router
 from app.routers.health import router as health_router
@@ -43,7 +42,6 @@ __all__ = [
     "correspondents_router",
     "dashboard_router",
     "document_types_router",
-    "dossiers_router",
     "jobs_router",
     "learn_router",
     "note_learn_highlights_router",

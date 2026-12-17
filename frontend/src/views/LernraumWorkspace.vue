@@ -2973,7 +2973,7 @@ onBeforeUnmount(() => {
 .lernraum-panel .lr-modetab:hover:not([disabled]) { color: var(--pm-text); }
 .lernraum-panel .lr-modetab--on { background: var(--pm-bg); color: var(--pm-text); font-weight: 620; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .lernraum-panel .lr-modetab[disabled] { opacity: .4; cursor: default; }
-/* Leuchttisch-Karten */
+/* Lernraum-Karten */
 .lernraum-panel .lr-lt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
 .lernraum-panel .lr-lt-card { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; min-height: 150px; border: 1px solid var(--pm-border); border-radius: 14px; background: var(--pm-surface-card); text-align: left; color: var(--pm-text); font-family: var(--pm-font-sans); cursor: pointer; }
 .lernraum-panel .lr-lt-card:hover { border-color: var(--pm-accent); box-shadow: 0 2px 10px rgba(0,0,0,.05); }

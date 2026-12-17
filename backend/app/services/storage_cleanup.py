@@ -48,7 +48,7 @@ def run_user_cleanup(db, path: Path) -> bool:
         remove(key)
     for document_id in payload["document_ids"]:
         remove(str(uuid.UUID(document_id)))
-    for relative in (f"avatars/{owner}.webp", f"note-images/{owner}", f"dossier-images/{owner}"):
+    for relative in (f"avatars/{owner}.webp", f"note-images/{owner}"):
         remove(relative)
     sources = {str(uuid.UUID(value)) for value in payload["source_ids"]}
     staging = root / "import_staging"

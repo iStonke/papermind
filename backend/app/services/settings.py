@@ -34,7 +34,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "sidebar_show_recent": True,
         "sidebar_show_untagged": True,
         "sidebar_show_chat": True,
-        "sidebar_show_dossiers": True,
+        "sidebar_show_case_files": True,
         "sidebar_show_lernraum": True,
         "sidebar_primary_order": "notes_first",
         "sidebar_sections": [

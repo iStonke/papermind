@@ -28,15 +28,14 @@
       </div>
 
       <SidebarItem
-        v-if="showDossiers"
-        item-class="sidebar-item--primary sidebar-item--plain-label sidebar-item--dossiers"
-        :active="dossiersActive"
-        @click="openDossiers()"
+        v-if="showCaseFiles"
+        item-class="sidebar-item--primary sidebar-item--plain-label"
+        :active="caseFilesActive"
+        :count="sidebarCounts.case_files_total"
+        @click="openCaseFiles()"
       >
-        <template #icon>
-          <v-icon size="18">mdi-table-furniture</v-icon>
-        </template>
-        Leuchttische
+        <template #icon><v-icon size="18">mdi-folder-clock-outline</v-icon></template>
+        Dossiers
       </SidebarItem>
 
       <SidebarItem
@@ -565,7 +564,6 @@ import { useSidebarStore } from '../stores/sidebar.js';
 import { useTagStore } from '../stores/tags.js';
 import { useCategoryStore } from '../stores/categories.js';
 import { useSettingsStore } from '../stores/settings.js';
-import { useDossierStore } from '../stores/dossiers.js';
 import { normalizeSidebarSections } from '../utils/settingsApi.js';
 import { useNotesStore } from '../stores/notes.js';
 import { useLearnStore } from '../stores/learn.js';
@@ -590,8 +588,6 @@ const props = defineProps({
 const emit = defineEmits([
   'select-view',
   'open-chat',
-  'open-dossiers',
-  'create-dossier',
   'open-saved-search',
   'create-folder',
   'edit-folder',
@@ -609,23 +605,21 @@ const categoryStore = useCategoryStore();
 const settingsStore = useSettingsStore();
 const correspondentStore = useCorrespondentStore();
 const correspondentsSidebarCount = computed(() => correspondentStore.correspondents.length);
-const dossierStore  = useDossierStore();
 const learnStore    = useLearnStore();
 
 const { sidebarCounts, savedSearches } = storeToRefs(sidebarStore);
 const { tags }                         = storeToRefs(tagStore);
 const { categories }                   = storeToRefs(categoryStore);
-const { dossiers }                     = storeToRefs(dossierStore);
 const { openMarkers }                  = storeToRefs(learnStore);
 
-// ── Leuchttische: Hauptnavigation ─────────────────────────────────────────
-const showDossiers = computed(() => settingsStore.settings.ui.sidebar_show_dossiers !== false);
+const showCaseFiles = computed(() => settingsStore.settings.ui.sidebar_show_case_files !== false);
+const caseFilesActive = computed(() => route.name === 'case-files');
+function openCaseFiles() { router.push({ name: 'case-files' }); }
 // Rubrik „Arbeitsbereiche" nur zeigen, wenn mindestens ein Bereich eingeblendet ist.
 const hasWorkspaceEntries = computed(() => {
   const ui = settingsStore.settings.ui;
-  return showDossiers.value || ui.sidebar_show_chat !== false || ui.sidebar_show_lernraum !== false;
+  return showCaseFiles.value || ui.sidebar_show_chat !== false || ui.sidebar_show_lernraum !== false;
 });
-function openDossiers() { emit('open-dossiers'); }
 
 // Lernraum ist ein eigener Bereich mit eigener Route – anders als die
 // Bibliotheks-Ansichten (select-view) navigiert die Leiste hier direkt.
@@ -643,9 +637,6 @@ onMounted(() => {
   window.addEventListener('papermind:note-content-saved', refreshOpenLearningMarkers);
   refreshOpenLearningMarkers();
   void categoryStore.ensureLoaded();
-  if (showDossiers.value && !dossiers.value.length) {
-    void dossierStore.fetchList({ includeArchived: true }).catch(() => {});
-  }
 });
 
 onBeforeUnmount(() => {
@@ -862,9 +853,9 @@ const flyoutRows = computed(() => {
   switch (railFlyoutSection.value) {
     case 'arbeitsbereiche': {
       const rows = [];
-      if (showDossiers.value) rows.push({
-        id: 'dossiers', icon: 'mdi-table-furniture', label: 'Leuchttische',
-        count: null, active: props.dossiersActive, run: () => openDossiers(),
+      if (showCaseFiles.value) rows.push({
+        id: 'case-files', icon: 'mdi-folder-clock-outline', label: 'Dossiers',
+        count: sidebarCounts.value.case_files_total, active: caseFilesActive.value, run: openCaseFiles,
       });
       if (ui.sidebar_show_chat !== false) rows.push({
         id: 'chat', icon: 'mdi-brain', label: 'Wissen',

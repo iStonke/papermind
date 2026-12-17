@@ -6,8 +6,8 @@
     :persistent="persistent"
     :scrollable="scrollable"
     :scrim="scrim"
-    :content-class="contentClass"
-    transition="pm-dialog"
+    :content-class="[contentClass, { 'pm-side-panel': sidePanel }]"
+    :transition="sidePanel ? 'pm-slide-right' : 'pm-dialog'"
     @update:model-value="onModelUpdate"
   >
     <v-card :class="['pm-dialog', `pm-dialog--${variant}`, cardClass]">
@@ -122,6 +122,7 @@ const props = defineProps({
   guardClose: { type: Boolean, default: false },
   scrollable: { type: Boolean, default: false },
   scrim: { type: [Boolean, String], default: true },
+  sidePanel: Boolean,
   contentClass: { type: [String, Array, Object], default: '' },
   cardClass: { type: [String, Array, Object], default: '' },
   headerClass: { type: [String, Array, Object], default: '' },
@@ -465,5 +466,37 @@ onBeforeUnmount(() => {
   .pm-dialog__btn {
     width: 100%;
   }
+}
+</style>
+
+<style>
+.v-dialog > .v-overlay__content.pm-side-panel {
+  inset: 0 0 0 auto;
+  margin: 0;
+  height: 100%;
+  max-height: 100%;
+  max-width: 100%;
+}
+.v-dialog > .v-overlay__content.pm-side-panel > .v-card.pm-dialog {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border-radius: var(--pm-window-radius, 24px) 0 0 var(--pm-window-radius, 24px);
+  overflow: hidden;
+}
+.pm-side-panel .pm-dialog__content-wrap {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
+}
+.pm-side-panel .pm-dialog__header,
+.pm-side-panel .pm-dialog__footer { flex: none; }
+.pm-slide-right-enter-active { transition: transform 250ms cubic-bezier(.2,.8,.25,1); }
+.pm-slide-right-leave-active { transition: transform 190ms ease-in; }
+.pm-slide-right-enter-from, .pm-slide-right-leave-to { transform: translateX(100%); }
+.pm-no-animations .pm-side-panel { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .pm-side-panel { transition: none !important; }
 }
 </style>

@@ -291,7 +291,7 @@ def test_deleted_account_media_and_running_audio_cannot_be_republished(owner, tm
     job = audio.create(owner_id=owner, note_id=uuid.uuid4(), note_title='Private', text='Private text', voice='standard')
     audio.claim_next('test-worker')
     other_owner = uuid.uuid4()
-    artifacts = [f'avatars/{owner}.webp', f'note-images/{owner}/note/image.png', f'dossier-images/{owner}/image.png']
+    artifacts = [f'avatars/{owner}.webp', f'note-images/{owner}/note/image.png']
     for key in artifacts + [f'note-images/{other_owner}/safe.png']:
         path = tmp_path / key; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b'test')
     source_id = uuid.uuid4(); staging = tmp_path / 'import_staging'; staging.mkdir()

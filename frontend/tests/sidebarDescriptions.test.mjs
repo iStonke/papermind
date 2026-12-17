@@ -29,7 +29,7 @@ test('sidebar setting sublines describe their areas instead of repeating visibil
 test('sidebar settings mirror the navigation icons beside their entries', () => {
   for (const icon of [
     'mdi-view-dashboard-outline',
-    'mdi-table-furniture',
+    'mdi-folder-clock-outline',
     'mdi-brain',
     'mdi-tray-arrow-down',
     'mdi-tag-off-outline',

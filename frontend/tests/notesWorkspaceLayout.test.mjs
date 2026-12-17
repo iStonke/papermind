@@ -19,10 +19,6 @@ const activityIndicatorSource = await readFile(
   new URL('../src/components/ActivityIndicator.vue', import.meta.url),
   'utf8',
 );
-const dossierWorkspaceSource = await readFile(
-  new URL('../src/views/DossierWorkspace.vue', import.meta.url),
-  'utf8',
-);
 const notesDevHarnessSource = await readFile(
   new URL('../src/views/NotesDevHarness.vue', import.meta.url),
   'utf8',
@@ -332,7 +328,6 @@ test('new notes put the caret directly into the writable editor body', () => {
   assert.match(workspaceSource, /revealNewNote\(await notesStore\.createFromTemplate\(templateId\), 'end'\)/);
   assert.match(notesStoreSource, /pendingOpenCursorPosition/);
   assert.match(documentsWorkspaceSource, /openLinkedNoteInWorkspace\(note\.id, \{ cursorPosition: 'end' \}\)/);
-  assert.match(dossierWorkspaceSource, /openDossierNoteInWorkspace\(note\.id, \{ cursorPosition: 'end' \}\)/);
   assert.match(notesManageGridSource, /emit\('open-note', note\.id, \{ cursorPosition: 'end' \}\)/);
   assert.match(notesDevHarnessSource, /focusBody\?\.\('start'\)/);
   assert.match(workspaceEditorSource, /pendingEditorFocusRequest = \{[\s\S]*?noteId: props\.noteId,[\s\S]*?position: normalizedPosition/);

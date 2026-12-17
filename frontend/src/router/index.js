@@ -48,13 +48,8 @@ const routes = [
         component: DocumentsView,
       },
       {
-        path: 'tische',
-        name: 'dossiers',
-        component: DocumentsView,
-      },
-      {
-        path: 'tische/:dossierId',
-        name: 'dossier-board',
+        path: 'dossiers/:fileId?',
+        name: 'case-files',
         component: DocumentsView,
       },
       {
@@ -62,22 +57,13 @@ const routes = [
         name: 'wiki',
         component: DocumentsView,
       },
-      // Lernraum – dritter Bereich. Läuft wie „wissen"/„tische" in der
+      // Lernraum – dritter Bereich. Läuft wie „wissen" in der
       // gemeinsamen DocumentsWorkspace-Shell (echte Seitenleiste bleibt stehen);
       // DocumentsWorkspace rendert die Lernraum-Fläche anhand route.name.
       {
         path: 'lernen',
         name: 'lernraum',
         component: DocumentsView,
-      },
-      // Alt-Pfade (vor der „Leuchttisch"-Umbenennung) umleiten – Query bleibt erhalten.
-      {
-        path: 'akten',
-        redirect: (to) => ({ name: 'dossiers', query: to.query }),
-      },
-      {
-        path: 'akten/:dossierId',
-        redirect: (to) => ({ name: 'dossier-board', params: { dossierId: to.params.dossierId }, query: to.query }),
       },
     ],
   },

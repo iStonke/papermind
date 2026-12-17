@@ -9,7 +9,7 @@ import {
   buildNotesPreferencesPatch,
   buildDashboardQuickActionsPatch,
   buildSidebarMaxFoldersPatch,
-  buildSidebarShowDossiersPatch,
+  buildSidebarShowCaseFilesPatch,
   buildSidebarShowLernraumPatch,
   buildSortOrderPatch,
   buildThemeModePatch,
@@ -69,9 +69,9 @@ test("buildAutoOpenImportInboxPatch returns expected payload", () => {
   });
 });
 
-test("buildSidebarShowDossiersPatch returns expected payload", () => {
-  assert.deepEqual(buildSidebarShowDossiersPatch(false), {
-    ui: { sidebar_show_dossiers: false },
+test("buildSidebarShowCaseFilesPatch returns expected payload", () => {
+  assert.deepEqual(buildSidebarShowCaseFilesPatch(false), {
+    ui: { sidebar_show_case_files: false },
   });
 });
 

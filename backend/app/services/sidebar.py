@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, case, exists, func, literal, or_, select, true, union_all
+from sqlalchemy import and_, case, exists, func, literal, or_, select, text, true, union_all
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
@@ -295,7 +295,14 @@ class SidebarService:
             # Keep legacy key for older clients while new clients use smart_folders.
             saved_search_counts = dict(smart_folder_counts)
 
+        case_files_total = 0
+        if self.owner_id is not None and self.db.scalar(text("SELECT to_regclass('public.case_files')")):
+            case_files_total = self.db.scalar(
+                text("SELECT count(*) FROM case_files WHERE owner_id=:owner"), {"owner": self.owner_id}
+            )
+
         return SidebarCountsResponse(
+            case_files_total=case_files_total,
             all_documents=all_documents,
             untagged=untagged_count,
             unread_total=unread_total,

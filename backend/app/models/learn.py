@@ -94,7 +94,7 @@ class LearnSheet(Base):
 
     Pro Sitzung oder themenübergreifend. Enthält später die Artefakte als
     Referenzen; hier lebt die reine Lern-Struktur (Reihenfolge/Gruppierung im
-    ``structure``-JSON) plus Status und Favorit für die Leuchttisch-Ansicht.
+    ``structure``-JSON) plus Status und Favorit für die Lernraum-Ansicht.
     Siehe Datenmodell §3.8.
     """
 

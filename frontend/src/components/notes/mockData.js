@@ -1,6 +1,6 @@
 /*
  * Mock-Datenquelle für M1. Ersetzt in M2/M4/M5 durch echte Stores/APIs
- * (documents, correspondents, dossiers, KI-Chat). Bewusst hier gebündelt,
+ * (documents, correspondents, KI-Chat). Bewusst hier gebündelt,
  * damit die Nodes gegen eine stabile, realistische Oberfläche gebaut werden
  * können, bevor Backend/Reader/Chat angebunden sind.
  */
@@ -47,21 +47,15 @@ export const MOCK_CORRESPONDENTS = [
   { id: 'cor-4', name: 'Dr. Petra Lindqvist', kind: 'person' },
 ];
 
-export const MOCK_DOSSIERS = [
-  { id: 'dos-1', title: 'Objekt Ahornweg' },
-  { id: 'dos-2', title: 'Steuer 2024' },
-];
-
-/** Verwei­sbare Ziele für [[…]] und /verweis — Dokumente, Personen, Dossiers. */
+/** Verwei­sbare Ziele für [[…]] und /verweis — Dokumente, Personen. */
 export function mockLinkTargets() {
   return [
     ...MOCK_DOCUMENTS.map(d => ({ id: d.id, label: d.title, type: 'document', hint: d.correspondent })),
     ...MOCK_CORRESPONDENTS.map(c => ({ id: c.id, label: c.name, type: 'correspondent', hint: c.kind === 'person' ? 'Person' : 'Organisation' })),
-    ...MOCK_DOSSIERS.map(d => ({ id: d.id, label: d.title, type: 'dossier', hint: 'Dossier' })),
   ];
 }
 
-const TYPE_GLYPH = { document: '▢', correspondent: '◐', dossier: '▤', note: '✎' };
+const TYPE_GLYPH = { document: '▢', correspondent: '◐', note: '✎' };
 export function targetGlyph(type) { return TYPE_GLYPH[type] || '↗'; }
 
 /**

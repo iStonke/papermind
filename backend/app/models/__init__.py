@@ -9,7 +9,6 @@ from app.models.document_chunk import DocumentChunk
 from app.models.document_file import DocumentFile
 from app.models.document_wiki_entry import DocumentWikiEntry
 from app.models.document_retention import DocumentRetention
-from app.models.dossier import Dossier, DossierGroup, DossierItem, DossierProperty
 from app.models.global_setting import GlobalSetting
 from app.models.import_inbox import ImportInboxItem
 from app.models.job import Job
@@ -57,10 +56,6 @@ __all__ = [
     "DocumentFile",
     "DocumentWikiEntry",
     "DocumentRetention",
-    "Dossier",
-    "DossierGroup",
-    "DossierItem",
-    "DossierProperty",
     "Tag",
     "Job",
     "LearnCard",

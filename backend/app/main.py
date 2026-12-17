@@ -24,7 +24,6 @@ from app.routers import (
     correspondents_router,
     dashboard_router,
     document_types_router,
-    dossiers_router,
     documents_router,
     health_router,
     import_router,
@@ -46,6 +45,7 @@ from app.routers import (
     users_router,
     wiki_router,
 )
+from app.routers.case_files import router as case_files_router
 from app.routers.note_pins import router as note_pins_router
 from app.services.users import UserService
 from app.services.settings import SettingsService
@@ -184,7 +184,7 @@ app.include_router(annotations_router)
 app.include_router(categories_router)
 app.include_router(correspondents_router)
 app.include_router(document_types_router)
-app.include_router(dossiers_router)
+app.include_router(case_files_router)
 app.include_router(jobs_router)
 app.include_router(note_pins_router)
 app.include_router(notes_router)

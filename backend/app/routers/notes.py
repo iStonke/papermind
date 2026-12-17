@@ -145,7 +145,6 @@ def list_notes(
     offset: int = Query(default=0, ge=0),
     in_trash: bool = Query(default=False, description="Show notes in trash"),
     document_id: uuid.UUID | None = Query(default=None, description="Only notes linked to this document"),
-    dossier_id: uuid.UUID | None = Query(default=None, description="Only notes referencing this dossier"),
     tag_id: uuid.UUID | None = Query(default=None, description="Only notes carrying this tag"),
     collection_id: uuid.UUID | None = Query(
         default=None, description="Only notes in this collection (ignored for templates)"
@@ -161,7 +160,6 @@ def list_notes(
     items = NoteService(db, user.id).list_notes(
             in_trash=in_trash,
             document_id=document_id,
-            dossier_id=dossier_id,
             tag_id=tag_id,
             collection_id=collection_id,
             notebook_id=notebook_id,

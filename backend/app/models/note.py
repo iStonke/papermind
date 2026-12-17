@@ -138,7 +138,7 @@ class NoteLink(Base):
     note_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("note.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    target_type: Mapped[str] = mapped_column(String(16), nullable=False)  # document|correspondent|dossier|note
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)  # document|correspondent|note
     target_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

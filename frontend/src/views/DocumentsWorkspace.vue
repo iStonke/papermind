@@ -194,7 +194,7 @@
           'workspace--tag': activeView === 'tag',
           'workspace--correspondents': activeView === 'correspondents',
           'workspace--document-types': isCategoryView,
-          'workspace--dossiers': isDossierRoute,
+          'workspace--dossiers': isCaseFilesRoute,
           'workspace--wiki': isWikiRoute,
           'workspace--lernraum': isLernraumRoute,
           'workspace--sidebar-transitioning': sidebarRailTransitioning,
@@ -205,8 +205,8 @@
         <AppSidebar
           ref="appSidebarRef"
           :collapsed="sidebarContentCollapsed"
-          :chat-active="!isDossierRoute && !isLernraumRoute && (isChatView || isWikiRoute)"
-          :dossiers-active="isDossierRoute"
+          :chat-active="!isCaseFilesRoute && !isLernraumRoute && (isChatView || isWikiRoute)"
+          :dossiers-active="isCaseFilesRoute"
           :active-view="activeView"
           :active-note-view="activeNoteView"
           :all-documents-pulse-key="allDocumentsPulseKey"
@@ -217,8 +217,6 @@
           :is-category-view="isCategoryView"
           @select-view="handleSidebarViewSelect"
           @open-chat="handleSidebarOpenAiView"
-          @open-dossiers="openDossiersFromSidebar"
-          @create-dossier="createDossierFromShell"
           @open-saved-search="handleSidebarSavedSearch"
           @create-folder="openCreateSavedSearchDialog"
           @edit-folder="openEditSavedSearchDialog"
@@ -353,11 +351,8 @@
           </template>
         </AppSidebar>
 
-        <DossierWorkspace
-          v-if="isDossierRoute"
-          class="panel panel-dossiers"
-          embedded
-        />
+        <CaseFilesWorkspace v-if="isCaseFilesRoute" class="panel panel-dossiers"
+          @open-note="leaveDossierRoute(); openLinkedNoteInWorkspace($event)" />
 
         <WikiWorkspace
           v-if="isWikiRoute"
@@ -368,7 +363,7 @@
         <LernraumWorkspace v-if="isLernraumRoute" class="panel panel-lernraum" />
 
         <DashboardView
-          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && activeView === 'dashboard'"
+          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && activeView === 'dashboard'"
           class="panel panel-dashboard"
           @import-document="openImport"
           @create-note="createNoteFromCommandPalette"
@@ -382,7 +377,7 @@
         />
 
         <GlobalSearchResults
-          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && activeView === 'search'"
+          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && activeView === 'search'"
           :query="globalSearchText"
           :tags="tags"
           :categories="categories"
@@ -393,7 +388,7 @@
         />
 
         <section
-          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && activeView === 'search' && !isSearchDocumentPreview"
+          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && activeView === 'search' && !isSearchDocumentPreview"
           class="panel panel-right global-search-preview"
           aria-label="Suchtreffer-Vorschau"
         >
@@ -423,12 +418,12 @@
         </section>
 
         <ThoughtsWorkspace
-          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && activeView === 'notes' && activeNoteView === 'thoughts'"
+          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && activeView === 'notes' && activeNoteView === 'thoughts'"
           class="panel panel-notes"
           @open-note="openLinkedNoteInWorkspace"
         />
         <NotesWorkspace
-          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && activeView === 'notes' && activeNoteView !== 'thoughts'"
+          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && activeView === 'notes' && activeNoteView !== 'thoughts'"
           class="panel panel-notes"
           :view-mode="activeNoteView"
           v-model:search-query="noteListSearchText"
@@ -437,7 +432,7 @@
         />
 
         <CorrespondentsWorkspace
-          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && activeView === 'correspondents'"
+          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && activeView === 'correspondents'"
           v-model:selected-id="activeCorrespondentProfileId"
           class="panel panel-correspondents"
           @show-documents="showCorrespondentDocuments"
@@ -446,7 +441,7 @@
         />
 
         <DocumentTypesWorkspace
-          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && isCategoryView"
+          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && isCategoryView"
           v-model:selected-id="activeDocumentTypeId"
           :editor="documentTypeEditor"
           :assign-documents="assignReviewedDocumentTypes"
@@ -464,7 +459,7 @@
         />
 
         <TagResultsView
-          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && activeView === 'tag'"
+          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && activeView === 'tag'"
           class="panel panel-tag"
           :tag-id="tagViewTagId"
           :tag-name="tagViewTagName"
@@ -473,7 +468,7 @@
         />
 
         <section
-          v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && !FULL_WIDTH_VIEWS.has(activeView)"
+          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && !FULL_WIDTH_VIEWS.has(activeView)"
           class="panel panel-middle"
           :class="{ 'panel-middle--tag-filter-open': isListFilterDrawerOpen }"
           :style="listFilterDrawerOffsetStyle"
@@ -1100,7 +1095,7 @@
 
         <!-- Auch Dokumenttreffer der globalen Suche nutzen dieses Panel, damit
              Vorschau und Detailschublade identisch zur Dokumentliste sind. -->
-        <section v-if="!isDossierRoute && !isWikiRoute && !isLernraumRoute && (!FULL_WIDTH_VIEWS.has(activeView) || isSearchDocumentPreview)" class="panel panel-right">
+        <section v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && (!FULL_WIDTH_VIEWS.has(activeView) || isSearchDocumentPreview)" class="panel panel-right">
           <div class="document-preview-resizer" role="separator" tabindex="0"
             aria-label="Breite der Dokumentvorschau" aria-orientation="vertical"
             :aria-valuenow="documentPreviewWidth" :aria-valuemin="39" :aria-valuemax="47"
@@ -1593,7 +1588,7 @@ const SmartFolderEditor = defineAsyncComponent(() => import('../components/Smart
 const DashboardView = defineAsyncComponent(() => import('./DashboardView.vue'));
 const CorrespondentsWorkspace = defineAsyncComponent(() => import('./CorrespondentsWorkspace.vue'));
 const DocumentTypesWorkspace = defineAsyncComponent(() => import('./DocumentTypesWorkspace.vue'));
-const DossierWorkspace = defineAsyncComponent(() => import('./DossierWorkspace.vue'));
+const CaseFilesWorkspace = defineAsyncComponent(() => import('./CaseFilesWorkspace.vue'));
 const WikiWorkspace = defineAsyncComponent(() => import('./WikiWorkspace.vue'));
 const LernraumWorkspace = defineAsyncComponent(() => import('./LernraumWorkspace.vue'));
 const ThoughtsWorkspace = defineAsyncComponent(() => import('./ThoughtsWorkspace.vue'));
@@ -1610,9 +1605,6 @@ import { useTagStore } from '../stores/tags';
 import { useCategoryStore } from '../stores/categories';
 import { useCorrespondentStore } from '../stores/correspondents';
 import { useSidebarStore } from '../stores/sidebar';
-import { useDossierStore } from '../stores/dossiers';
-import { DEFAULT_DOSSIER_TITLE } from '../utils/dossierDraft.js';
-import { requestDossierSidebarEntryAnimation } from '../utils/dossierEntryAnimation.js';
 import { useImportStagingStore } from '../stores/importStaging';
 import { useAnnotationStore } from '../stores/annotations';
 import {
@@ -1926,17 +1918,6 @@ const categoryStore = useCategoryStore();
 const documentTypeEditor = useDocumentTypeEditor(onDocumentTypeRenamed);
 const correspondentStore = useCorrespondentStore();
 const sidebarStore = useSidebarStore();
-const dossierStore = useDossierStore();
-const dossierQuickColors = ['#3b8f83', '#3976a8', '#7963a7', '#ae6a43', '#9b4d64', '#65736f'];
-async function createDossierFromShell() {
-  try {
-    const color = dossierQuickColors[Math.floor(Math.random() * dossierQuickColors.length)];
-    const created = await dossierStore.add({ title: DEFAULT_DOSSIER_TITLE, state: 'active', color });
-    router.push({ name: 'dossier-board', params: { dossierId: created.id }, query: { draft: '1' } });
-  } catch (error) {
-    notifyError(error, 'Leuchttisch konnte nicht angelegt werden.');
-  }
-}
 const importStagingStore = useImportStagingStore();
 const annotationStore = useAnnotationStore();
 
@@ -2066,13 +2047,9 @@ async function onReorderPages(order) {
 // ── Lesemodus (Vollbild-Reader) ──────────────────────────────────────────────
 const route = useRoute();
 const router = useRouter();
-const isDossierRoute = computed(() => route.name === 'dossiers' || route.name === 'dossier-board');
+const isCaseFilesRoute = computed(() => route.name === 'case-files');
 const isWikiRoute = computed(() => route.name === 'wiki');
 const isLernraumRoute = computed(() => route.name === 'lernraum');
-function openDossiersFromSidebar(status) {
-  if (route.name !== 'dossiers') requestDossierSidebarEntryAnimation();
-  router.push({ name: 'dossiers', query: status && status !== 'all' ? { status } : {} });
-}
 async function setAiWorkspaceMode(mode) {
   if (mode === 'knowledge') {
     if (settingsStore.settings.wiki?.enabled === false || route.name === 'wiki') return;
@@ -2100,7 +2077,6 @@ function handleNoteNavigate(event) {
   const id = String(detail.id);
   if (detail.type === 'document') void openDocumentFromWiki(id, { page: detail.page });
   else if (detail.type === 'correspondent') applyCorrespondentFilter(id);
-  else if (detail.type === 'dossier') router.push({ name: 'dossier-board', params: { dossierId: id } });
   else if (detail.type === 'note') openLinkedNoteInWorkspace(id);
 }
 onMounted(() => window.addEventListener('pm-note:navigate', handleNoteNavigate));
@@ -3589,7 +3565,7 @@ const isNoTextView    = computed(() => activeView.value === 'no_text');
 const isTrashView     = computed(() => activeView.value === 'trash');
 
 const currentSidebarSelection = computed(() => {
-  if (isDossierRoute.value) return { kind: 'route', value: 'dossiers' };
+  if (isCaseFilesRoute.value) return { kind: 'route', value: 'case-files' };
   if (isWikiRoute.value) return { kind: 'route', value: 'wiki' };
   if (isLernraumRoute.value) return { kind: 'route', value: 'lernraum' };
   if (activeView.value === 'all' && activeSavedSearchId.value) {
@@ -5305,7 +5281,7 @@ function openAiView() {
 }
 
 function leaveDossierRoute() {
-  if (isDossierRoute.value || isWikiRoute.value || isLernraumRoute.value) {
+  if (isCaseFilesRoute.value || isWikiRoute.value || isLernraumRoute.value) {
     void router.push({ name: 'documents' });
   }
 }
@@ -5385,8 +5361,8 @@ async function restoreSidebarSelection(selection) {
   if (!selection) return false;
 
   if (selection.kind === 'route') {
-    if (selection.value === 'dossiers' && settingsStore.settings.ui.sidebar_show_dossiers !== false) {
-      await router.replace({ name: 'dossiers' });
+    if (selection.value === 'case-files' && settingsStore.settings.ui.sidebar_show_case_files !== false) {
+      await router.replace({ name: 'case-files' });
       return true;
     }
     if (selection.value === 'wiki' && settingsStore.settings.ui.sidebar_show_chat !== false) {
@@ -8264,7 +8240,6 @@ async function openDocumentFromDashboard(documentId, options = {}) {
   await fetchDocuments(documentId, { allowPreferredOutsideList: true });
 }
 
-/** Dokument aus einem Leuchttisch direkt im bestehenden Lesemodus öffnen. */
 async function openDocumentReaderFromWorkspace(documentId) {
   if (!documentId) return;
   const targetId = String(documentId);
@@ -9851,7 +9826,7 @@ onMounted(async () => {
   ensureActiveDocumentTypeFilterIsValid();
 
   sidebarSelectionRestorePending = false;
-  const routeAlreadySelectsSidebarArea = !useConfiguredStart && (isDossierRoute.value || isWikiRoute.value || isLernraumRoute.value);
+  const routeAlreadySelectsSidebarArea = !useConfiguredStart && (isCaseFilesRoute.value || isWikiRoute.value || isLernraumRoute.value);
   let sidebarSelectionRestored = sidebarSelectionChangedWhileLoading || routeAlreadySelectsSidebarArea;
   if (!sidebarSelectionRestored && route.name === 'documents') {
     sidebarSelectionRestored = await restoreSidebarSelection(storedSidebarSelection);

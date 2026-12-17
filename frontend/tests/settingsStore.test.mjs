@@ -80,10 +80,10 @@ test("normalizeSettingsPayload preserves dossier sidebar visibility", () => {
   const store = useSettingsStore();
 
   const normalized = store.normalizeSettingsPayload({
-    ui: { sidebar_show_dossiers: false },
+    ui: { sidebar_show_case_files: false },
   });
 
-  assert.equal(normalized.ui.sidebar_show_dossiers, false);
+  assert.equal(normalized.ui.sidebar_show_case_files, false);
 });
 
 test("normalizeSettingsPayload preserves valid folder limits and rejects invalid ones", () => {

@@ -140,7 +140,7 @@ class LearnSheetRead(ORMModel):
     # Nur Karten mit befüllter Vorder- und Rückseite sind lernbereit.
     learnable_card_count: int = 0
     proficiency: LearnProficiency = Field(default_factory=LearnProficiency)
-    # Dominanter Kartentyp (oder "gemischt"); für den Typ-Chip im Leuchttisch.
+    # Dominanter Kartentyp (oder "gemischt"); für den Typ-Chip im Lernraum.
     kind_summary: str | None = None
 
 

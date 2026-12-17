@@ -133,7 +133,7 @@ def derive_body_text(body_json: Any) -> str:
     return _WS.sub(" ", prosemirror_to_text(body_json)).strip()
 
 
-_VALID_TARGET_TYPES = {"document", "correspondent", "dossier", "note"}
+_VALID_TARGET_TYPES = {"document", "correspondent", "note"}
 
 
 def _parse_uuid(value: Any) -> uuid.UUID | None:
@@ -374,7 +374,6 @@ class NoteService:
         *,
         in_trash: bool = False,
         document_id: uuid.UUID | None = None,
-        dossier_id: uuid.UUID | None = None,
         tag_id: uuid.UUID | None = None,
         collection_id: uuid.UUID | None = None,
         notebook_id: uuid.UUID | None = None,
@@ -385,11 +384,6 @@ class NoteService:
         limit: int = 500,
         offset: int = 0,
     ) -> list[NoteListItem]:
-        if dossier_id is not None:
-            # Dossiers werden ausschließlich über Wiki-Verweise (wikiLink) im
-            # Notiztext referenziert; diese liegen denormalisiert in note_link.
-            return self.list_references("dossier", dossier_id, limit=limit, offset=offset)
-
         stmt = (
             select(Note)
             .where(

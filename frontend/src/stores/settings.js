@@ -139,7 +139,7 @@ function createDefaultSettings() {
       sidebar_show_untagged: true,
       sidebar_show_no_text: true,
       sidebar_show_chat: true,
-      sidebar_show_dossiers: true,
+      sidebar_show_case_files: true,
       sidebar_show_lernraum: true,
       sidebar_primary_order: 'notes_first',
       sidebar_sections: normalizeSidebarSections(null),
@@ -594,10 +594,10 @@ export const useSettingsStore = defineStore('settings', {
             typeof payload?.ui?.sidebar_show_chat === 'boolean'
               ? payload.ui.sidebar_show_chat
               : defaults.ui.sidebar_show_chat,
-          sidebar_show_dossiers:
-            typeof payload?.ui?.sidebar_show_dossiers === 'boolean'
-              ? payload.ui.sidebar_show_dossiers
-              : defaults.ui.sidebar_show_dossiers,
+          sidebar_show_case_files:
+            typeof payload?.ui?.sidebar_show_case_files === 'boolean'
+              ? payload.ui.sidebar_show_case_files
+              : defaults.ui.sidebar_show_case_files,
           sidebar_show_lernraum:
             typeof payload?.ui?.sidebar_show_lernraum === 'boolean'
               ? payload.ui.sidebar_show_lernraum

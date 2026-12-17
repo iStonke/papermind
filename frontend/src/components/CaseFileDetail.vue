@@ -1,0 +1,633 @@
+<template>
+  <div class="detail" :style="{ '--accent': file?.color || 'currentColor' }">
+    <div class="head">
+      <v-btn variant="text" size="small" prepend-icon="mdi-arrow-left" @click="emit('back')">Dossiers</v-btn>
+      <v-btn v-if="file && categoryNames.size" variant="text" size="small" prepend-icon="mdi-pencil-outline"
+        :disabled="saving" @click="emit('edit', file)">Bearbeiten</v-btn>
+    </div>
+    <v-progress-linear v-if="loading" indeterminate color="primary" />
+    <div v-if="failure" class="issue" role="alert">{{ failure }}
+      <v-btn size="small" variant="text" @click="load">Erneut versuchen</v-btn>
+    </div>
+    <template v-if="file">
+      <header class="hero">
+        <v-icon class="watermark" :icon="file.icon" aria-hidden="true" />
+        <span class="symbol"><v-icon :icon="file.icon" size="32" /></span>
+        <div>
+          <small>{{ categoryNames.get(file.category) }} <span class="status" :class="{ closed: file.closed }">{{ file.closed ? 'Abgeschlossen' : 'Aktiv' }}</span></small>
+          <h1 :title="file.title">{{ file.title }}</h1>
+          <small>{{ period(file) }}</small>
+        </div>
+      </header>
+      <nav aria-label="Dossierbereiche">
+        <button v-for="tab in tabs" :key="tab.key" :aria-pressed="active === tab.key" @click="selectTab(tab.key)">
+          {{ tab.title }} <span v-if="tab.count > 0">{{ tab.count }}</span>
+        </button>
+      </nav>
+      <div :key="active" class="scroll">
+        <section v-if="showStart" class="welcome">
+          <h2>{{ startPage.title }}</h2>
+          <p v-if="active === 'overview' && file.description" class="description">{{ file.description }}</p>
+          <div class="starters" :style="{ '--columns': startPage.actions.length }">
+            <button v-for="item in startPage.actions" :key="item.title" @click="item.run()">
+              <span class="art"><v-icon :icon="item.icon" size="32" /></span>
+              <strong>{{ item.title }}</strong>
+              <small>{{ item.hint }}</small>
+            </button>
+          </div>
+          <button v-if="active === 'overview'" class="connect" @click="pick('related')"><v-icon size="17">mdi-link-variant-plus</v-icon> Dossier verknüpfen</button>
+        </section>
+        <div v-else-if="active === 'overview'" class="overview">
+          <div class="main">
+            <p v-if="file.description" class="description">{{ file.description }}</p>
+            <template v-if="gallery.length">
+              <div class="bar">
+                <h2>{{ gallery.length === 1 ? 'Dokument' : 'Neueste Dokumente' }}</h2>
+                <v-btn v-if="documents.length > gallery.length" variant="text" size="small" @click="selectTab('docs')">Alle anzeigen</v-btn>
+                <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="pick('document')">Zuordnen</v-btn>
+              </div>
+              <CaseFileShowcase :documents="gallery" show-sender @open="inspect" />
+            </template>
+            <div v-if="recent.length" class="bar">
+              <h2>Letzte Ereignisse</h2>
+              <v-btn variant="text" size="small" @click="selectTab('timeline')">Zur Chronologie</v-btn>
+            </div>
+            <button v-for="row in recent" :key="row.id" class="line" @click="inspect(row)">
+              <v-icon size="18">{{ row.document_id ? 'mdi-file-document-outline' : 'mdi-calendar-outline' }}</v-icon>
+              <b>{{ row.title }}</b><small>{{ dateLabel(row.day) }}</small>
+            </button>
+            <template v-if="notes.length">
+              <div class="bar"><h2>Notizen</h2></div>
+              <button v-for="note in notes.slice(0,3)" :key="note.id" class="line" @click="inspect(note)">
+                <v-icon size="18">mdi-note-outline</v-icon><b>{{ note.title }}</b>
+              </button>
+            </template>
+            <div v-if="!history.length && !notes.length" class="bar">
+              <v-btn variant="tonal" prepend-icon="mdi-plus" @click="pick('document')">Dokument zuordnen</v-btn>
+            </div>
+          </div>
+          <aside>
+            <div class="bar"><h2>Beteiligte</h2>
+              <v-btn icon="mdi-plus" aria-label="Beteiligte hinzufügen" variant="text" size="small" @click="pick('correspondent')" />
+            </div>
+            <button v-for="person in people.slice(0,4)" :key="person.id" class="line" @click="selectTab('people')">
+              <span class="avatar" aria-hidden="true">{{ initials(person.title) }}</span>
+              <b>{{ person.title }}</b><small>{{ person.role || (person.documents.length ? person.documents.length + ' PDF' : '') }}</small>
+            </button>
+            <div v-if="related.length" class="bar"><h2>Weitere Dossiers</h2>
+              <v-btn icon="mdi-link-variant-plus" aria-label="Dossier verknüpfen" variant="text" size="small" @click="pick('related')" />
+            </div>
+            <div v-for="row in related" :key="row.id" class="row">
+              <button class="body" @click="emit('open', row.id)"><small>{{ row.label }}</small><b>{{ row.title }}</b></button>
+              <v-btn v-if="row.link" icon="mdi-link-off" aria-label="Verknüpfung lösen" variant="text" size="small" @click="unlink(row.link)" />
+            </div>
+            <div class="tools">
+              <button v-if="!gallery.length && (history.length || notes.length)" @click="pick('document')"><v-icon>mdi-file-document-outline</v-icon>Dokument zuordnen</button>
+              <button v-if="!related.length" @click="pick('related')"><v-icon>mdi-link-variant-plus</v-icon>Dossier verknüpfen</button>
+              <button @click="editEvent()"><v-icon>mdi-calendar-outline</v-icon>Ereignis anlegen</button>
+              <button @click="newNote"><v-icon>mdi-note-plus-outline</v-icon>Neue Notiz</button>
+            </div>
+          </aside>
+        </div>
+        <template v-else-if="active === 'timeline'">
+          <div class="bar">
+            <div class="filters">
+              <button v-for="choice in types" :key="choice.value" :aria-pressed="kind === choice.value" @click="kind = choice.value">{{ choice.title }}</button>
+            </div>
+            <v-btn :icon="ascending ? 'mdi-arrow-up' : 'mdi-arrow-down'" :aria-label="ascending ? 'Neueste zuerst' : 'Älteste zuerst'"
+              :title="ascending ? 'Neueste zuerst' : 'Älteste zuerst'" size="small" variant="text" @click="ascending = !ascending" />
+            <v-btn variant="tonal" color="primary" prepend-icon="mdi-plus" @click="editEvent()">Ereignis</v-btn>
+          </div>
+          <div v-if="years.length > 1" class="rail" role="group" aria-label="Zum Jahr springen">
+            <button v-for="[year, entries] in years" :key="year" @click="jump(year)">
+              {{ year }} <small>{{ entries.length }}</small>
+            </button>
+          </div>
+          <section v-for="[year, entries] in years" :key="year" class="year" :ref="el => registerYear(year, el)">
+            <button class="year-title" :aria-expanded="!collapsed.has(year)" @click="toggle(year)">
+              <v-icon size="17">{{ collapsed.has(year) ? 'mdi-chevron-right' : 'mdi-chevron-down' }}</v-icon>
+              {{ year }} <small>{{ entries.length }}</small>
+            </button>
+            <div v-if="!collapsed.has(year)" class="track">
+              <template v-for="(row, index) in entries" :key="row.kind + row.id">
+                <h3 v-if="row.day && row.day.slice(0, 7) !== entries[index - 1]?.day.slice(0, 7)">{{ month.format(new Date(row.day + 'T12:00:00')) }}</h3>
+                <article class="row point" :class="{ event: !row.document_id }">
+                  <span class="marker"><v-icon size="16">{{ row.document_id ? 'mdi-file-document-outline' : 'mdi-calendar-outline' }}</v-icon></span>
+                  <button class="body entry" @click="inspect(row)">
+                    <CaseFilePaper v-if="row.document_id" :id="row.document_id" />
+                    <small>{{ dateLabel(row.day) }} · {{ row.document_id ? row.sender || 'Dokument' : 'Ereignis' }}</small>
+                    <b>{{ row.title }}</b><p v-if="row.body">{{ row.body }}</p>
+                  </button>
+                  <v-btn v-if="!row.document_id" variant="text" size="small" icon="mdi-delete-outline" aria-label="Ereignis löschen" @click="unlink(row)" />
+                  <v-btn variant="text" size="small" :icon="row.document_id ? 'mdi-eye' : 'mdi-pencil-outline'"
+                    :aria-label="row.document_id ? 'PDF öffnen' : 'Ereignis bearbeiten'" @click="inspect(row)" />
+                </article>
+              </template>
+            </div>
+          </section>
+          <div v-if="!years.length" class="welcome">
+            <h2>{{ kind === 'event' ? 'Noch keine Ereignisse' : 'Noch keine Dokumente' }}</h2>
+            <v-btn v-if="kind === 'document'" variant="tonal" @click="pick('document')">Dokument zuordnen</v-btn>
+            <v-btn variant="text" @click="kind = 'all'">Alle Einträge anzeigen</v-btn>
+          </div>
+        </template>
+        <template v-else>
+          <div class="bar">
+            <h2>{{ current.title }}</h2>
+            <v-btn v-if="active === 'notes'" size="small" variant="text" @click="newNote">Neue Notiz</v-btn>
+            <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" @click="pick(current.kind)">{{ current.action }}</v-btn>
+          </div>
+          <div v-if="active === 'people'" class="directory">
+            <article v-for="person in people" :key="person.id" class="profile">
+              <header>
+                <span class="avatar" aria-hidden="true">{{ initials(person.title) }}</span>
+                <h2>{{ person.title }}</h2>
+                <div class="controls">
+                  <button @click="editRole(person)" :aria-label="(person.role ? 'Rolle bearbeiten für ' : 'Rolle hinzufügen für ') + person.title">
+                    <v-icon size="15">{{ person.role ? 'mdi-pencil-outline' : 'mdi-plus' }}</v-icon>
+                    {{ person.role || 'Rolle hinzufügen' }}
+                  </button>
+                  <v-btn v-if="person.link" icon="mdi-link-off" variant="text" size="small" aria-label="Manuelle Zuordnung lösen" @click="unlink(person.link)" />
+                </div>
+                <small>{{ person.link ? 'Manuell zugeordnet' : 'Aus Dokumenten übernommen' }}</small>
+              </header>
+              <section v-if="person.documents.length">
+                <h3>{{ person.documents.length === 1 ? 'Zugehöriges Dokument' : 'Zugehörige Dokumente' }}</h3>
+                <CaseFileShowcase :documents="person.documents" compact @open="inspect" />
+              </section>
+            </article>
+          </div>
+          <template v-else>
+            <article v-for="row in active === 'docs' ? documents : notes" :key="row.id" class="row">
+              <button v-if="row.document_id" :aria-label="'PDF öffnen – ' + row.title" @click="inspect(row)">
+                <CaseFilePaper :id="row.document_id" />
+              </button>
+              <v-icon v-else :icon="current.icon" />
+              <button class="body" @click="inspect(row)">
+                <b>{{ row.title }}</b>
+                <small>{{ row.note_id ? dateLabel(row.note_created) : [dateLabel(row.document_date), row.sender, row.document_type].filter(Boolean).join(' · ') }}</small>
+                <p v-if="row.note_text" class="snippet">{{ row.note_text }}</p>
+              </button>
+              <v-btn icon="mdi-link-off" variant="text" size="small" aria-label="Zuordnung lösen" @click="unlink(row)" />
+            </article>
+          </template>
+        </template>
+        <CaseFileSuggestions v-if="active !== 'timeline' || kind !== 'event'" :file="file"
+          :kind="current.kind || 'document'" :saving="saving" @preview="inspect" @assign="assignSuggestion" />
+      </div>
+    </template>
+    <BaseDialog v-model="dialog" :title="dialogTitle" :loading="saving" :persistent="saving"
+      :primary-text="confirmText" :variant="action === 'remove' ? 'destructive' : 'confirm'"
+      :primary-disabled="!valid" :max-width="610" @primary="submit">
+      <div class="form">
+        <template v-if="action === 'pick'">
+          <v-text-field v-model="term" label="Suchen" maxlength="160" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details />
+          <v-progress-linear v-if="searching" indeterminate />
+          <div class="choices">
+            <button v-for="choice in choices" :key="choice.id" class="line" :aria-pressed="target?.id === choice.id" @click="target = choice">
+              <span class="body"><b>{{ choice.title }}</b><small>{{ choice.subtitle }}</small></span>
+              <small v-if="choice.day">{{ dateLabel(choice.day) }}</small>
+              <v-icon v-if="target?.id === choice.id" size="18">mdi-check-circle-outline</v-icon>
+            </button>
+            <small v-if="!choices.length && !searching">Keine passenden Einträge verfügbar.</small>
+            <v-btn v-if="more" variant="text" :disabled="searching" @click="search(true)">Weitere laden</v-btn>
+          </div>
+        </template>
+        <template v-if="action === 'role'">
+          <div class="chosen-contact">
+            <span class="avatar" aria-hidden="true">{{ initials(target.title) }}</span>
+            <div class="body">
+              <b>{{ target.title }}</b>
+              <small v-if="target.subtitle">{{ target.subtitle }}</small>
+            </div>
+          </div>
+          <v-text-field v-model="role" label="Rolle im Dossier (optional)" placeholder="z. B. Vermieter"
+            maxlength="100" variant="outlined" density="comfortable" :disabled="saving" hide-details />
+        </template>
+        <template v-if="action === 'event' || action === 'note'">
+          <v-text-field v-model="draft.title" label="Titel" maxlength="160" variant="outlined" hide-details />
+          <v-text-field v-if="action === 'event'" v-model="draft.occurred_on" label="Datum" type="date" variant="outlined" hide-details />
+          <v-textarea v-model="draft.body" :label="action === 'event' ? 'Beschreibung' : 'Notiz'" rows="5" maxlength="10000" variant="outlined" hide-details />
+        </template>
+        <p v-if="action === 'remove'">{{ removalMessage }}</p>
+        <p v-if="error" role="alert">{{ error }}</p>
+      </div>
+    </BaseDialog>
+    <v-dialog :model-value="!!preview" max-width="1050" @update:model-value="preview = null">
+      <v-card v-if="preview">
+        <div class="bar pa-3"><h2>{{ preview.title }}</h2>
+          <v-btn variant="text" icon="mdi-close" aria-label="Vorschau schließen" @click="preview = null" />
+        </div>
+        <PdfPreview v-if="preview.document_id" :key="preview.id" class="pdf" fit-page :src="documentFileUrl(preview.document_id, 'searchable')" />
+        <template v-else>
+          <p class="note-text">{{ preview.note_text }}</p>
+          <v-card-actions><v-btn color="primary" @click="emit('open-note', preview.note_id)">Im Notizeditor öffnen</v-btn></v-card-actions>
+        </template>
+      </v-card>
+    </v-dialog>
+  </div>
+</template>
+
+<script setup>
+import { computed, nextTick, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
+import { documentFileUrl } from '../api/documents.js';
+import { useNotesStore } from '../stores/notes.js';
+import { dateLabel, participants, period, timeline } from '../utils/caseFiles.js';
+import CaseFileSuggestions from './CaseFileSuggestions.vue';
+import CaseFileShowcase from './CaseFileShowcase.vue';
+import CaseFilePaper from './CaseFilePaper.vue';
+import BaseDialog from './BaseDialog.vue';
+
+const PdfPreview = defineAsyncComponent(() => import('./PdfPreview.vue'));
+const props = defineProps({ fileId: String, items: Array, categoryNames: Map, revision: Number });
+const emit = defineEmits(['edit', 'open', 'back', 'updated', 'open-note']);
+const route = useRoute();
+const router = useRouter();
+const noteStore = useNotesStore();
+const base = '/api/case-files/' + encodeURIComponent(props.fileId);
+const file = ref(null);
+const loading = ref(false);
+const failure = ref('');
+const preview = ref(null);
+const documents = computed(() => file.value.links.filter(row => row.document_id));
+const notes = computed(() => file.value.links.filter(row => row.note_id));
+function initials(title) {
+  return title.split(/[\s-]+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+}
+const people = computed(() => participants(file.value.links));
+const related = computed(() => {
+  const links = new Map(file.value.links.filter(row => row.related_id).map(row => [row.related_id, row]));
+  return props.items.flatMap(row => {
+    const link = links.get(row.id);
+    const label = row.id === file.value.parent_id ? 'Übergeordnet' : row.parent_id === file.value.id ? 'Untergeordnet' : link ? 'Verknüpft' : '';
+    return label ? [{ id: row.id, title: row.title, label, link }] : [];
+  });
+});
+const empty = computed(() => !!file.value && !file.value.links.length && !file.value.events.length && !related.value.length);
+const documentAction = { title: 'Dokument zuordnen', hint: 'Aus dem Archiv auswählen', icon: 'mdi-file-document-outline', run: () => pick('document') };
+const eventAction = { title: 'Ereignis festhalten', hint: 'Ein Datum mit Details ergänzen', icon: 'mdi-calendar-outline', run: () => editEvent() };
+const personAction = { title: 'Beteiligte hinzufügen', hint: 'Person oder Organisation wählen', icon: 'mdi-account-group-outline', run: () => pick('correspondent') };
+const noteAction = { title: 'Notiz erstellen', hint: 'Gedanken und Fakten festhalten', icon: 'mdi-note-plus-outline', run: newNote };
+const startPages = {
+  overview: { title: 'Womit möchtest du beginnen?', actions: [documentAction, eventAction, personAction, noteAction] },
+  timeline: { title: 'Wie beginnt deine Chronologie?', actions: [eventAction, documentAction] },
+  docs: { title: 'Welche Dokumente gehören dazu?', actions: [documentAction] },
+  people: { title: 'Wer ist beteiligt?', actions: [personAction, { ...documentAction, hint: 'Korrespondenten automatisch übernehmen' }] },
+  notes: { title: 'Was möchtest du festhalten?', actions: [noteAction,
+    { title: 'Notiz zuordnen', hint: 'Vorhandene Notiz auswählen', icon: 'mdi-note-outline', run: () => pick('note') }] },
+};
+const kind = ref('all');
+const ascending = ref(false);
+const collapsed = ref(new Set());
+const types = [{ value: 'all', title: 'Alle' }, { value: 'event', title: 'Ereignisse' }, { value: 'document', title: 'Dokumente' }];
+const history = computed(() => timeline(file.value));
+watch(() => file.value && history.value.length, count => { if (!count) kind.value = 'all'; });
+const gallery = computed(() => history.value.filter(row => row.document_id).slice(0, 5));
+const month = new Intl.DateTimeFormat('de-DE', { month: 'long' });
+const sections = new Map();
+function registerYear(year, el) {
+  if (el) sections.set(year, el);
+  else sections.delete(year);
+}
+async function jump(year) {
+  collapsed.value.delete(year);
+  await nextTick();
+  sections.get(year)?.querySelector('.year-title')?.focus({ preventScroll: true });
+  sections.get(year)?.scrollIntoView({ block: 'start' });
+}
+const recent = computed(() => history.value.filter(row => !row.document_id).slice(0, 5));
+const years = computed(() => {
+  const groups = new Map();
+  for (const row of timeline(file.value, kind.value, ascending.value)) {
+    const year = row.day.slice(0, 4) || 'Ohne Datum';
+    if (!groups.has(year)) groups.set(year, []);
+    groups.get(year).push(row);
+  }
+  return [...groups];
+});
+function toggle(year) {
+  if (!collapsed.value.delete(year)) collapsed.value.add(year);
+}
+const tabs = computed(() => [
+  { key: 'overview', title: 'Überblick' },
+  { key: 'timeline', title: 'Chronologie', count: history.value.length },
+  { key: 'docs', title: 'Dokumente', kind: 'document', count: documents.value.length, icon: 'mdi-file-document-outline',
+    action: 'Dokument zuordnen' },
+  { key: 'people', title: 'Beteiligte', kind: 'correspondent', count: people.value.length, icon: 'mdi-account-group-outline',
+    action: 'Beteiligte hinzufügen' },
+  { key: 'notes', title: 'Notizen', kind: 'note', count: notes.value.length, icon: 'mdi-note-outline',
+    action: 'Notiz zuordnen' },
+]);
+const current = computed(() => tabs.value.find(tab => tab.key === route.query.tab) || tabs.value[0]);
+const active = computed(() => current.value.key);
+const startPage = computed(() => startPages[active.value]);
+const showStart = computed(() => active.value === 'overview' ? empty.value : !current.value.count);
+function selectTab(tab) {
+  router.replace({ query: { ...route.query, tab } });
+}
+let request;
+async function load() {
+  request?.abort();
+  const controller = new AbortController();
+  request = controller;
+  loading.value = true;
+  failure.value = '';
+  try {
+    const data = await apiGet(base, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    file.value = data;
+    emit('updated', data);
+  } catch (e) {
+    if (!controller.signal.aborted) failure.value = e.message;
+  } finally {
+    if (!controller.signal.aborted) loading.value = false;
+  }
+}
+watch(() => props.revision, load, { immediate: true });
+onBeforeUnmount(() => { request?.abort(); searchController?.abort(); });
+
+const action = ref('');
+const dialog = ref(false);
+const dialogTitle = ref('');
+const target = ref(null);
+const draft = ref({});
+const role = ref('');
+const saving = ref(false);
+const error = ref('');
+const linkKind = ref('');
+const choices = ref([]);
+const term = ref('');
+const more = ref(false);
+const searching = ref(false);
+const confirmText = computed(() => {
+  if (action.value === 'remove') return target.value?.occurred_on ? 'Löschen' : 'Zuordnung lösen';
+  if (action.value === 'pick') return 'Zuordnen';
+  return 'Speichern';
+});
+const removalMessage = computed(() => {
+  const row = target.value;
+  if (row.occurred_on) return '„' + row.title + '“ wird aus der Chronologie gelöscht.';
+  if (row.correspondent_id) return 'Die manuelle Zuordnung und die Rolle werden entfernt. Beteiligte aus verknüpften Dokumenten bleiben sichtbar.';
+  return 'Die Zuordnung von „' + row.title + '“ wird gelöst. Das Original bleibt erhalten.';
+});
+const valid = computed(() => {
+  if (action.value === 'event') return !!draft.value.title?.trim() && !!draft.value.occurred_on;
+  if (action.value === 'note') return !!draft.value.title?.trim() && !!draft.value.body?.trim();
+  return !!target.value;
+});
+function start(type, title, row = null) {
+  error.value = '';
+  action.value = type;
+  dialogTitle.value = title;
+  target.value = row;
+  dialog.value = true;
+}
+function inspect(row) {
+  if (row.document_id || row.note_id) preview.value = row;
+  else editEvent(row);
+}
+function editEvent(row) {
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  draft.value = { title: row?.title || '', body: row?.body || '', occurred_on: row?.occurred_on || today };
+  start('event', row ? 'Ereignis bearbeiten' : 'Neues Ereignis', row);
+}
+function newNote() {
+  draft.value = { title: '', body: '' };
+  start('note', 'Neue Notiz');
+}
+function editRole(person) {
+  role.value = person.role || '';
+  linkKind.value = 'correspondent';
+  start('role', person.role ? 'Rolle bearbeiten' : 'Rolle hinzufügen', person);
+}
+function unlink(row) { start('remove', row.occurred_on ? 'Ereignis löschen?' : 'Zuordnung lösen?', row); }
+function pick(type) {
+  linkKind.value = type;
+  term.value = '';
+  start('pick', tabs.value.find(tab => tab.kind === type)?.action || 'Dossier verknüpfen');
+}
+let searchController;
+watch([dialog, term], ([open], _, cleanup) => {
+  if (!open || action.value !== 'pick') return;
+  target.value = null;
+  choices.value = [];
+  more.value = false;
+  searching.value = true;
+  const timer = setTimeout(() => search(false), term.value ? 200 : 0);
+  cleanup(() => { clearTimeout(timer); searchController?.abort(); });
+});
+async function search(append) {
+  const controller = new AbortController();
+  searchController = controller;
+  const params = new URLSearchParams({ q: term.value || '', offset: append ? choices.value.length : 0 });
+  searching.value = true;
+  error.value = '';
+  try {
+    const data = await apiGet(base + '/choices/' + linkKind.value + '?' + params, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    choices.value = append ? [...choices.value, ...data.items] : data.items;
+    more.value = data.has_more;
+  } catch (e) {
+    if (!controller.signal.aborted) error.value = e.message;
+  } finally {
+    if (!controller.signal.aborted) searching.value = false;
+  }
+}
+async function assignSuggestion({ kind, id }) {
+  if (saving.value) return;
+  saving.value = true;
+  try {
+    await apiPost(base + '/links', { kind, target_id: id });
+    await load();
+  } catch (e) {
+    failure.value = e.message;
+  } finally { saving.value = false; }
+}
+async function submit() {
+  if (saving.value || !valid.value) return;
+  saving.value = true;
+  error.value = '';
+  const row = target.value;
+  try {
+    if (action.value === 'remove') {
+      await apiDelete(base + (row.occurred_on ? '/events/' : '/links/') + row.id);
+    } else if (action.value === 'event') {
+      if (row) await apiPut(base + '/events/' + row.id, draft.value);
+      else await apiPost(base + '/events', draft.value);
+      collapsed.value.delete(draft.value.occurred_on.slice(0, 4));
+      if (kind.value === 'document') kind.value = 'all';
+    } else {
+      if (action.value === 'note') {
+        const content = draft.value.body.split('\n').map(text => text
+          ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' });
+        const note = await noteStore.create({ title: draft.value.title, body_json: { type: 'doc', content } });
+        target.value = note;
+        linkKind.value = 'note';
+      }
+      await apiPost(base + '/links', { kind: linkKind.value, target_id: target.value.id, role: action.value === 'role' ? role.value : undefined });
+    }
+    dialog.value = false;
+    await load();
+  } catch (e) {
+    if (action.value === 'note' && target.value) {
+      dialog.value = false;
+      failure.value = 'Die Notiz wurde gespeichert. Bitte über „Notiz zuordnen“ verknüpfen.';
+    } else error.value = e.message;
+  } finally { saving.value = false; }
+}
+</script>
+
+<style scoped>
+.detail {
+  --ink: color-mix(in srgb, var(--accent) 78%, rgb(var(--v-theme-on-surface)));
+  --wash: color-mix(in srgb, var(--accent) 10%, transparent);
+  display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden;
+}
+.head, .bar, .hero, nav, .row, .line, .filters, .year-title { display: flex; align-items: center; gap: 12px; }
+.head { justify-content: space-between; padding: 10px 16px 0; }
+.hero { gap: 18px; }
+.hero div { min-width: 0; }
+.symbol, .marker { display: grid; place-items: center; color: var(--ink); background: var(--wash); flex: none; }
+.symbol { width: 62px; height: 62px; border-radius: 18px; }
+h1 { font-size: clamp(1.2rem, 3cqw, 1.65rem); line-height: 1.3; font-weight: 650; margin: 3px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+small { font-size: .8rem; color: var(--muted, rgba(var(--v-theme-on-surface), .68)); }
+nav { overflow-x: auto; scrollbar-width: thin; flex: none; padding: 0 clamp(16px, 3cqw, 40px); gap: 22px; border-bottom: 1px solid var(--line); }
+nav button { padding: 11px 1px; border-bottom: 3px solid transparent; font-size: .89rem; font-weight: 550; white-space: nowrap; color: var(--muted); }
+nav button[aria-pressed=true] { border-color: var(--accent); color: var(--ink); }
+nav span { font-size: .76rem; margin-left: 4px; }
+.scroll { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; padding: 22px clamp(16px, 3cqw, 40px) 42px; }
+.overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(235px, 1fr); gap: 32px; }
+aside { border-left: 1px solid var(--line); padding-left: 24px; min-width: 0; }
+.description, .note-text, .body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.description { font-size: .95rem; margin-bottom: 20px; }
+.bar { margin-bottom: 14px; flex-wrap: wrap; gap: 6px; }
+.bar:not(:first-child) { margin-top: 24px; }
+h2 { font-size: 1rem; font-weight: 620; overflow-wrap: anywhere; min-width: 0; flex: 1; }
+.filters { margin-right: auto; padding: 3px; border-radius: 10px; background: rgba(var(--v-theme-on-surface), .055); gap: 2px; }
+.filters button { padding: 5px 10px; font-size: .8rem; border-radius: 8px; }
+.filters button[aria-pressed=true] { background: rgb(var(--v-theme-surface)); box-shadow: 0 1px 5px #101c321a; }
+.line, .row { width: 100%; padding: 14px 6px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .10); text-align: left; }
+.line:hover, .row:has(button.body:hover) { background: rgba(var(--v-theme-on-surface), .045); }
+.body, .line b { flex: 1; min-width: 0; text-align: left; }
+b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere; }
+.body p { margin-top: 6px; font-size: .87rem; }
+.line small { max-width: 48%; overflow-wrap: anywhere; }
+.year-title { width: 100%; font-size: 1.05rem; font-weight: 620; padding: 12px 0; }
+.year-title::after { content: ''; height: 1px; flex: 1; background: var(--line); }
+.track { border-left: 2px solid var(--wash); margin: 0 0 12px 16px; padding: 4px 0 4px 26px; }
+.point { position: relative; border: 1px solid var(--line); border-radius: 14px; padding: 13px 15px; }
+.point + .point { margin-top: 12px; }
+.marker { position: absolute; top: 20px; left: -42px; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 13%, rgb(var(--v-theme-surface))); }
+.snippet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); }
+.form { display: grid; gap: 14px; padding-top: 6px; }
+.chosen-contact { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: rgba(var(--v-theme-primary), .055); overflow-wrap: anywhere; }
+.chosen-contact .avatar { flex: none; background: rgba(var(--v-theme-primary), .1); color: rgb(var(--v-theme-primary)); }
+.choices { max-height: 42vh; overflow-y: auto; scrollbar-width: thin; }
+.choices button[aria-pressed=true] { background: rgba(var(--v-theme-primary), .10); color: rgb(var(--v-theme-primary)); }
+.pdf { height: 76dvh; min-height: 0; }
+.note-text { padding: 8px 24px 24px; overflow-y: auto; }
+.issue, [role=alert] { padding: 10px 16px; font-size: .85rem; color: rgb(var(--v-theme-error)); }
+@container (max-width: 780px) {
+  .overview { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  aside { padding: 0; border: 0; }
+  nav { gap: 16px; }
+}
+@container (max-width: 510px) {
+
+  .symbol { width: 44px; height: 44px; }
+  .row, .line { gap: 4px; }
+
+  .bar h2 { flex-basis: 100%; }
+}
+.hero {
+  position: relative; isolation: isolate; overflow: hidden; flex: none;
+  margin: 12px clamp(12px, 2cqw, 28px) 4px; padding: 24px;
+  border-radius: 20px; background: linear-gradient(110deg, var(--wash), transparent 58%, var(--wash)), radial-gradient(ellipse at 98% 110%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 54%);
+}
+.watermark { position: absolute; z-index: -1; right: 5%; font-size: 190px; color: var(--accent); opacity: .13; transform: rotate(-12deg); }
+.hero div { padding-right: 14%; }
+.hero h1 { font-size: clamp(1.38rem, 3cqw, 2rem); letter-spacing: -.025em; }
+.hero .symbol { background: rgb(var(--v-theme-surface)); box-shadow: 0 4px 16px #13263710; }
+.status { display: inline-flex; align-items: center; gap: 6px; margin-left: 9px; }
+.status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #299976; }
+.status.closed::before { background: currentColor; }
+.main { min-width: 0; }
+.avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--wash); color: var(--ink); font-weight: 650; }
+.rail { display: flex; overflow-x: auto; scrollbar-width: thin; margin-bottom: 12px; padding: 4px; }
+.rail button { position: relative; flex: 1 0 106px; padding: 0 8px 14px; font-size: .86rem; font-weight: 600; border-bottom: 2px solid var(--line); scroll-snap-align: start; }
+.rail button::after { content: ''; position: absolute; bottom: -5px; left: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.rail button:hover { border-color: var(--accent); }
+.track h3 { font-size: .83rem; color: var(--muted); font-weight: 600; margin: 20px 0 8px; }
+.track h3:first-child { margin-top: 0; }
+.point.event { background: linear-gradient(100deg, var(--wash), transparent); }
+.event .marker { background: rgb(var(--v-theme-surface)); border: 2px solid var(--accent); }
+.entry .paper { float: left; margin-right: 14px; }
+@media (prefers-reduced-motion: no-preference) {
+  .detail:not(.pm-no-animations *) .scroll { animation: reveal-detail 190ms ease-out; }
+}
+@keyframes reveal-detail { from { opacity: 0; transform: translateY(5px); } }
+@container (max-width: 510px) {
+  .hero { padding: 14px; gap: 12px; }
+  .hero div { padding-right: 0; }
+  .watermark { display: none; }
+  .point { padding: 8px; }
+  .entry .paper { float: none; margin-bottom: 6px; }
+}
+
+.detail :deep(.v-btn) { text-transform: none; letter-spacing: normal; border-radius: 10px; }
+nav span { display: inline-block; padding: 1px 6px; border-radius: 6px; background: rgba(var(--v-theme-on-surface),.055); }
+nav button[aria-pressed=true] span { background: var(--wash); }
+.avatar { font-size: .79rem; border-radius: 12px; width: 40px; height: 40px; }
+aside .line { gap: 12px; padding: 10px 6px; border: 0; border-radius: 12px; }
+aside .bar { margin-bottom: 6px; }
+.tools { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.tools button, .controls > button:first-child { display: flex; align-items: center; gap: 10px; padding: 10px; color: var(--ink); font-size: .86rem; font-weight: 550; border-radius: 10px; }
+.tools button { width: 100%; }
+.tools button:hover, .controls > button:first-child { background: var(--wash); }
+.profile { display: grid; grid-template-columns: minmax(220px, 28%) minmax(0,1fr); gap: clamp(18px,3cqw,40px); padding: 24px 0; border-top: 1px solid var(--line); }
+.profile header { align-self: start; overflow-wrap: anywhere; }
+.profile .avatar { width: 62px; height: 62px; border-radius: 20px; font-size: 1.28rem; margin-bottom: 16px; }
+.profile h2 { font-size: 1.24rem; letter-spacing: -.02em; }
+.profile h3 { font-size: .9rem; font-weight: 600; margin-bottom: 14px; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.controls > button:first-child { padding: 6px 10px; gap: 6px; max-width: 100%; }
+.profile:not(:has(section)) { grid-template-columns: 1fr; }
+@container (max-width: 780px) {
+  .profile { grid-template-columns: minmax(0,1fr); }
+  .profile .avatar { float: left; margin: 0 14px 10px 0; width: 48px; height: 48px; border-radius: 14px; }
+  .controls { clear: both; }
+  .overview .bar h2 { flex-basis: auto; }
+}
+
+.welcome { text-align: center; padding-top: clamp(8px,3cqw,42px); }
+.welcome h2 { font-size: clamp(1.15rem,2cqw,1.52rem); letter-spacing: -.025em; margin-bottom: 22px; }
+.starters { display: grid; grid-template-columns: repeat(var(--columns),minmax(0,1fr)); gap: clamp(10px,1.5cqw,22px); max-width: calc(280px * var(--columns)); margin: auto; }
+.starters button {
+  display: flex; flex-direction: column; align-items: center; padding: 24px 12px; gap: 5px;
+  background: linear-gradient(155deg,var(--wash),transparent 80%); border: 1px solid var(--line);
+  border-radius: 18px; overflow-wrap: anywhere;
+}
+.art { position: relative; display: grid; place-items: center; width: 60px; height: 60px; margin: 4px 0 14px; color: var(--ink); isolation: isolate; }
+.art::before, .art::after { content: ''; position: absolute; inset: 0; border-radius: 17px; z-index: -1; background: rgb(var(--v-theme-surface)); box-shadow: 0 4px 15px #13263710; }
+.art::before { transform: translate(-5px,2px) rotate(-13deg); background: var(--accent); opacity: .24; }
+.starters button:nth-child(even) .art::before { transform: translate(5px,2px) rotate(13deg); }
+.starters strong { font-size: .96rem; font-weight: 620; }
+.starters button:is(:hover,:focus-visible) { border-color: var(--accent); }
+.connect { color: var(--ink); font-size: .85rem; margin-top: 16px; padding: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .art { transition: transform 180ms ease-out; }
+  .starters button:is(:hover,:focus-visible) .art { transform: translateY(-4px); }
+}
+@container (max-width: 790px) {
+  .starters { grid-template-columns: repeat(min(2,var(--columns)),minmax(0,1fr)); }
+  .starters button { padding: 16px 8px; }
+}
+@container (max-width: 410px) {
+  .starters small { display: none; }
+  .art { width: 46px; height: 46px; margin-bottom: 8px; }
+  .starters strong { font-size: .83rem; }
+}
+</style>

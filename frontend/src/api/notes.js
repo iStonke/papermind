@@ -1,12 +1,11 @@
 import { apiDelete, apiFetch, apiGet, apiPatch, apiPost, apiPut, authHeaders, getBaseUrl } from './client.js';
 import { apiSessionGeneration, assertApiSession } from './session.js';
 
-export const listNotes = async ({ inTrash = false, documentId = null, dossierId = null, tagId = null, collectionId = null, notebookId = null, noNotebook = false, templates = false, q = '', searchScope = 'all' } = {}) => {
+export const listNotes = async ({ inTrash = false, documentId = null, tagId = null, collectionId = null, notebookId = null, noNotebook = false, templates = false, q = '', searchScope = 'all' } = {}) => {
   const generation = apiSessionGeneration();
   const params = new URLSearchParams();
   if (inTrash) params.set('in_trash', 'true');
   if (documentId) params.set('document_id', documentId);
-  if (dossierId) params.set('dossier_id', dossierId);
   if (tagId) params.set('tag_id', tagId);
   // Sammlung scopt die Liste (außer bei Vorlagen – dort ignoriert der Server sie).
   if (collectionId) params.set('collection_id', collectionId);

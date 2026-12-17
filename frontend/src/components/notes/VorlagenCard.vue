@@ -105,12 +105,12 @@ const pageLines = ['88%', '96%', '70%'];
   background: var(--pm-content-surface, #fff);
   overflow: hidden;
   cursor: pointer;
-  /* Weicher, neutraler Ruheschatten wie die Leuchttisch-Karten. */
+  /* Weicher, neutraler Ruheschatten. */
   box-shadow: 0 3px 10px rgba(27, 43, 48, 0.09);
   transition: box-shadow 130ms ease, border-color 130ms ease;
 }
 .vk:hover {
-  /* Dezente, neutrale Rahmen-Abdunklung wie beim Leuchttisch – kein Anheben,
+  /* Dezente, neutrale Rahmen-Abdunklung – kein Anheben,
      kein Akzentschimmer. */
   border-color: color-mix(in srgb, var(--pm-text, #1b2b30) 22%, var(--pm-divider, #d8dfe1));
   box-shadow: 0 4px 14px rgba(27, 43, 48, 0.12);

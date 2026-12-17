@@ -460,24 +460,23 @@
 
                 <div class="pm-setting-row settings-sidebar-library-row">
                   <span class="settings-sidebar-entry-icon" aria-hidden="true">
-                    <v-icon size="18">mdi-table-furniture</v-icon>
+                    <v-icon size="18">mdi-folder-clock-outline</v-icon>
                   </span>
                   <div class="pm-setting-content">
-                    <div class="pm-setting-label">Leuchttische</div>
-                    <div class="pm-setting-description">Visuelle Arbeitsflächen zum Sammeln, Ordnen und Verknüpfen von Dokumenten.</div>
+                    <div class="pm-setting-label">Dossiers</div>
+                    <div class="pm-setting-description">Dokumente, Beteiligte und Ereignisse zu einem Thema zusammenführen.</div>
                   </div>
                   <v-switch
-                    :model-value="settingsDraft.ui.sidebar_show_dossiers"
+                    :model-value="settingsDraft.ui.sidebar_show_case_files"
                     color="primary"
                     density="comfortable"
                     hide-details
-                    :loading="isSettingSaving.sidebar_show_dossiers"
-                    :disabled="isSettingSaving.sidebar_show_dossiers"
-                    aria-label="Leuchttische in der Hauptnavigation anzeigen"
-                    @update:model-value="onSidebarShowDossiersChange"
+                    :loading="isSettingSaving.sidebar_show_case_files"
+                    :disabled="isSettingSaving.sidebar_show_case_files"
+                    aria-label="Dossiers in der Hauptnavigation anzeigen"
+                    @update:model-value="onSidebarShowCaseFilesChange"
                   />
                 </div>
-
                 <div class="pm-setting-row settings-sidebar-library-row">
                   <span class="settings-sidebar-entry-icon" aria-hidden="true">
                     <v-icon size="18">mdi-brain</v-icon>
@@ -2443,7 +2442,7 @@ import {
   buildSidebarShowUntaggedPatch,
   buildSidebarShowNoTextPatch,
   buildSidebarShowChatPatch,
-  buildSidebarShowDossiersPatch,
+  buildSidebarShowCaseFilesPatch,
   buildSidebarShowLernraumPatch,
   buildSidebarPrimaryOrderPatch,
   buildOcrDocLangPatch,
@@ -4492,16 +4491,16 @@ async function onSidebarShowChatChange(nextValue) {
   });
 }
 
-async function onSidebarShowDossiersChange(nextValue) {
-  if (isSettingSaving.sidebar_show_dossiers) return;
+async function onSidebarShowCaseFilesChange(nextValue) {
+  if (isSettingSaving.sidebar_show_case_files) return;
   const nextBool = Boolean(nextValue);
-  if (nextBool === settingsDraft.ui.sidebar_show_dossiers) return;
-  const previous = settingsDraft.ui.sidebar_show_dossiers;
-  settingsStore.setDraftPatch({ ui: { sidebar_show_dossiers: nextBool } });
+  if (nextBool === settingsDraft.ui.sidebar_show_case_files) return;
+  const previous = settingsDraft.ui.sidebar_show_case_files;
+  settingsStore.setDraftPatch({ ui: { sidebar_show_case_files: nextBool } });
   await patchSettingsWithRevert({
-    patch: buildSidebarShowDossiersPatch(nextBool),
-    controlKey: 'sidebar_show_dossiers',
-    revert: () => settingsStore.setDraftPatch({ ui: { sidebar_show_dossiers: previous } })
+    patch: buildSidebarShowCaseFilesPatch(nextBool),
+    controlKey: 'sidebar_show_case_files',
+    revert: () => settingsStore.setDraftPatch({ ui: { sidebar_show_case_files: previous } })
   });
 }
 

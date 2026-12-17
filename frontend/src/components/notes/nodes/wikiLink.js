@@ -1,6 +1,6 @@
 /*
  * wikiLink — inline [[…]]-Verweis auf ein anderes Objekt (Notiz, Beleg,
- * Korrespondent, Dossier). Atom-Node. In M5 speist er die Rückverweise der
+ * Korrespondent). Atom-Node. In M5 speist er die Rückverweise der
  * Wissensbasis (note_link); hier dispatcht ein Klick nur pm-note:navigate.
  */
 import { Node, mergeAttributes, VueNodeViewRenderer } from '@tiptap/vue-3';
@@ -16,7 +16,7 @@ export const WikiLink = Node.create({
 
   addAttributes() {
     return {
-      targetType: { default: 'note' }, // document | correspondent | dossier | note
+      targetType: { default: 'note' }, // document | correspondent | note
       targetId: { default: null },
       label: { default: '' },
     };

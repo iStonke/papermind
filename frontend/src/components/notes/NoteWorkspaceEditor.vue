@@ -747,7 +747,6 @@ import { useUiStore } from '../../stores/ui.js';
 import { isNoteEmpty, useNotesStore } from '../../stores/notes.js';
 import { suggestNoteTitle, checkpointNoteRevision, getNoteBacklinks, exportNoteArchive, importNoteArchive } from '../../api/notes.js';
 import { useCorrespondentStore } from '../../stores/correspondents.js';
-import { useDossierStore } from '../../stores/dossiers.js';
 import { useTagStore } from '../../stores/tags.js';
 import { listNoteLearnHighlights, deleteNoteLearnHighlight } from '../../api/noteLearnHighlights.js';
 import { notifyError, useNotifications } from '../../stores/notifications.js';
@@ -800,7 +799,6 @@ const templateTitleInput = ref('');
 const historyOpen = ref(false);
 const historyRestoring = ref(false);
 const correspondentStore = useCorrespondentStore();
-const dossierStore = useDossierStore();
 const tagStore = useTagStore();
 // Tags der geladenen Notiz (gemeinsames PaperMind-Vokabular).
 const noteTagIds = ref([]);
@@ -908,7 +906,7 @@ const slashDocuments = computed(() => slashDocumentRecords.value.map((document) 
   type: 'document',
   hint: documentPickerMeta(document),
 })));
-// Verweis-Ziele für /verweis und [[…]]: Dokumente + Korrespondenten + Dossiers.
+// Verweis-Ziele für /verweis und [[…]]: Dokumente, Korrespondenten und Notizen.
 const linkTargets = computed(() => ([
   ...slashDocuments.value,
   ...(correspondentStore.correspondents || []).map((c) => ({
@@ -917,12 +915,6 @@ const linkTargets = computed(() => ([
     type: 'correspondent',
     hint: c.kind === 'person' ? 'Person' : 'Organisation',
     keywords: correspondentSearchValues(c, { aliases: settingsStore.settings?.ui?.correspondent_search_aliases !== false }),
-  })),
-  ...(dossierStore.dossiers || []).map((d) => ({
-    id: d.id,
-    label: d.title,
-    type: 'dossier',
-    hint: d.reference || 'Dossier',
   })),
   ...notesStore.notes
     .filter((n) => n.id !== props.noteId)
@@ -1975,7 +1967,6 @@ onMounted(() => {
   window.addEventListener('offline', onNetworkOffline);
   window.addEventListener('beforeunload', onBeforePageUnload);
   correspondentStore.ensureLoaded?.();
-  dossierStore.fetchList?.();
   notesStore.ensureBlockTemplatesLoaded?.();
 });
 

@@ -70,8 +70,8 @@ export function buildSidebarShowChatPatch(enabled) {
   return { ui: { sidebar_show_chat: Boolean(enabled) } };
 }
 
-export function buildSidebarShowDossiersPatch(enabled) {
-  return { ui: { sidebar_show_dossiers: Boolean(enabled) } };
+export function buildSidebarShowCaseFilesPatch(enabled) {
+  return { ui: { sidebar_show_case_files: Boolean(enabled) } };
 }
 
 export function buildSidebarShowLernraumPatch(enabled) {
