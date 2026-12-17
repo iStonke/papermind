@@ -61,15 +61,13 @@
             :class="{ favorite: item.is_favorite }"
             :style="{ '--accent': item.color }" @contextmenu="openMenu(item, $event)">
             <button type="button" class="open" :data-file-id="item.id" @click="openFile(item.id)" :aria-label="item.title + ' öffnen'">
-              <span class="badge"><v-icon :icon="item.icon" :size="mode === 'compact' ? 17 : 23" /></span>
+              <span class="badge"><v-icon :icon="item.icon" :size="mode === 'compact' ? 17 : 23" />
+                <span v-if="item.rules_enabled" class="badge-auto" role="img" aria-label="Automatische Zuordnung aktiv"
+                  title="Automatische Zuordnung aktiv"><v-icon :size="mode === 'compact' ? 9 : 11">mdi-auto-fix</v-icon></span>
+              </span>
               <span class="identity">
-                <small>
-                  {{ categoryNames.get(item.category) }}
-                  <v-icon v-if="item.rules_enabled" class="auto" size="13" aria-label="Automatische Zuordnung aktiv"
-                    title="Automatische Zuordnung aktiv">mdi-auto-fix</v-icon>
-                </small>
-                <strong>{{ item.title }}<v-icon v-if="item.rules_enabled && mode === 'compact'" class="auto" size="13"
-                  aria-label="Automatische Zuordnung aktiv" title="Automatische Zuordnung aktiv">mdi-auto-fix</v-icon></strong>
+                <small>{{ categoryNames.get(item.category) }}</small>
+                <strong>{{ item.title }}</strong>
               </span>
               <span v-if="item.description || item.previews?.length" class="body">
                 <span v-if="item.description" class="description">{{ item.description }}</span>
@@ -579,12 +577,18 @@ onMounted(load);
 .cards .open { grid-template-rows: auto 1fr auto auto; min-height: 194px; }
 .record:hover, .record:focus-within { border-color: color-mix(in srgb, var(--accent) 58%, transparent); }
 .badge {
-  width: 44px; height: 44px; border-radius: 13px;
+  position: relative; width: 44px; height: 44px; border-radius: 13px;
   background: color-mix(in srgb, var(--accent) 13%, transparent);
   color: color-mix(in srgb, var(--accent) 80%, rgb(var(--v-theme-on-surface)));
 }
+/* Automatische Zuordnung als Abzeichen unten rechts am Symbol. */
+.badge-auto {
+  position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center;
+  width: 18px; height: 18px; border-radius: 50%;
+  color: rgb(var(--v-theme-surface)); background: color-mix(in srgb, var(--accent) 82%, rgb(var(--v-theme-on-surface)));
+  box-shadow: 0 0 0 2px rgb(var(--v-theme-surface));
+}
 .identity { min-width: 0; grid-column: 2 / -1; padding-right: 64px; }
-.identity .auto { margin-left: 5px; vertical-align: -2px; color: color-mix(in srgb, var(--accent) 75%, rgb(var(--v-theme-on-surface))); }
 .identity small, .identity strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .identity small, .dates, .metrics { color: var(--muted); font-size: .76rem; }
 .identity strong { font-weight: 620; font-size: 1.03rem; margin-top: 2px; }
@@ -634,6 +638,7 @@ onMounted(load);
 .compact .identity small { display: none; }
 .compact .identity strong { font-size: .92rem; margin: 0; }
 .compact .badge { width: 30px; height: 30px; border-radius: 9px; }
+.compact .badge-auto { width: 14px; height: 14px; right: -4px; bottom: -4px; }
 .compact .metrics { border: 0; padding: 0; }
 .compact .body { display: none; }
 .compact .record .options, .compact .record .star { top: 50%; transform: translateY(-50%); }
