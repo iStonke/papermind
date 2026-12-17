@@ -25,16 +25,6 @@ def categories():
             for key, (name, icon, color) in CATEGORIES.items()]
 
 
-def valid_parent(parents, file_id, parent_id):
-    visited = {file_id}
-    while parent_id is not None:
-        if parent_id in visited or parent_id not in parents:
-            return False
-        visited.add(parent_id)
-        parent_id = parents[parent_id]
-    return True
-
-
 VIEWS = ("overview", "timeline", "docs", "people", "notes")
 
 # Document counts, participants and the derived period come from

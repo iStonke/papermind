@@ -1,6 +1,6 @@
 import unittest
 
-from app.services.case_files import categories, valid_parent
+from app.services.case_files import categories
 
 
 class CaseFileTest(unittest.TestCase):
@@ -11,12 +11,3 @@ class CaseFileTest(unittest.TestCase):
         self.assertIn("general", {row["value"] for row in rows})
         for row in rows:
             self.assertRegex(row["color"], r"^#[0-9A-F]{6}$")
-
-    def test_hierarchy_and_ownership(self):
-        tree = {"root": None, "child": "root", "leaf": "child"}
-        self.assertTrue(valid_parent(tree, "leaf", "root"))
-        self.assertTrue(valid_parent(tree, None, "leaf"))
-        self.assertFalse(valid_parent(tree, "root", "root"))
-        self.assertFalse(valid_parent(tree, "root", "leaf"))
-        self.assertFalse(valid_parent(tree, "leaf", "foreign"))
-        self.assertFalse(valid_parent({"a": "b", "b": "a"}, "new", "a"))

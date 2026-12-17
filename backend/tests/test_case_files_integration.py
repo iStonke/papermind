@@ -3,6 +3,7 @@ from datetime import date
 from uuid import uuid4
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import delete
 
 from app.db.session import SessionLocal
@@ -36,10 +37,12 @@ class CaseFileIntegrationTest(unittest.TestCase):
         self.db.commit()
         doc_id = doc.id
         root = api.create(api.FileInput(title="Wohnung", category="home"), a)["id"]
-        child = api.create(api.FileInput(title="Internet", parent_id=root), a)["id"]
+        child = api.create(api.FileInput(title="Internet"), a)["id"]
         foreign = api.create(api.FileInput(title="Fremd"), b)["id"]
-        with self.assertRaises(HTTPException):
-            api.replace(root, api.FileInput(title="Kreis", parent_id=child), a)
+        with self.assertRaises(ValidationError):
+            api.FileInput(title="Alt", parent_id=root)
+        with self.assertRaises(ValidationError):
+            api.FileInput(title="Alt", closed=True)
         with self.assertRaises(HTTPException):
             api.detail(root, b)
         with self.assertRaises(HTTPException):
@@ -50,7 +53,7 @@ class CaseFileIntegrationTest(unittest.TestCase):
             api.suggestions(root, b)
         scoped = api.create(api.FileInput(title="test"), b)["id"]
         self.assertEqual(api.suggestions(scoped, b)["items"], [])
-        api.replace(child, api.FileInput(title="test", parent_id=root), a)
+        api.replace(child, api.FileInput(title="test"), a)
         self.assertEqual(api.suggestions(child, a)["items"][0]["document_id"], doc_id)
         for file_id in (root, child, child):
             api.link(file_id, api.LinkInput(kind="document", target_id=doc_id), a)
@@ -65,7 +68,6 @@ class CaseFileIntegrationTest(unittest.TestCase):
         self.assertEqual(info["period_end"], doc.document_date)
         self.assertEqual(len(api.overview(a)["items"]), 2)
         api.remove(root, a)
-        self.assertIsNone(api.detail(child, a)["parent_id"])
         self.assertEqual(api.detail(child, a)["document_count"], 1)
         self.assertIsNotNone(self.db.get(Document, doc_id))
 

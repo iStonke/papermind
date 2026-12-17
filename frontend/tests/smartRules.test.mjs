@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildQueryDefinition, createRule, hasNestedGroups, rulesFromQuery, withField, withOp
+  buildQueryDefinition, createRule, hasNestedGroups, isBlankRule, rulesFromQuery, withField, withOp
 } from '../src/utils/smartRules.js';
 
 test('query_json survives the editor round trip', () => {
@@ -40,4 +40,13 @@ test('missing or invalid rules fall back to one empty rule; nested groups are de
   const nested = { version: 1, group: { op: 'AND', rules: [{ type: 'group', group: { op: 'OR', rules: [] } }] } };
   assert.ok(hasNestedGroups(nested));
   assert.ok(!hasNestedGroups({ version: 1, group: { op: 'AND', rules: [{ field: 'title', op: 'is_empty' }] } }));
+});
+
+test('blank rules are recognised so the editor can ignore them', () => {
+  assert.equal(isBlankRule(createRule()), true);
+  assert.equal(isBlankRule({ ...createRule(), value: ' Strom ' }), false);
+  assert.equal(isBlankRule({ field: 'correspondent', op: 'is_empty' }), false);
+  assert.equal(isBlankRule({ field: 'tags', op: 'in', values: [] }), true);
+  assert.equal(isBlankRule({ field: 'doc_date', op: 'between', from: '2024-01-01', to: '' }), false);
+  assert.equal(isBlankRule({ field: 'doc_date', op: 'between', from: '', to: '' }), true);
 });

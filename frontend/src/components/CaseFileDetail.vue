@@ -20,7 +20,7 @@
         <v-icon class="watermark" :icon="file.icon" aria-hidden="true" />
         <span class="symbol"><v-icon :icon="file.icon" size="32" /></span>
         <div>
-          <small>{{ categoryNames.get(file.category) }} <span class="status" :class="{ closed: file.closed }">{{ file.closed ? 'Abgeschlossen' : 'Aktiv' }}</span></small>
+          <small>{{ categoryNames.get(file.category) }}</small>
           <h1 :title="file.title">{{ file.title }}</h1>
           <small>{{ period(file) }}</small>
         </div>
@@ -113,7 +113,7 @@
               <v-btn icon="mdi-link-variant-plus" aria-label="Dossier verknüpfen" variant="text" size="small" @click="pick('related')" />
             </div>
             <div v-for="row in related" :key="row.id" class="row">
-              <button class="body" @click="emit('open', row.id)"><small>{{ row.label }}</small><b>{{ row.title }}</b></button>
+              <button class="body" @click="emit('open', row.id)"><b>{{ row.title }}</b></button>
               <v-btn v-if="row.link" icon="mdi-link-off" aria-label="Verknüpfung lösen" variant="text" size="small" @click="unlink(row.link)" />
             </div>
             <div class="tools">
@@ -222,7 +222,7 @@
           <section v-if="related.length" class="facts-related">
             <h3>Verknüpfte Dossiers</h3>
             <button v-for="row in related" :key="row.id" type="button" @click="emit('open', row.id)">
-              <small>{{ row.label }}</small>{{ row.title }}
+              {{ row.title }}
             </button>
           </section>
           </template>
@@ -391,13 +391,10 @@ function initials(title) {
   return title.split(/[\s-]+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
 }
 const people = computed(() => participants(file.value.links));
+// Verknüpfte Dossiers (in beide Richtungen über Verknüpfungen, keine Hierarchie).
 const related = computed(() => {
   const links = new Map(file.value.links.filter(row => row.related_id).map(row => [row.related_id, row]));
-  return props.items.flatMap(row => {
-    const link = links.get(row.id);
-    const label = row.id === file.value.parent_id ? 'Übergeordnet' : row.parent_id === file.value.id ? 'Untergeordnet' : link ? 'Verknüpft' : '';
-    return label ? [{ id: row.id, title: row.title, label, link }] : [];
-  });
+  return props.items.flatMap(row => links.has(row.id) ? [{ id: row.id, title: row.title, link: links.get(row.id) }] : []);
 });
 const showSuggestions = computed(() => (active.value !== 'timeline' || kind.value !== 'event') && !(active.value === 'docs' && origin.value === 'rule'));
 const empty = computed(() => !!file.value && !file.value.links.length && !file.value.events.length && !related.value.length);
@@ -844,9 +841,6 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 .hero div { padding-right: 14%; }
 .hero h1 { font-size: clamp(1.38rem, 3cqw, 2rem); letter-spacing: -.025em; }
 .hero .symbol { background: rgb(var(--v-theme-surface)); box-shadow: 0 4px 16px #13263710; }
-.status { display: inline-flex; align-items: center; gap: 6px; margin-left: 9px; }
-.status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #299976; }
-.status.closed::before { background: currentColor; }
 .head-actions { display: inline-flex; align-items: center; gap: 2px; }
 .head-actions .favorite { color: #d49a1f; }
 .origin-mark { margin-right: 5px; vertical-align: -1px; color: color-mix(in srgb, var(--accent) 70%, rgb(var(--v-theme-on-surface))); opacity: .8; }

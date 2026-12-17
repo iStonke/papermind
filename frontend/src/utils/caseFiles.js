@@ -6,12 +6,11 @@ const SORTS = {
   updated: (a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at),
 };
 
-export function groupFiles(items, categories, { search = '', category, state, grouped, sort, kind = 'all', favorites = false }) {
+export function groupFiles(items, categories, { search = '', category, grouped, sort, kind = 'all', favorites = false }) {
   const names = new Map(categories.map(c => [c.value, c.title]));
   const words = search.toLocaleLowerCase('de').trim().split(/\s+/);
   const rows = items.filter(item => {
     if (category && item.category !== category) return false;
-    if (state === 'active' && item.closed || state === 'closed' && !item.closed) return false;
     if (kind === 'auto' && !item.rules_enabled || kind === 'manual' && item.rules_enabled) return false;
     if (favorites && !item.is_favorite) return false;
     const text = [item.title, item.description, names.get(item.category)].join(' ').toLocaleLowerCase('de');
@@ -19,7 +18,6 @@ export function groupFiles(items, categories, { search = '', category, state, gr
   });
   rows.sort(SORTS[sort] || SORTS.updated);
   const mode = grouped === true ? 'category' : grouped || 'none';
-  if (mode === 'hierarchy') return hierarchyGroups(rows, items);
   // Regelbasierte Dossiers zuerst, dann rein manuell gepflegte.
   if (mode === 'automation') {
     return [{ title: 'Automatisch', rows: rows.filter(row => row.rules_enabled) },
@@ -30,53 +28,11 @@ export function groupFiles(items, categories, { search = '', category, state, gr
     .filter(group => group.rows.length);
 }
 
-/**
- * Gruppen je Hauptdossier mit Unterdossiers (in Baumreihenfolge, `depth` gesetzt);
- * Dossiers ohne Verwandte landen gesammelt in „Einzelne Dossiers“.
- */
-export function hierarchyGroups(rows, all = rows) {
-  const visible = new Set(rows.map(row => row.id));
-  const byId = new Map(all.map(row => [row.id, row]));
-  const children = new Map();
-  for (const row of rows) {
-    // Ist das Elternteil ausgefiltert, rückt das Dossier eine Ebene hoch.
-    let parent = row.parent_id;
-    while (parent && !visible.has(parent)) parent = byId.get(parent)?.parent_id;
-    if (!children.has(parent || null)) children.set(parent || null, []);
-    children.get(parent || null).push(row);
-  }
-  const walk = (row, depth, out) => {
-    out.push({ ...row, depth });
-    for (const child of children.get(row.id) || []) walk(child, depth + 1, out);
-    return out;
-  };
-  const groups = [];
-  const single = [];
-  for (const root of children.get(null) || []) {
-    if (children.has(root.id)) groups.push({ title: root.title, rows: walk(root, 0, []) });
-    else single.push({ ...root, depth: 0 });
-  }
-  if (single.length) groups.push({ title: groups.length ? 'Einzelne Dossiers' : '', rows: single });
-  return groups;
-}
-
 /** Herkunftsfilter der Dokumentliste: manuell umfasst auch „beides“. */
 export function filterByOrigin(rows, origin) {
   if (origin === 'manual') return rows.filter(row => row.origin !== 'rule');
   if (origin === 'rule') return rows.filter(row => row.origin === 'rule' || row.origin === 'both');
   return rows;
-}
-
-export function possibleParents(items, id) {
-  const excluded = new Set([id]);
-  const children = new Map();
-  for (const row of items) {
-    if (!row.parent_id) continue;
-    if (!children.has(row.parent_id)) children.set(row.parent_id, []);
-    children.get(row.parent_id).push(row.id);
-  }
-  for (const key of excluded) for (const child of children.get(key) || []) excluded.add(child);
-  return items.filter(row => !excluded.has(row.id));
 }
 
 export function period(item) {

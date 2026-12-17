@@ -1,32 +1,61 @@
 <template>
   <div class="sf-rule-editor">
-    <div class="sf-rules__list" :class="{ 'sf-rules__list--stacked': stacked }">
-      <div v-for="rule in modelValue" :key="rule.id" class="sf-rule-row">
-        <v-select
-          :model-value="rule.field"
-          density="comfortable"
-          variant="outlined"
-          hide-details
-          :items="fieldOptions"
-          item-title="label"
-          item-value="value"
-          @update:model-value="setRuleField(rule.id, $event)"
-        />
+    <div class="sf-rules__list" :class="{ 'sf-rules__list--stacked': stacked, 'sf-rules__list--slim': slim }">
+      <div v-for="rule in modelValue" :key="rule.id" class="sf-rule-row"
+        :class="{ 'sf-rule-row--invalid': rule.id === invalidId, 'sf-rule-row--range': rule.op === 'between' }">
+        <template v-if="slim">
+          <!-- Schlank: Feld und Vergleich als Textauswahl, die Regel liest sich wie ein Satz. -->
+          <v-menu :model-value="fieldMenu === rule.id" location="bottom start" :offset="4"
+            @update:model-value="fieldMenu = $event ? rule.id : null">
+            <template #activator="{ props: menuProps }">
+              <button v-bind="menuProps" type="button" class="sf-pick" :disabled="disabled" aria-label="Feld wählen">
+                {{ labelOf(fieldOptions, rule.field) }}<v-icon size="16">mdi-chevron-down</v-icon>
+              </button>
+            </template>
+            <v-list density="compact" class="pm-menu" max-height="320">
+              <v-list-item v-for="option in fieldOptions" :key="option.value" :title="option.label"
+                :active="option.value === rule.field" @click="setRuleField(rule.id, option.value)" />
+            </v-list>
+          </v-menu>
+          <v-menu location="bottom start" :offset="4">
+            <template #activator="{ props: menuProps }">
+              <button v-bind="menuProps" type="button" class="sf-pick sf-pick--op" :disabled="disabled" aria-label="Vergleich wählen">
+                {{ labelOf(operatorOptions(rule.field), rule.op) }}<v-icon size="16">mdi-chevron-down</v-icon>
+              </button>
+            </template>
+            <v-list density="compact" class="pm-menu">
+              <v-list-item v-for="option in operatorOptions(rule.field)" :key="option.value" :title="option.label"
+                :active="option.value === rule.op" @click="setRuleOp(rule.id, option.value)" />
+            </v-list>
+          </v-menu>
+        </template>
+        <template v-else>
+          <v-select
+            :model-value="rule.field"
+            density="comfortable"
+            variant="outlined"
+            hide-details
+            :items="fieldOptions"
+            item-title="label"
+            item-value="value"
+            @update:model-value="setRuleField(rule.id, $event)"
+          />
 
-        <v-select
-          :model-value="rule.op"
-          density="comfortable"
-          variant="outlined"
-          hide-details
-          :items="operatorOptions(rule.field)"
-          item-title="label"
-          item-value="value"
-          @update:model-value="setRuleOp(rule.id, $event)"
-        />
+          <v-select
+            :model-value="rule.op"
+            density="comfortable"
+            variant="outlined"
+            hide-details
+            :items="operatorOptions(rule.field)"
+            item-title="label"
+            item-value="value"
+            @update:model-value="setRuleOp(rule.id, $event)"
+          />
+        </template>
 
         <div class="sf-rule-row__value">
           <template v-if="isNoValueOp(rule.op)">
-            <div class="sf-rule-row__empty">Kein Wert nötig</div>
+            <div v-if="!slim" class="sf-rule-row__empty">Kein Wert nötig</div>
           </template>
 
           <template v-else-if="rule.op === 'between'">
@@ -34,19 +63,13 @@
               <v-text-field
                 :model-value="rule.from"
                 type="date"
-                density="comfortable"
-                variant="outlined"
-                hide-details
-                label="Von"
+                v-bind="control('Von')"
                 @update:model-value="setRuleRange(rule.id, 'from', $event)"
               />
               <v-text-field
                 :model-value="rule.to"
                 type="date"
-                density="comfortable"
-                variant="outlined"
-                hide-details
-                label="Bis"
+                v-bind="control('Bis')"
                 @update:model-value="setRuleRange(rule.id, 'to', $event)"
               />
             </div>
@@ -63,10 +86,7 @@
               multiple
               chips
               closable-chips
-              density="comfortable"
-              variant="outlined"
-              hide-details
-              label="Werte"
+              v-bind="control('Werte')"
               @update:model-value="setRuleValues(rule.id, $event)"
             />
           </template>
@@ -77,10 +97,7 @@
               :items="ocrStatusOptions"
               item-title="label"
               item-value="value"
-              density="comfortable"
-              variant="outlined"
-              hide-details
-              label="Status"
+              v-bind="control('Status')"
               @update:model-value="setRuleValue(rule.id, $event)"
             />
           </template>
@@ -91,10 +108,7 @@
               :items="favoriteOptions"
               item-title="label"
               item-value="value"
-              density="comfortable"
-              variant="outlined"
-              hide-details
-              label="Favorit"
+              v-bind="control('Favorit')"
               @update:model-value="setRuleValue(rule.id, $event)"
             />
           </template>
@@ -103,10 +117,7 @@
             <v-combobox
               :model-value="rule.value"
               :items="tagOptions"
-              density="comfortable"
-              variant="outlined"
-              hide-details
-              label="Tag"
+              v-bind="control('Tag')"
               @update:model-value="setRuleValue(rule.id, $event)"
             />
           </template>
@@ -115,10 +126,7 @@
             <v-combobox
               :model-value="rule.value"
               :items="categoryOptions"
-              density="comfortable"
-              variant="outlined"
-              hide-details
-              label="Dokumenttyp"
+              v-bind="control('Dokumenttyp')"
               @update:model-value="setRuleValue(rule.id, $event)"
             />
           </template>
@@ -131,10 +139,7 @@
               item-value="value"
               :return-object="false"
               :custom-filter="correspondentFilter"
-              density="comfortable"
-              variant="outlined"
-              hide-details
-              label="Korrespondent"
+              v-bind="control('Korrespondent')"
               @update:model-value="setRuleValue(rule.id, $event)"
             />
           </template>
@@ -143,10 +148,7 @@
             <v-text-field
               :model-value="rule.value"
               type="date"
-              density="comfortable"
-              variant="outlined"
-              hide-details
-              label="Datum"
+              v-bind="control('Datum')"
               @update:model-value="setRuleValue(rule.id, $event)"
             />
           </template>
@@ -154,10 +156,7 @@
           <template v-else>
             <v-text-field
               :model-value="rule.value"
-              density="comfortable"
-              variant="outlined"
-              hide-details
-              label="Wert"
+              v-bind="control('Wert')"
               @update:model-value="setRuleValue(rule.id, $event)"
             />
           </template>
@@ -168,13 +167,17 @@
           size="small"
           variant="text"
           :disabled="modelValue.length <= 1 || disabled"
+          :class="{ 'sf-remove--hidden': slim && modelValue.length <= 1 }"
           aria-label="Regel entfernen"
           @click="removeRule(rule.id)"
         />
       </div>
     </div>
     <div class="sf-rules__footer">
-      <v-btn class="sf-add-btn" variant="tonal" color="primary" prepend-icon="mdi-plus" :size="stacked ? 'small' : 'default'"
+      <button v-if="slim" type="button" class="sf-add-link" :disabled="disabled" @click="addRule">
+        <v-icon size="16">mdi-plus</v-icon> Bedingung
+      </button>
+      <v-btn v-else class="sf-add-btn" variant="tonal" color="primary" prepend-icon="mdi-plus" :size="stacked ? 'small' : 'default'"
         :disabled="disabled" @click="addRule">
         Regel hinzufügen
       </v-btn>
@@ -186,7 +189,7 @@
 <script setup>
 // Regelzeilen des intelligenten Ordners; v-model ist die Liste der UI-Regeln
 // (siehe utils/smartRules.js). Die Trefferlogik UND/ODER verwaltet der Aufrufer.
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { correspondentDisplayName } from '../utils/correspondentHierarchy.js';
 import { createCorrespondentItemFilter } from '../utils/correspondentFilter.js';
 import { useSettingsStore } from '../stores/settings.js';
@@ -201,6 +204,10 @@ const props = defineProps({
   categories: { type: Array, default: () => [] },
   correspondents: { type: Array, default: () => [] },
   stacked: { type: Boolean, default: false },
+  /** Schlanke Darstellung: eine Zeile je Regel, Feld/Vergleich als Textauswahl, Werte ohne Beschriftung. */
+  slim: { type: Boolean, default: false },
+  /** Regel, die beim Speichern unvollständig war (wird markiert). */
+  invalidId: { type: String, default: null },
   disabled: { type: Boolean, default: false }
 });
 const emit = defineEmits(['update:modelValue']);
@@ -241,12 +248,26 @@ function listValueOptions(field) {
   return [];
 }
 
+const fieldMenu = ref(null);
+function labelOf(options, value) {
+  return options.find((option) => option.value === value)?.label || value;
+}
+// Gemeinsame Eingabe-Eigenschaften; schlank ohne Rahmen und Beschriftung, nur mit Platzhalter.
+function control(label) {
+  return props.slim
+    ? { density: 'compact', variant: 'solo-filled', flat: true, hideDetails: true, placeholder: label }
+    : { density: 'comfortable', variant: 'outlined', hideDetails: true, label };
+}
+
 function update(ruleId, change) {
   emit('update:modelValue', props.modelValue.map((rule) => (rule.id === ruleId ? change(rule) : rule)));
 }
 
 function addRule() {
-  emit('update:modelValue', [...props.modelValue, createRule()]);
+  const rule = createRule();
+  emit('update:modelValue', [...props.modelValue, rule]);
+  // Schlank: Die neue Bedingung beginnt mit der Feldauswahl.
+  if (props.slim) setTimeout(() => { fieldMenu.value = rule.id; }, 0);
 }
 
 function removeRule(ruleId) {
@@ -345,6 +366,54 @@ function setRuleRange(ruleId, key, nextValue) {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+/* Schlank: Feld · Vergleich · Wert · Entfernen in einer Zeile. */
+.sf-rule-editor:has(.sf-rules__list--slim) { container-type: inline-size; gap: 6px; }
+.sf-rules__list--slim { gap: 6px; }
+.sf-rules__list--slim .sf-rule-row {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 2px;
+  align-items: center;
+}
+.sf-rules__list--slim .sf-rule-row__value { margin-left: 4px; }
+.sf-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 36px;
+  padding: 0 4px 0 8px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: rgb(var(--v-theme-on-surface));
+}
+.sf-pick--op { font-weight: 500; color: rgba(var(--v-theme-on-surface), 0.7); }
+.sf-pick:hover:not(:disabled), .sf-pick[aria-expanded='true'] { background: rgba(var(--v-theme-on-surface), 0.06); }
+.sf-pick .v-icon { opacity: 0.55; }
+.sf-remove--hidden { visibility: hidden; }
+/* Zeitraum: zwei Datumsfelder brauchen die volle Breite. */
+.sf-rules__list--slim .sf-rule-row--range { grid-template-columns: auto minmax(0, 1fr) auto; }
+.sf-rules__list--slim .sf-rule-row--range .sf-rule-row__value { grid-column: 1 / 3; grid-row: 2; margin: 2px 0 0; }
+.sf-rule-row--invalid .sf-rule-row__value :deep(.v-field) {
+  box-shadow: inset 0 0 0 1px rgb(var(--v-theme-error));
+}
+.sf-add-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  margin-left: -2px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: rgb(var(--v-theme-primary));
+}
+.sf-add-link:hover:not(:disabled) { background: rgba(var(--v-theme-primary), 0.08); }
+@container (max-width: 340px) {
+  .sf-rules__list--slim .sf-rule-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .sf-rules__list--slim .sf-rule-row__value { grid-column: 1 / 3; grid-row: 2; margin-left: 0; }
 }
 
 @media (max-width: 760px) {

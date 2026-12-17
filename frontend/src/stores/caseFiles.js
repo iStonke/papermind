@@ -61,9 +61,7 @@ export const useCaseFileStore = defineStore('caseFiles', () => {
   }
 
   function remove(id) {
-    items.value = items.value
-      .filter((item) => item.id !== id)
-      .map((item) => (item.parent_id === id ? { ...item, parent_id: null } : item));
+    items.value = items.value.filter((item) => item.id !== id);
   }
 
   async function setFavorite(id, value) {

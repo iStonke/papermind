@@ -8,10 +8,6 @@
     <PmListHeader v-model:search="filters.search" v-model:view-mode="mode" title="Dossiers"
       :search-disabled="!items.length" :view-modes="modes" search-label="Dossiers durchsuchen" search-placeholder="Dossiers durchsuchen …">
       <template v-if="items.length" #actions>
-        <div class="case-status" role="group" aria-label="Dossierstatus">
-          <button v-for="tab in tabs" :key="tab.value" type="button" :aria-pressed="filters.state === tab.value"
-            @click="filters.state = tab.value">{{ tab.title }} <span>{{ tab.count }}</span></button>
-        </div>
         <div v-if="favoriteCount || automaticCount" class="case-quick" role="group" aria-label="Schnellfilter">
           <button v-if="favoriteCount" type="button" :aria-pressed="filters.favorites" title="Nur Favoriten"
             @click="filters.favorites = !filters.favorites"><v-icon size="15">mdi-star-outline</v-icon> {{ favoriteCount }}</button>
@@ -31,8 +27,6 @@
               <v-btn size="small" variant="text" color="primary" :disabled="!customized"
                 @click="resetOptions">Zurücksetzen</v-btn>
             </div>
-            <v-select v-model="filters.state" :items="tabs" label="Status" density="compact"
-              :item-title="tab => tab.title + ' (' + tab.count + ')'" variant="outlined" hide-details />
             <v-select v-model="filters.category" :items="categories" placeholder="Alle Kategorien" persistent-placeholder
               label="Kategorie" clearable density="compact" variant="outlined" hide-details />
             <v-select v-model="filters.kind" :items="kinds" label="Zuordnung" density="compact" variant="outlined" hide-details />
@@ -66,21 +60,19 @@
         <h2 v-if="group.title">{{ group.title }} <span>{{ group.rows.length }}</span></h2>
         <div :class="['records', mode]">
           <article v-for="item in group.rows" :key="item.id" class="record"
-            :class="{ favorite: item.is_favorite, nested: item.depth > 0 }"
-            :style="{ '--accent': item.color, '--depth': item.depth || 0 }" @contextmenu="openMenu(item, $event)">
+            :class="{ favorite: item.is_favorite }"
+            :style="{ '--accent': item.color }" @contextmenu="openMenu(item, $event)">
             <button type="button" class="open" :data-file-id="item.id" @click="openFile(item.id)" :aria-label="item.title + ' öffnen'">
               <span class="badge"><v-icon :icon="item.icon" :size="mode === 'compact' ? 17 : 23" /></span>
               <span class="identity">
                 <small>
-                  <span v-if="item.depth" class="branch" aria-hidden="true">↳ </span>{{ categoryNames.get(item.category) }}<template
-                    v-if="item.parent_id && !item.depth && parentTitles.get(item.parent_id)"> · in {{ parentTitles.get(item.parent_id) }}</template>
+                  {{ categoryNames.get(item.category) }}
                   <v-icon v-if="item.rules_enabled" class="auto" size="13" aria-label="Automatische Zuordnung aktiv"
                     title="Automatische Zuordnung aktiv">mdi-auto-fix</v-icon>
                 </small>
                 <strong>{{ item.title }}<v-icon v-if="item.rules_enabled && mode === 'compact'" class="auto" size="13"
                   aria-label="Automatische Zuordnung aktiv" title="Automatische Zuordnung aktiv">mdi-auto-fix</v-icon></strong>
               </span>
-              <span class="state" :class="{ closed: item.closed }">{{ item.closed ? 'Abgeschlossen' : 'Aktiv' }}</span>
               <span v-if="item.description || item.previews?.length" class="body">
                 <span v-if="item.description" class="description">{{ item.description }}</span>
                 <span v-else class="description muted">{{ latestLabel(item) }}</span>
@@ -114,8 +106,6 @@
         <v-list-item prepend-icon="mdi-pencil-outline" title="Bearbeiten" @click="edit(menu.item)" />
         <v-list-item prepend-icon="mdi-auto-fix" :title="menu.item.rules_enabled ? 'Regeln bearbeiten' : 'Automatisch zuordnen'"
           @click="edit(menu.item, { automation: true })" />
-        <v-list-item :prepend-icon="menu.item.closed ? 'mdi-folder-clock-outline' : 'mdi-archive-outline'"
-          :title="menu.item.closed ? 'Wieder aktivieren' : 'Abschließen'" @click="toggleClosed(menu.item)" />
         <v-divider />
         <v-list-item prepend-icon="mdi-delete-outline" title="Löschen" base-color="error" @click="confirmDelete(menu.item)" />
       </v-list>
@@ -124,25 +114,30 @@
     </template>
     <BaseDialog v-model="editor" title="Dossier bearbeiten"
       side-panel width="min(480px, 100vw)" max-width="100%" :icon="draft.icon" :loading="saving" :persistent="saving"
-      primary-text="Speichern" :primary-disabled="!draft.title.trim() || invalidPeriod || !!rulesProblem" @primary="save">
+      primary-text="Speichern" :primary-disabled="!draft.title.trim() || invalidPeriod" @primary="save">
       <div class="fields">
+        <nav class="edit-tabs" role="tablist" aria-label="Bereiche">
+          <button v-for="tab in editTabs" :id="'case-edit-tab-' + tab.value" :key="tab.value" type="button" role="tab"
+            :aria-selected="editTab === tab.value" :aria-controls="'case-edit-' + tab.value" @click="editTab = tab.value">
+            {{ tab.title }}<span v-if="tab.value === 'rules' && auto.enabled" class="edit-tab-state">An</span>
+          </button>
+        </nav>
+        <div v-if="editTab === 'general'" id="case-edit-general" class="edit-panel" role="tabpanel"
+          aria-labelledby="case-edit-tab-general">
         <v-text-field v-model="draft.title" label="Bezeichnung" placeholder="z. B. Wohnung Auberg" maxlength="160"
           variant="outlined" density="comfortable" hide-details @keydown.enter.prevent="save" />
-        <div class="pair">
+        <div class="pair pair--category">
           <v-select :model-value="draft.category" :items="categories" label="Kategorie" variant="outlined"
             density="comfortable" hide-details @update:model-value="chooseCategory" />
-          <v-select v-model="draft.closed" :items="statuses" label="Status" variant="outlined" density="comfortable" hide-details />
+          <v-select v-model="draft.default_view" :items="views" label="Beim Öffnen anzeigen"
+            variant="outlined" density="comfortable" hide-details />
         </div>
         <v-textarea v-model="draft.description" label="Beschreibung" rows="3" maxlength="10000" variant="outlined" hide-details />
         <div class="pair">
           <v-text-field v-model="draft.starts_on" type="date" label="Beginn" clearable density="comfortable" variant="outlined" hide-details />
           <v-text-field v-model="draft.ends_on" type="date" label="Ende" clearable density="comfortable" variant="outlined" hide-details />
         </div>
-        <small :class="{ warning: invalidPeriod }">{{ invalidPeriod ? 'Das Ende liegt vor dem Beginn.' : 'Leere Datumsfelder werden aus Dokumenten und Ereignissen abgeleitet.' }}</small>
-        <v-select v-if="parents.length" v-model="draft.parent_id" :items="parents" item-value="id" clearable
-          label="Übergeordnetes Dossier" variant="outlined" density="comfortable" hide-details />
-        <v-select v-model="draft.default_view" :items="views" label="Beim Öffnen anzeigen"
-          variant="outlined" density="comfortable" hide-details />
+        <small v-if="invalidPeriod" class="warning">Das Ende liegt vor dem Beginn.</small>
         <fieldset><legend>Symbol</legend>
           <button v-for="c in categories" :key="c.value" type="button" :aria-label="c.title" :title="c.title"
             :aria-pressed="draft.icon === c.icon" @click="draft.icon = c.icon"><v-icon size="20" :icon="c.icon" /></button>
@@ -151,39 +146,49 @@
           <button v-for="c in categories" :key="c.value" type="button" :aria-label="'Farbe ' + c.color"
             :aria-pressed="draft.color === c.color" @click="draft.color = c.color"><span :style="{background: c.color}" /></button>
         </fieldset>
-        <section class="automation" :class="{ expanded: auto.open }">
-          <button type="button" class="automation-head" :aria-expanded="auto.open" aria-controls="case-automation"
-            @click="auto.open = !auto.open">
+        </div>
+        <!-- Schalter = auf/zu; eingeschaltet stehen die Bedingungen direkt darunter. -->
+        <section v-else id="case-automation" class="automation edit-panel" role="tabpanel" aria-labelledby="case-edit-tab-rules"
+          :class="{ expanded: auto.enabled }">
+          <label class="automation-head">
             <v-icon size="19">mdi-auto-fix</v-icon>
-            <span>Automatische Zuordnung</span>
-            <small>{{ automationSummary }}</small>
-            <v-icon size="18">{{ auto.open ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
-          </button>
-          <div v-if="auto.open" id="case-automation" class="automation-body">
+            <span><b>Automatische Zuordnung</b><small>Passende Dokumente landen automatisch hier.</small></span>
             <v-switch v-model="auto.enabled" color="primary" density="compact" hide-details inset
-              label="Passende Dokumente automatisch aufnehmen" />
-            <p class="hint">Neue und geänderte Dokumente, die die Regeln erfüllen, erscheinen ohne weiteres Zutun im Dossier.
-              Manuell zugeordnete Dokumente bleiben unabhängig davon erhalten.</p>
-            <template v-if="auto.enabled">
-              <div class="match" role="group" aria-label="Trefferlogik">
-                <button v-for="option in matchChoices" :key="option.value" type="button"
-                  :aria-pressed="auto.matchOp === option.value" @click="setMatch(option.value)">{{ option.title }}</button>
-              </div>
+              aria-label="Automatische Zuordnung" />
+          </label>
+          <div v-if="auto.enabled" class="automation-body">
+              <p v-if="auto.rules.length > 1" class="match">Dokumente, die
+                <v-menu location="bottom start" :offset="4">
+                  <template #activator="{ props: menuProps }">
+                    <button v-bind="menuProps" type="button">{{ auto.matchOp === 'OR' ? 'mindestens eine' : 'alle' }}<v-icon
+                      size="15">mdi-chevron-down</v-icon></button>
+                  </template>
+                  <v-list density="compact" class="pm-menu">
+                    <v-list-item v-for="option in matchChoices" :key="option.value" :title="option.title"
+                      :active="auto.matchOp === option.value" @click="setMatch(option.value)" />
+                  </v-list>
+                </v-menu>
+                {{ auto.matchOp === 'OR' ? 'Bedingung erfüllen' : 'Bedingungen erfüllen' }}</p>
               <p v-if="auto.nested && !auto.dirty" class="hint">Diese Regeln enthalten verschachtelte Gruppen. Sie bleiben
                 unverändert erhalten, solange du hier nichts änderst.</p>
-              <SmartRuleEditor :model-value="auto.rules" stacked :tags="tagStore.tags"
-                :categories="categoryStore.categoryNames" :correspondents="correspondentStore.correspondents"
+              <SmartRuleEditor :model-value="auto.rules" slim :invalid-id="showRuleProblem ? ruleQuery.problemId : null"
+                :tags="tagStore.tags" :categories="categoryStore.categoryNames" :correspondents="correspondentStore.correspondents"
                 @update:model-value="setRules">
                 <template #footer>
-                  <span class="hits" role="status">
+                  <button v-if="rulePreview.total" type="button" class="hits" :aria-expanded="auto.showMatches"
+                    @click="auto.showMatches = !auto.showMatches">
+                    <v-progress-circular v-if="rulePreview.loading" indeterminate size="12" width="2" />
+                    {{ hitLabel }}<v-icon size="16">{{ auto.showMatches ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+                  </button>
+                  <span v-else class="hits" role="status">
                     <v-progress-circular v-if="rulePreview.loading" indeterminate size="12" width="2" />
                     {{ hitLabel }}
                   </span>
                 </template>
               </SmartRuleEditor>
+              <small v-if="showRuleProblem && rulesProblem" class="warning" role="alert">{{ rulesProblem }}</small>
               <small v-if="rulePreview.error" class="warning" role="alert">{{ rulePreview.error }}</small>
-              <div v-if="rulePreview.items.length" class="matches">
-                <h3>Vorschau</h3>
+              <div v-if="auto.showMatches && rulePreview.items.length" class="matches">
                 <div v-for="doc in rulePreview.items" :key="doc.document_id" class="match-row">
                   <v-icon size="17">mdi-file-document-outline</v-icon>
                   <span><b>{{ doc.title }}</b><small>{{ [dateLabel(doc.document_date), doc.sender, doc.manual ? 'auch manuell zugeordnet' : ''].filter(Boolean).join(' · ') }}</small></span>
@@ -194,7 +199,6 @@
                   und {{ rulePreview.total - rulePreview.items.length }} weitere
                 </small>
               </div>
-            </template>
             <div v-if="exclusions.length" class="matches">
               <h3>Ausgeschlossene Dokumente <span>{{ exclusions.length }}</span></h3>
               <div v-for="doc in exclusions" :key="doc.document_id" class="match-row">
@@ -206,7 +210,6 @@
             </div>
           </div>
         </section>
-        <small v-if="rulesProblem && auto.enabled" class="warning" role="alert">{{ rulesProblem }}</small>
         <small v-if="error" class="warning" role="alert">{{ error }}</small>
       </div>
     </BaseDialog>
@@ -221,8 +224,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
-import { dateLabel, groupFiles, possibleParents, period } from '../utils/caseFiles.js';
-import { buildQueryDefinition, createRule, hasNestedGroups, rulesFromQuery } from '../utils/smartRules.js';
+import { dateLabel, groupFiles, period } from '../utils/caseFiles.js';
+import { buildQueryDefinition, createRule, hasNestedGroups, isBlankRule, rulesFromQuery } from '../utils/smartRules.js';
 import { useTagStore } from '../stores/tags.js';
 import { useCategoryStore } from '../stores/categories.js';
 import { useCorrespondentStore } from '../stores/correspondents.js';
@@ -291,27 +294,31 @@ const deleting = ref(false);
 const target = ref(null);
 const editingId = ref(null);
 const draft = ref({ title: '' });
-const parents = computed(() => possibleParents(items.value, editingId.value));
+// Bearbeiten-Dialog: Stammdaten und automatische Zuordnung getrennt.
+const editTabs = [{ value: 'general', title: 'Allgemein' }, { value: 'rules', title: 'Regeln' }];
+const editTab = ref('general');
 const invalidPeriod = computed(() => !!(draft.value.starts_on && draft.value.ends_on && draft.value.starts_on > draft.value.ends_on));
 const modes = [{ value: 'cards', label: 'Karten', icon: 'mdi-view-grid-outline' },
   { value: 'list', label: 'Liste', icon: 'mdi-view-list-outline' },
   { value: 'compact', label: 'Kompakt', icon: 'mdi-view-headline' }];
-const statuses = [{ value: false, title: 'Aktiv' }, { value: true, title: 'Abgeschlossen' }];
 const sorts = [{ value: 'updated', title: 'Zuletzt geändert' }, { value: 'name', title: 'Name A–Z' },
   { value: 'documents', title: 'Meiste Dokumente' }];
 const kinds = [{ value: 'all', title: 'Alle Dossiers' }, { value: 'auto', title: 'Mit automatischer Zuordnung' },
   { value: 'manual', title: 'Nur manuell' }];
 const groupings = [{ value: 'none', title: 'Keine' }, { value: 'category', title: 'Nach Kategorie' },
-  { value: 'automation', title: 'Automatisch / Manuell' }, { value: 'hierarchy', title: 'Nach Haupt- und Unterdossiers' }];
+  { value: 'automation', title: 'Automatisch / Manuell' }];
 // Ansicht und Filter bleiben über Sitzungen erhalten (ohne Suchbegriff).
 const VIEW_KEY = 'pm.caseFiles.view.v1';
-const DEFAULTS = { category: null, state: 'all', grouped: 'none', sort: 'updated', kind: 'all', favorites: false };
+const DEFAULTS = { category: null, grouped: 'none', sort: 'updated', kind: 'all', favorites: false };
 function restoreView() {
   try {
     const saved = JSON.parse(localStorage.getItem(VIEW_KEY)) || {};
-    const filters = { ...DEFAULTS, ...saved.filters };
-    // Nicht mehr angebotene Sortierungen (z. B. die frühere eigene Reihenfolge) fallen auf den Standard zurück.
+    // Nur bekannte Einstellungen übernehmen; entfallene (z. B. Status) werden verworfen.
+    const filters = { ...DEFAULTS };
+    for (const key of Object.keys(DEFAULTS)) if (saved.filters && key in saved.filters) filters[key] = saved.filters[key];
+    // Nicht mehr angebotene Sortierungen und Gruppierungen fallen auf den Standard zurück.
     if (!sorts.some(option => option.value === filters.sort)) filters.sort = DEFAULTS.sort;
+    if (!groupings.some(option => option.value === filters.grouped)) filters.grouped = DEFAULTS.grouped;
     return { mode: modes.some(m => m.value === saved.mode) ? saved.mode : 'cards', filters };
   } catch { return { mode: 'cards', filters: { ...DEFAULTS } }; }
 }
@@ -327,7 +334,6 @@ const menuLabel = computed(() => customized.value ? 'Filter und Sortierung angep
 function resetOptions() { Object.assign(filters, DEFAULTS); }
 const favoriteCount = computed(() => items.value.filter(item => item.is_favorite).length);
 const automaticCount = computed(() => items.value.filter(item => item.rules_enabled).length);
-const parentTitles = computed(() => new Map(items.value.map(item => [item.id, item.title])));
 function latestLabel(item) {
   const doc = item.previews?.[0];
   return doc ? 'Zuletzt: ' + doc.title : '';
@@ -343,21 +349,8 @@ async function setFavorite(id, value) {
   catch (e) { notify({ type: 'error', message: e.message || 'Favorit konnte nicht gespeichert werden.' }); }
   if (fileId.value === id) revision.value++;
 }
-async function toggleClosed(item) {
-  const { title, description, category, icon, color, parent_id, closed, starts_on, ends_on } = item;
-  try {
-    store.upsert(await apiPut(base + '/' + item.id,
-      { title, description, category, icon, color, parent_id, closed: !closed, starts_on, ends_on }));
-  } catch (e) { notify({ type: 'error', message: e.message || 'Status konnte nicht geändert werden.' }); }
-}
 const groups = computed(() => groupFiles(items.value, categories.value, filters));
-const tabs = computed(() => {
-  const closed = items.value.filter(item => item.closed).length;
-  return [{ title: 'Alle', value: 'all', count: items.value.length },
-    { title: 'Aktiv', value: 'active', count: items.value.length - closed },
-    { title: 'Abgeschlossen', value: 'closed', count: closed }];
-});
-function resetFilters() { Object.assign(filters, { search: '', category: null, state: 'all', kind: 'all', favorites: false }); }
+function resetFilters() { Object.assign(filters, { search: '', category: null, kind: 'all', favorites: false }); }
 async function load() {
   loading.value = true;
   loadError.value = '';
@@ -369,12 +362,13 @@ async function load() {
 }
 function edit(row, { automation = false, addRule = false } = {}) {
   editingId.value = row.id;
-  const { title, description, category, icon, color, parent_id, closed, starts_on, ends_on, default_view } = row;
-  draft.value = { title, description, category, icon, color, parent_id, closed, starts_on, ends_on,
+  const { title, description, category, icon, color, starts_on, ends_on, default_view } = row;
+  draft.value = { title, description, category, icon, color, starts_on, ends_on,
     default_view: default_view || 'overview' };
   const hydrated = rulesFromQuery(row.rules_json);
   Object.assign(auto, { open: automation || !!row.rules_enabled, enabled: !!row.rules_enabled, matchOp: hydrated.matchOp,
-    rules: hydrated.rules, stored: row.rules_json || null, nested: hasNestedGroups(row.rules_json), dirty: false });
+    rules: hydrated.rules, stored: row.rules_json || null, nested: hasNestedGroups(row.rules_json), dirty: false,
+    showMatches: false });
   if (addRule) {
     // Ohne Regeln startet die Automatik mit ihrer leeren Startregel; sonst kommt eine weitere dazu.
     // Verschachtelte Regeln bleiben unangetastet, bis man sie hier selbst ändert.
@@ -382,12 +376,12 @@ function edit(row, { automation = false, addRule = false } = {}) {
     else if (!auto.nested) Object.assign(auto, { rules: [...auto.rules, createRule()], dirty: true });
   }
   Object.assign(rulePreview, { loading: false, total: null, excluded: 0, manual: 0, items: [], error: '' });
+  showRuleProblem.value = false;
   exclusions.value = [];
   exclusionsChanged = false;
   error.value = '';
+  editTab.value = automation ? 'rules' : 'general';
   editor.value = true;
-  if (automation) nextTick(() => setTimeout(() => document.querySelector('#case-automation')
-    ?.closest('section')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 250));
   loadRuleSources();
   loadExclusions(row.id);
 }
@@ -398,8 +392,11 @@ const categoryStore = useCategoryStore();
 const correspondentStore = useCorrespondentStore();
 const views = [{ value: 'overview', title: 'Überblick' }, { value: 'timeline', title: 'Chronologie' },
   { value: 'docs', title: 'Dokumente' }, { value: 'people', title: 'Beteiligte' }, { value: 'notes', title: 'Notizen' }];
-const matchChoices = [{ value: 'AND', title: 'Alle Regeln erfüllt' }, { value: 'OR', title: 'Mindestens eine Regel' }];
-const auto = reactive({ open: false, enabled: false, matchOp: 'AND', rules: [], stored: null, nested: false, dirty: false });
+const matchChoices = [{ value: 'AND', title: 'Alle Bedingungen' }, { value: 'OR', title: 'Mindestens eine Bedingung' }];
+const auto = reactive({ open: false, enabled: false, matchOp: 'AND', rules: [], stored: null, nested: false, dirty: false,
+  showMatches: false });
+// Unvollständige Bedingungen werden erst nach einem Speicherversuch markiert.
+const showRuleProblem = ref(false);
 const rulePreview = reactive({ loading: false, total: null, excluded: 0, manual: 0, items: [], error: '' });
 const exclusions = ref([]);
 const excluding = ref(false);
@@ -418,19 +415,20 @@ function setMatch(op) {
 // Unveränderte (ggf. verschachtelte) Regeln werden so gespeichert, wie sie sind.
 const ruleQuery = computed(() => {
   if (!auto.dirty && auto.stored) return { query: auto.stored };
-  try { return { query: buildQueryDefinition(auto.matchOp, auto.rules) }; }
-  catch (e) { return { problem: e.message }; }
+  // Ganz leere Bedingungen (z. B. gerade hinzugefügt) zählen nicht mit.
+  const filled = auto.rules.filter(rule => !isBlankRule(rule));
+  if (!filled.length) return { problem: 'Mindestens eine Bedingung braucht einen Wert.', problemId: auto.rules[0]?.id || null };
+  try { return { query: buildQueryDefinition(auto.matchOp, filled) }; }
+  catch (e) {
+    const index = Number(/Regel (\d+)/.exec(e.message)?.[1]) - 1;
+    return { problem: e.message.replace(/^Regel \d+:?\s*/, ''), problemId: filled[index]?.id || null };
+  }
 });
 const rulesProblem = computed(() => auto.enabled ? ruleQuery.value.problem || '' : '');
 const hitLabel = computed(() => {
   if (rulePreview.total == null) return rulePreview.loading ? 'Treffer werden gezählt …' : '';
   const hits = rulePreview.total === 1 ? '1 Treffer' : rulePreview.total + ' Treffer';
   return rulePreview.excluded ? hits + ' · ' + rulePreview.excluded + ' ausgeschlossen' : hits;
-});
-const automationSummary = computed(() => {
-  if (!auto.enabled) return 'Aus';
-  if (rulePreview.total == null) return 'Aktiv';
-  return 'Aktiv · ' + (rulePreview.total === 1 ? '1 Treffer' : rulePreview.total + ' Treffer');
 });
 let previewTimer;
 let previewController;
@@ -512,8 +510,8 @@ async function mutate(action) {
 }
 function save() {
   if (!draft.value.title.trim() || invalidPeriod.value) return;
+  if (rulesProblem.value) { showRuleProblem.value = true; editTab.value = 'rules'; return; }
   return mutate(async () => {
-    if (rulesProblem.value) return;
     const body = { ...draft.value, starts_on: draft.value.starts_on || null, ends_on: draft.value.ends_on || null,
       rules_enabled: auto.enabled };
     if (auto.dirty && ruleQuery.value.query) body.rules_json = ruleQuery.value.query;
@@ -549,22 +547,6 @@ onMounted(load);
 .cases :deep(.pm-list-header__title) { flex-shrink: 0; }
 .cases :deep(.pm-searchbar--header) { max-width: 420px; min-width: 0; }
 .cases :deep(.pm-list-header__actions) { margin-left: auto; }
-.case-status { display: none; }
-@container (min-width: 880px) {
-  .case-status {
-    display: flex; padding: 3px; margin-right: 10px; gap: 2px; border-radius: 11px;
-    background: rgba(var(--v-theme-on-surface), .055);
-  }
-  .case-status button {
-    display: flex; align-items: center; gap: 7px; padding: 0 clamp(10px, 1.2cqw, 18px);
-    height: 30px; border-radius: 8px; color: var(--muted); font-size: .83rem; font-weight: 550;
-  }
-  .case-status span { font-size: .76rem; font-variant-numeric: tabular-nums; }
-  .case-status button:hover { color: rgb(var(--v-theme-on-surface)); }
-  .case-status button[aria-pressed=true] {
-    color: rgb(var(--v-theme-primary)); background: rgb(var(--v-theme-surface)); box-shadow: 0 1px 5px #101c321a;
-  }
-}
 /* Titel und Aktionen lassen ab 450 px genug Platz für die aktive Suche. */
 @container (min-width: 450px) {
   .cases :deep(.pm-list-header--search-focused .pm-list-header__title) {
@@ -606,9 +588,8 @@ onMounted(load);
 }
 .identity { min-width: 0; grid-column: 2 / -1; padding-right: 64px; }
 .identity .auto { margin-left: 5px; vertical-align: -2px; color: color-mix(in srgb, var(--accent) 75%, rgb(var(--v-theme-on-surface))); }
-.branch { color: var(--muted); }
 .identity small, .identity strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.identity small, .state, .dates, .metrics { color: var(--muted); font-size: .76rem; }
+.identity small, .dates, .metrics { color: var(--muted); font-size: .76rem; }
 .identity strong { font-weight: 620; font-size: 1.03rem; margin-top: 2px; }
 .body { grid-column: 1 / -1; grid-row: 2; align-self: stretch; display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
 .description.muted { font-style: italic; opacity: .85; }
@@ -625,12 +606,9 @@ onMounted(load);
 }
 .description { flex: 1; min-width: 0; color: var(--muted); font-size: .88rem;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.state { grid-column: 3; grid-row: 4; display: flex; align-items: center; gap: 6px; }
-.state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #2da47b; }
-.state.closed::before { background: currentColor; }
 .metrics { grid-column: 1 / -1; grid-row: 3; gap: 8px 14px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--line); }
 .metrics span { gap: 5px; }
-.dates { grid-column: 1 / 3; grid-row: 4; }
+.dates { grid-column: 1 / -1; grid-row: 4; }
 .record .options { position: absolute; right: 10px; top: 16px; color: var(--muted); }
 .record .star { position: absolute; right: 42px; top: 16px; color: var(--muted); opacity: 0; }
 .record:is(:hover, :focus-within) .star, .record.favorite .star { opacity: 1; }
@@ -644,68 +622,81 @@ onMounted(load);
 .case-quick button:hover { color: rgb(var(--v-theme-on-surface)); }
 .case-quick button[aria-pressed=true] { color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .12); }
 .list .record { border-radius: 12px; margin-bottom: 5px; }
-.list .record, .compact .record { margin-left: calc(var(--depth, 0) * 24px); }
-.list .open { min-height: 70px; padding: 10px 84px 10px 14px; grid-template-columns: auto minmax(0, 1fr) minmax(150px, 25%) 170px 106px; }
-.list .identity, .list .metrics, .list .dates, .list .state { grid-area: auto; }
+.list .open { min-height: 70px; padding: 10px 84px 10px 14px; grid-template-columns: auto minmax(0, 1fr) minmax(150px, 25%) 170px; }
+.list .identity, .list .metrics, .list .dates { grid-area: auto; }
 .list .identity { padding: 0; }
 .list .metrics { border: 0; padding: 0; }
 .list .body { display: none; }
 .compact .record { border-radius: 10px; margin-bottom: 8px; }
 .compact .open {
   min-height: 42px; padding: 4px 84px 4px 10px; gap: 10px;
-  grid-template-columns: auto minmax(0, 1fr) 90px minmax(120px, 190px) 100px;
+  grid-template-columns: auto minmax(0, 1fr) 90px minmax(120px, 190px);
 }
-.compact .identity, .compact .metrics, .compact .dates, .compact .state { grid-area: auto; }
+.compact .identity, .compact .metrics, .compact .dates { grid-area: auto; }
 .compact .identity { padding: 0; }
 .compact .identity small { display: none; }
 .compact .identity strong { font-size: .92rem; margin: 0; }
 .compact .badge { width: 30px; height: 30px; border-radius: 9px; }
 .compact .metrics { border: 0; padding: 0; }
 .compact .body { display: none; }
-.compact .state { order: 2; }
 .compact .record .options, .compact .record .star { top: 50%; transform: translateY(-50%); }
-.list .state { order: 2; }
 .fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 6px; }
-.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.fields small { margin-top: -9px; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+/* Kategorienamen sind länger als die Ansichtsnamen. */
+.pair--category { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.fields small { margin-top: -14px; }
 .warning { color: rgb(var(--v-theme-error)); }
 fieldset { border: 0; min-width: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px 0; }
-legend { font-size: .8rem; margin-bottom: 4px; }
+legend { font-size: .8rem; margin-bottom: 6px; }
 fieldset button { display: grid; place-items: center; width: min(100%, 38px); height: 36px; border-radius: 9px; }
 fieldset span { width: 18px; height: 18px; border-radius: 50%; }
 fieldset button:hover { background: rgba(var(--v-theme-on-surface), .07); }
 fieldset button[aria-pressed=true] { box-shadow: inset 0 0 0 2px rgb(var(--v-theme-primary)); }
 @container (max-width: 900px) {
   .compact .open { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .compact .dates, .compact .state { display: none; }
-  .list .open { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; }
+  .compact .dates { display: none; }
+  .list .open { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
   .list .dates { grid-column: 2; }
   .list .metrics { display: none; }
-  .list .state { grid-column: 3; grid-row: 1; }
 }
 @container (max-width: 640px) {
-  .list .state { grid-row: 2; }
   .list .open { padding-right: 40px; }
   .cards .open { padding: 14px; }
 }
 @media (max-width: 520px) { .pair { grid-template-columns: minmax(0, 1fr); } }
 /* Der Dialog wird teleportiert: nur --v-theme-* verwenden, keine .cases-Variablen. */
-.automation { border: 1px solid rgba(var(--v-theme-on-surface), .12); border-radius: 14px; }
-.automation.expanded { border-color: rgba(var(--v-theme-primary), .35); }
-.automation-head {
-  display: flex; align-items: center; gap: 9px; width: 100%; padding: 12px 14px; text-align: left;
-  font-size: .92rem; font-weight: 600; border-radius: inherit;
+.edit-tabs {
+  position: sticky; top: 0; z-index: 2; display: flex; gap: 22px; margin: -24px 0 8px; padding-top: 6px;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), .12); background: rgb(var(--v-theme-surface));
 }
-.automation-head:hover { background: rgba(var(--v-theme-on-surface), .04); }
-.automation-head span { white-space: nowrap; }
-.automation-head small { margin: 0 0 0 auto; white-space: nowrap; font-weight: 500; font-size: .78rem; color: rgba(var(--v-theme-on-surface), .62); }
-.automation-body { display: grid; gap: 12px; padding: 0 14px 14px; }
+.edit-tabs button {
+  display: inline-flex; align-items: center; gap: 7px; padding: 6px 1px 10px; margin-bottom: -1px;
+  border-bottom: 2px solid transparent; font-size: .9rem; font-weight: 560; color: rgba(var(--v-theme-on-surface), .62);
+}
+.edit-tabs button:hover { color: rgb(var(--v-theme-on-surface)); }
+.edit-tabs button[aria-selected=true] { color: rgb(var(--v-theme-on-surface)); border-bottom-color: rgb(var(--v-theme-primary)); }
+.edit-tab-state {
+  padding: 0 6px; border-radius: 999px; font-size: .7rem; font-weight: 650; line-height: 1.6;
+  color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .12);
+}
+.edit-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.automation { display: grid; gap: 0; }
+.automation-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 2px 0 14px; cursor: pointer; }
+.automation.expanded .automation-head { border-bottom: 1px solid rgba(var(--v-theme-on-surface), .08); }
+.automation-head > .v-icon { color: rgba(var(--v-theme-on-surface), .7); }
+.automation-head span { display: grid; flex: 1; min-width: 0; }
+.automation-head b { font-size: .92rem; font-weight: 620; }
+.automation-head small { font-size: .78rem; color: rgba(var(--v-theme-on-surface), .62); }
+.fields .automation-head small { margin-top: 0; }
+.automation-head .v-switch { flex: none; }
+.automation-body { display: grid; gap: 10px; padding: 14px 0 4px; }
 .fields .automation-body small { margin-top: 0; }
 .hint { font-size: .8rem; color: rgba(var(--v-theme-on-surface), .66); margin: 0; }
-.match { display: flex; padding: 3px; gap: 2px; border-radius: 10px; background: rgba(var(--v-theme-on-surface), .055); }
-.match button { flex: 1; height: 30px; border-radius: 8px; font-size: .82rem; font-weight: 550; color: rgba(var(--v-theme-on-surface), .7); }
-.match button[aria-pressed=true] { color: rgb(var(--v-theme-primary)); background: rgb(var(--v-theme-surface)); box-shadow: 0 1px 5px #101c321a; }
-.hits { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: .78rem; color: rgba(var(--v-theme-on-surface), .66); }
+.match { margin: 0; font-size: .84rem; color: rgba(var(--v-theme-on-surface), .7); }
+.match button { display: inline-flex; align-items: center; padding: 1px 4px 1px 6px; border-radius: 6px; font-weight: 650; color: rgb(var(--v-theme-primary)); }
+.match button:hover, .match button[aria-expanded=true] { background: rgba(var(--v-theme-primary), .08); }
+.hits { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 4px 6px; border-radius: 8px; font-size: .8rem; color: rgba(var(--v-theme-on-surface), .66); }
+button.hits:hover { background: rgba(var(--v-theme-on-surface), .05); color: rgb(var(--v-theme-on-surface)); }
 .matches { display: grid; gap: 2px; }
 .matches h3 { font-size: .8rem; font-weight: 600; margin-bottom: 4px; color: rgba(var(--v-theme-on-surface), .72); }
 .matches h3 span { font-weight: 500; padding-left: 4px; }

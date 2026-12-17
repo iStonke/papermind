@@ -1,27 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupFiles, possibleParents, period } from '../src/utils/caseFiles.js';
+import { groupFiles, period } from '../src/utils/caseFiles.js';
 import { normalizeSidebarSelection } from '../src/utils/sidebarSelection.js';
 import { buildSidebarShowCaseFilesPatch } from '../src/utils/settingsApi.js';
 
 const categories = [{ value: 'home', title: 'Wohnen' }, { value: 'contract', title: 'Verträge' }];
 const rows = [
   { id: '1', title: 'Wohnung', description: 'Kiel', category: 'home', updated_at: '2025-03-01' },
-  { id: '2', title: 'Internet', parent_id: '1', category: 'contract', closed: true, updated_at: '2026-03-01' },
-  { id: '3', title: 'Verlängerung', parent_id: '2', category: 'contract', updated_at: '2024-01-01' },
+  { id: '2', title: 'Internet', category: 'contract', updated_at: '2026-03-01' },
+  { id: '3', title: 'Verlängerung', category: 'contract', updated_at: '2024-01-01' },
 ];
 
-test('search combines description, category, status and grouping', () => {
+test('search combines description, category and grouping', () => {
   assert.equal(groupFiles(rows, categories, { search: 'WOHNEN kiel' })[0].rows[0].id, '1');
-  assert.equal(groupFiles(rows, categories, { state: 'closed', category: 'home' }).length, 0);
-  assert.deepEqual(groupFiles(rows, categories, { state: 'active', grouped: true }).map(g => g.title), ['Wohnen', 'Verträge']);
+  assert.equal(groupFiles(rows, categories, { search: 'internet', category: 'home' }).length, 0);
+  assert.deepEqual(groupFiles(rows, categories, { grouped: true }).map(g => g.title), ['Wohnen', 'Verträge']);
   assert.deepEqual(groupFiles(rows, categories, {})[0].rows.map(r => r.id), ['2','1','3']);
   assert.deepEqual(groupFiles(rows, categories, { sort: 'name' })[0].rows.map(r => r.id), ['2','3','1']);
-});
-test('parent choices exclude self and descendants', () => {
-  assert.deepEqual(possibleParents(rows, '1'), []);
-  assert.deepEqual(possibleParents(rows, '2'), [rows[0]]);
-  assert.equal(possibleParents(rows, null).length, 3);
 });
 test('dates respect single-day events and open periods', () => {
   assert.equal(period({period_start:'2024-01-08',period_end:'2024-01-08'}), '08.01.2024');
@@ -66,23 +61,8 @@ test('manual roles and inferred participants merge independently of input order'
   assert.equal(participants(detail.links.filter(row => !row.correspondent_id))[0].title, 'Firma');
 });
 
-import { filterByOrigin, hierarchyGroups } from '../src/utils/caseFiles.js';
+import { filterByOrigin } from '../src/utils/caseFiles.js';
 
-const tree = [
-  { id: 'a', title: 'Wohnung' },
-  { id: 'b', title: 'Auto' },
-  { id: 'c', title: 'Strom', parent_id: 'a' },
-  { id: 'd', title: 'Internet', parent_id: 'a', is_favorite: true },
-  { id: 'e', title: 'Alt', closed: true },
-  { id: 'g', title: 'Zähler', parent_id: 'c' },
-];
-
-test('hierarchy groups keep subtrees together and lift orphans', () => {
-  const groups = hierarchyGroups(tree.filter(r => r.id !== 'c'), tree);
-  assert.equal(groups[0].title, 'Wohnung');
-  assert.deepEqual(groups[0].rows.map(r => [r.id, r.depth]), [['a', 0], ['d', 1], ['g', 1]]);
-  assert.equal(groups.at(-1).title, 'Einzelne Dossiers');
-});
 
 test('overview filters automatic, favourite and document-count views', () => {
   const rows = [{ id: '1', title: 'A', category: 'home', rules_enabled: true, updated_at: '2025-01-01', document_count: 1 },

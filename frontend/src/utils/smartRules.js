@@ -164,6 +164,14 @@ export function isNoValueOp(op) {
   return NO_VALUE_OPS.has(String(op || ''));
 }
 
+/** Regel ohne jeden Wert (z. B. frisch hinzugefügt); Felder ohne Wertbedarf zählen nie als leer. */
+export function isBlankRule(rule) {
+  if (!rule || isNoValueOp(rule.op)) return false;
+  if (rule.op === 'between') return !normalizeScalar(rule.from) && !normalizeScalar(rule.to);
+  if (isListOp(rule.op)) return normalizeList(rule.values).length === 0;
+  return !normalizeScalar(rule.value);
+}
+
 export function isListOp(op) {
   return LIST_OPS.has(String(op || ''));
 }

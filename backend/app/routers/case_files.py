@@ -17,7 +17,7 @@ from app.services.case_file_rules import (
     attach_statistics, member_documents, member_ids, normalize_rules, origin, preview,
 )
 from app.services.case_suggestions import CANDIDATES, CONTACTS, NOTES, rank
-from app.services.case_files import CATEGORIES, SUMMARY, categories, valid_parent
+from app.services.case_files import CATEGORIES, SUMMARY, categories
 
 # Detail responses list at most this many documents; counts always cover all.
 DETAIL_DOCUMENTS = 500
@@ -48,10 +48,8 @@ class FileInput(Input):
     category: str = "general"
     icon: str | None = None
     color: str | None = Field(default=None, pattern=r"^#[a-fA-F0-9]{6}$")
-    closed: bool = False
     starts_on: date | None = None
     ends_on: date | None = None
-    parent_id: UUID | None = None
     # None keeps the stored value, so older clients do not reset automation.
     rules_enabled: bool | None = None
     rules_json: dict | None = None
@@ -151,24 +149,18 @@ class Files:
             raise HTTPException(422, "Ungültiges Symbol.")
         if data.starts_on and data.ends_on and data.starts_on > data.ends_on:
             raise HTTPException(422, "Das Ende liegt vor dem Beginn.")
-        if data.parent_id:
-            # Serialize hierarchy changes so concurrent moves cannot create cycles.
-            parents = {r.id: r.parent_id for r in self.query(
-                "SELECT id, parent_id FROM case_files WHERE owner_id=:owner ORDER BY id FOR UPDATE")}
-            if not valid_parent(parents, file_id, data.parent_id):
-                raise HTTPException(422, "Ungültiges übergeordnetes Dossier.")
         if file_id is None:
             file_id = uuid4()
             self.query("""INSERT INTO case_files
-                (id,owner_id,title,description,category,icon,color,closed,starts_on,ends_on,parent_id,
+                (id,owner_id,title,description,category,icon,color,starts_on,ends_on,
                  rules_enabled,rules_json,default_view)
-                VALUES (:id,:owner,:title,:description,:category,:icon,:color,:closed,:starts_on,:ends_on,:parent_id,
+                VALUES (:id,:owner,:title,:description,:category,:icon,:color,:starts_on,:ends_on,
                         :rules_enabled,CAST(:rules_json AS jsonb),:default_view)
             """, id=file_id, **values)
         else:
             self.one("""UPDATE case_files SET title=:title, description=:description, category=:category,
-                icon=:icon, color=:color, closed=:closed, starts_on=:starts_on, ends_on=:ends_on,
-                parent_id=:parent_id, rules_enabled=:rules_enabled, rules_json=CAST(:rules_json AS jsonb),
+                icon=:icon, color=:color, starts_on=:starts_on, ends_on=:ends_on,
+                rules_enabled=:rules_enabled, rules_json=CAST(:rules_json AS jsonb),
                 default_view=:default_view, updated_at=now() WHERE owner_id=:owner AND id=:id RETURNING id
             """, id=file_id, **values)
         result = self.summary(file_id)
