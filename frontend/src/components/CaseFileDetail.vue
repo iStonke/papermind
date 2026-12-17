@@ -20,18 +20,43 @@
         <v-icon class="watermark" :icon="file.icon" aria-hidden="true" />
         <span class="symbol"><v-icon :icon="file.icon" size="32" /></span>
         <div>
-          <small>{{ categoryNames.get(file.category) }} <span class="status" :class="{ closed: file.closed }">{{ file.closed ? 'Abgeschlossen' : 'Aktiv' }}</span>
-            <button v-if="file.rules_enabled" type="button" class="auto-badge" title="Regeln bearbeiten"
-              @click="emit('edit', file, { automation: true })"><v-icon size="13">mdi-auto-fix</v-icon> Automatisch</button></small>
+          <small>{{ categoryNames.get(file.category) }} <span class="status" :class="{ closed: file.closed }">{{ file.closed ? 'Abgeschlossen' : 'Aktiv' }}</span></small>
           <h1 :title="file.title">{{ file.title }}</h1>
           <small>{{ period(file) }}</small>
         </div>
       </header>
-      <nav aria-label="Dossierbereiche">
-        <button v-for="tab in tabs" :key="tab.key" :aria-pressed="active === tab.key" @click="selectTab(tab.key)">
-          {{ tab.title }} <span v-if="tab.count > 0">{{ tab.count }}</span>
-        </button>
-      </nav>
+      <!-- Die Tab-Zeile trägt zugleich Filter und Aktionen des aktiven Tabs. -->
+      <div class="tabbar">
+        <nav ref="tabNav" aria-label="Dossierbereiche">
+          <button v-for="tab in tabs" :key="tab.key" :aria-pressed="active === tab.key" @click="selectTab(tab.key)">
+            {{ tab.title }} <span v-if="tab.count > 0">{{ tab.count }}</span>
+          </button>
+        </nav>
+        <div v-if="tools" class="tab-actions">
+          <v-menu v-if="tools.filter" location="bottom end" :offset="4">
+            <template #activator="{ props: menu }">
+              <v-btn v-bind="menu" variant="text" size="small" class="tool-filter" :class="{ filtered: tools.filter.value !== 'all' }"
+                prepend-icon="mdi-filter-variant" append-icon="mdi-chevron-down"
+                :aria-label="tools.filter.label + ': ' + tools.filter.current" :title="tools.filter.label + ': ' + tools.filter.current">
+                <span class="tool-label">{{ tools.filter.current }}</span>
+              </v-btn>
+            </template>
+            <v-list density="compact" class="pm-menu" min-width="200" :aria-label="tools.filter.label">
+              <v-list-item v-for="choice in tools.filter.choices" :key="choice.value" :title="choice.title"
+                :active="choice.value === tools.filter.value" color="primary" @click="tools.filter.set(choice.value)">
+                <template #append><span class="tool-count">{{ choice.count }}</span></template>
+              </v-list-item>
+            </v-list>
+          </v-menu>
+          <v-btn v-if="active === 'timeline'" :icon="ascending ? 'mdi-arrow-up' : 'mdi-arrow-down'" size="small" variant="text"
+            :aria-label="ascending ? 'Neueste zuerst' : 'Älteste zuerst'" :title="ascending ? 'Neueste zuerst' : 'Älteste zuerst'"
+            @click="ascending = !ascending" />
+          <v-btn v-if="active === 'notes'" variant="text" size="small" prepend-icon="mdi-note-plus-outline"
+            aria-label="Neue Notiz" title="Neue Notiz" @click="newNote"><span class="tool-label">Neue Notiz</span></v-btn>
+          <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-plus" :aria-label="tools.action.label"
+            :title="tools.action.label" @click="tools.action.run()"><span class="tool-label">{{ tools.action.short }}</span></v-btn>
+        </div>
+      </div>
       <div :key="active" class="scroll">
         <section v-if="showStart" class="welcome">
           <h2>{{ startPage.title }}</h2>
@@ -99,20 +124,7 @@
           </aside>
         </div>
         <template v-else-if="active === 'timeline'">
-          <div class="bar">
-            <div class="filters">
-              <button v-for="choice in types" :key="choice.value" :aria-pressed="kind === choice.value" @click="kind = choice.value">{{ choice.title }}</button>
-            </div>
-            <v-btn :icon="ascending ? 'mdi-arrow-up' : 'mdi-arrow-down'" :aria-label="ascending ? 'Neueste zuerst' : 'Älteste zuerst'"
-              :title="ascending ? 'Neueste zuerst' : 'Älteste zuerst'" size="small" variant="text" @click="ascending = !ascending" />
-            <v-btn variant="tonal" color="primary" prepend-icon="mdi-plus" @click="editEvent()">Ereignis</v-btn>
-          </div>
-          <div v-if="years.length > 1" class="rail" role="group" aria-label="Zum Jahr springen">
-            <button v-for="[year, entries] in years" :key="year" @click="jump(year)">
-              {{ year }} <small>{{ entries.length }}</small>
-            </button>
-          </div>
-          <section v-for="[year, entries] in years" :key="year" class="year" :ref="el => registerYear(year, el)">
+          <section v-for="[year, entries] in years" :key="year" class="year">
             <button class="year-title" :aria-expanded="!collapsed.has(year)" @click="toggle(year)">
               <v-icon size="17">{{ collapsed.has(year) ? 'mdi-chevron-right' : 'mdi-chevron-down' }}</v-icon>
               {{ year }} <small>{{ entries.length }}</small>
@@ -141,11 +153,6 @@
           </div>
         </template>
         <template v-else>
-          <div class="bar">
-            <h2>{{ current.title }}</h2>
-            <v-btn v-if="active === 'notes'" size="small" variant="text" @click="newNote">Neue Notiz</v-btn>
-            <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" @click="pick(current.kind)">{{ current.action }}</v-btn>
-          </div>
           <div v-if="active === 'people'" class="directory">
             <article v-for="person in people" :key="person.id" class="profile">
               <header>
@@ -167,10 +174,6 @@
             </article>
           </div>
           <template v-else>
-            <div v-if="active === 'docs' && showOriginFilter" class="filters origin" role="group" aria-label="Herkunft">
-              <button v-for="choice in origins" :key="choice.value" :aria-pressed="origin === choice.value"
-                @click="origin = choice.value">{{ choice.title }} <span>{{ choice.count }}</span></button>
-            </div>
             <article v-for="row in active === 'docs' ? shownDocuments : notes" :key="row.id" class="row"
               :class="{ automatic: row.origin === 'rule' }" @contextmenu="row.document_id && openRowMenu(row, $event)">
               <button v-if="row.document_id" :aria-label="'PDF öffnen – ' + row.title" @click="inspect(row)">
@@ -265,7 +268,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { documentFileUrl } from '../api/documents.js';
@@ -298,6 +301,23 @@ const origins = computed(() => [
   { value: 'manual', title: 'Manuell', count: filterByOrigin(documents.value, 'manual').length },
   { value: 'rule', title: 'Automatisch', count: filterByOrigin(documents.value, 'rule').length },
 ]);
+// Filter und Aktionen für die Tab-Zeile; auf Startseiten tragen die Kacheln die Aktionen.
+const tools = computed(() => {
+  if (!file.value || showStart.value || active.value === 'overview') return null;
+  if (active.value === 'timeline') {
+    const counts = { all: history.value.length, event: history.value.filter(row => !row.document_id).length };
+    counts.document = counts.all - counts.event;
+    return filterTool('Einträge', kind, types.map(choice => ({ ...choice, count: counts[choice.value] })),
+      { short: 'Ereignis', label: 'Ereignis hinzufügen', run: () => editEvent() });
+  }
+  const tab = current.value;
+  const action = { short: tab.kind === 'correspondent' ? 'Hinzufügen' : 'Zuordnen', label: tab.action, run: () => pick(tab.kind) };
+  return active.value === 'docs' && showOriginFilter.value ? filterTool('Herkunft', origin, origins.value, action) : { filter: null, action };
+});
+function filterTool(label, state, choices, action) {
+  const current = choices.find(choice => choice.value === state.value)?.title || choices[0].title;
+  return { filter: { label, value: state.value, current, choices, set: value => { state.value = value; } }, action };
+}
 const rowMenu = ref({ open: false, target: null, row: null });
 function openRowMenu(row, event) {
   event.preventDefault();
@@ -351,17 +371,6 @@ const history = computed(() => timeline(file.value));
 watch(() => file.value && history.value.length, count => { if (!count) kind.value = 'all'; });
 const gallery = computed(() => history.value.filter(row => row.document_id).slice(0, 5));
 const month = new Intl.DateTimeFormat('de-DE', { month: 'long' });
-const sections = new Map();
-function registerYear(year, el) {
-  if (el) sections.set(year, el);
-  else sections.delete(year);
-}
-async function jump(year) {
-  collapsed.value.delete(year);
-  await nextTick();
-  sections.get(year)?.querySelector('.year-title')?.focus({ preventScroll: true });
-  sections.get(year)?.scrollIntoView({ block: 'start' });
-}
 const recent = computed(() => history.value.filter(row => !row.document_id).slice(0, 5));
 const years = computed(() => {
   const groups = new Map();
@@ -398,6 +407,12 @@ const startPage = computed(() => {
   }
   return startPages[active.value];
 });
+// In schmaler Ansicht scrollt die Tab-Liste; der aktive Tab bleibt sichtbar.
+const tabNav = ref(null);
+watch(() => file.value && active.value, async () => {
+  await nextTick();
+  tabNav.value?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}, { immediate: true });
 const showStart = computed(() => active.value === 'overview' ? empty.value : !current.value.count);
 function selectTab(tab) {
   router.replace({ query: { ...route.query, tab } });
@@ -570,7 +585,7 @@ async function submit() {
   --wash: color-mix(in srgb, var(--accent) 10%, transparent);
   display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden;
 }
-.head, .bar, .hero, nav, .row, .line, .filters, .year-title { display: flex; align-items: center; gap: 12px; }
+.head, .bar, .hero, nav, .row, .line, .year-title { display: flex; align-items: center; gap: 12px; }
 .head { justify-content: space-between; padding: 10px 16px 0; }
 .hero { gap: 18px; }
 .hero div { min-width: 0; }
@@ -578,11 +593,16 @@ async function submit() {
 .symbol { width: 62px; height: 62px; border-radius: 18px; }
 h1 { font-size: clamp(1.2rem, 3cqw, 1.65rem); line-height: 1.3; font-weight: 650; margin: 3px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 small { font-size: .8rem; color: var(--muted, rgba(var(--v-theme-on-surface), .68)); }
-nav { overflow-x: auto; scrollbar-width: thin; flex: none; padding: 0 clamp(16px, 3cqw, 40px); gap: 22px; border-bottom: 1px solid var(--line); }
+.tabbar { display: flex; flex: none; gap: 12px; padding: 0 clamp(16px, 3cqw, 40px); border-bottom: 1px solid var(--line); }
+nav { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; gap: 22px; }
+.tab-actions { display: flex; flex: none; align-items: center; gap: 4px; }
+.tool-filter { color: var(--muted); }
+.tool-filter.filtered { color: rgb(var(--v-theme-primary)); }
+.tool-count { padding-left: 12px; font-size: .78rem; opacity: .65; font-variant-numeric: tabular-nums; }
 nav button { padding: 11px 1px; border-bottom: 3px solid transparent; font-size: .89rem; font-weight: 550; white-space: nowrap; color: var(--muted); }
 nav button[aria-pressed=true] { border-color: var(--accent); color: var(--ink); }
 nav span { font-size: .76rem; margin-left: 4px; }
-.scroll { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; padding: 22px clamp(16px, 3cqw, 40px) 42px; }
+.scroll { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; padding: 16px clamp(16px, 3cqw, 40px) 42px; }
 .overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(235px, 1fr); gap: 32px; }
 aside { border-left: 1px solid var(--line); padding-left: 24px; min-width: 0; }
 .description, .note-text, .body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
@@ -590,9 +610,6 @@ aside { border-left: 1px solid var(--line); padding-left: 24px; min-width: 0; }
 .bar { margin-bottom: 14px; flex-wrap: wrap; gap: 6px; }
 .bar:not(:first-child) { margin-top: 24px; }
 h2 { font-size: 1rem; font-weight: 620; overflow-wrap: anywhere; min-width: 0; flex: 1; }
-.filters { margin-right: auto; padding: 3px; border-radius: 10px; background: rgba(var(--v-theme-on-surface), .055); gap: 2px; }
-.filters button { padding: 5px 10px; font-size: .8rem; border-radius: 8px; }
-.filters button[aria-pressed=true] { background: rgb(var(--v-theme-surface)); box-shadow: 0 1px 5px #101c321a; }
 .line, .row { width: 100%; padding: 14px 6px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .10); text-align: left; }
 .line:hover, .row:has(button.body:hover) { background: rgba(var(--v-theme-on-surface), .045); }
 /* Trennlinien nur zwischen Einträgen, nicht unter dem letzten. */
@@ -629,10 +646,16 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 
   .bar h2 { flex-basis: 100%; }
 }
+/* Schmaler: Aktionen nur als Symbole, damit alle Tabs sichtbar bleiben; der Name steht in Tooltip und aria-label. */
+@container (max-width: 820px) {
+  .tool-label, .tool-filter :deep(.v-btn__append) { display: none; }
+  .tab-actions .v-btn:not(.v-btn--icon) { min-width: 0; padding: 0 8px; }
+  .tab-actions :deep(.v-btn__prepend) { margin-inline: 0; }
+}
 .hero {
   position: relative; isolation: isolate; overflow: hidden; flex: none;
   margin: 12px clamp(12px, 2cqw, 28px) 4px; padding: 24px;
-  border-radius: 20px; background: linear-gradient(110deg, var(--wash), transparent 58%, var(--wash)), radial-gradient(ellipse at 98% 110%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 54%);
+  border-radius: 20px; background: var(--wash);
 }
 .watermark { position: absolute; z-index: -1; right: 5%; font-size: 190px; color: var(--accent); opacity: .13; transform: rotate(-12deg); }
 .hero div { padding-right: 14%; }
@@ -643,22 +666,10 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 .status.closed::before { background: currentColor; }
 .head-actions { display: inline-flex; align-items: center; gap: 2px; }
 .head-actions .favorite { color: #d49a1f; }
-.auto-badge {
-  display: inline-flex; align-items: center; gap: 4px; margin-left: 9px; padding: 1px 8px; border-radius: 20px;
-  font-size: .74rem; font-weight: 600; color: color-mix(in srgb, var(--accent) 75%, rgb(var(--v-theme-on-surface)));
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.auto-badge:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
-.filters.origin { display: inline-flex; margin: 0 0 12px; }
-.filters.origin span { padding-left: 3px; opacity: .7; font-variant-numeric: tabular-nums; }
 .origin-mark { margin-right: 5px; vertical-align: -1px; color: color-mix(in srgb, var(--accent) 70%, rgb(var(--v-theme-on-surface))); opacity: .8; }
 .filter-empty { padding: 26px 4px; color: var(--muted); font-size: .9rem; }
 .main { min-width: 0; }
 .avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--wash); color: var(--ink); font-weight: 650; }
-.rail { display: flex; overflow-x: auto; scrollbar-width: thin; margin-bottom: 12px; padding: 4px; }
-.rail button { position: relative; flex: 1 0 106px; padding: 0 8px 14px; font-size: .86rem; font-weight: 600; border-bottom: 2px solid var(--line); scroll-snap-align: start; }
-.rail button::after { content: ''; position: absolute; bottom: -5px; left: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.rail button:hover { border-color: var(--accent); }
 .track h3 { font-size: .83rem; color: var(--muted); font-weight: 600; margin: 20px 0 8px; }
 .track h3:first-child { margin-top: 0; }
 .point.event { background: linear-gradient(100deg, var(--wash), transparent); }
@@ -687,6 +698,8 @@ aside .bar { margin-bottom: 6px; }
 .tools button { width: 100%; }
 .tools button:hover, .controls > button:first-child { background: var(--wash); }
 .profile { display: grid; grid-template-columns: minmax(220px, 28%) minmax(0,1fr); gap: clamp(18px,3cqw,40px); padding: 24px 0; border-top: 1px solid var(--line); }
+/* Trennlinien nur zwischen Beteiligten; der erste schließt direkt an die Tab-Zeile an. */
+.profile:first-child { border-top: 0; padding-top: 8px; }
 .profile header { align-self: start; overflow-wrap: anywhere; }
 .profile .avatar { width: 62px; height: 62px; border-radius: 20px; font-size: 1.28rem; margin-bottom: 16px; }
 .profile h2 { font-size: 1.24rem; letter-spacing: -.02em; }
