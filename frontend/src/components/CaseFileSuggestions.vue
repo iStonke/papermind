@@ -1,8 +1,14 @@
 <template>
-  <section v-if="busy || failed || items.length" :class="{ side }" :aria-label="title" aria-live="polite">
+  <section v-if="busy || failed || items.length || emptyInSidebar"
+    :class="{ side, 'side--empty': emptyInSidebar }" :aria-label="title" aria-live="polite">
     <h2 v-if="items.length">{{ title }}<span v-if="side" class="count">{{ items.length }}</span></h2>
     <p v-if="busy">Archiv wird durchsucht …</p>
     <p v-else-if="failed">Vorschläge nicht verfügbar. <button @click="retry++">Erneut versuchen</button></p>
+    <div v-else-if="emptyInSidebar" class="empty">
+      <span class="empty__icon" aria-hidden="true"><v-icon size="29">mdi-file-search-outline</v-icon></span>
+      <h2>Keine passenden Dokumente</h2>
+      <p>Für dieses Dossier gibt es derzeit keine weiteren Vorschläge aus deinem Archiv.</p>
+    </div>
     <div v-else class="results">
       <article v-for="item in items" :key="item.id">
         <button v-if="item.document_id" class="preview" :title="label(item)" @click="$emit('preview', item, items.filter(entry => entry.document_id))">
@@ -57,6 +63,8 @@ const title = computed(() => props.heading || headings[props.kind]);
 const items = ref([]);
 const busy = ref(false);
 const failed = ref(false);
+const emptyInSidebar = computed(() => props.side && props.kind === 'document'
+  && !busy.value && !failed.value && !items.value.length);
 const retry = ref(0);
 watch([() => props.file, () => props.kind, retry], async ([file, kind], _, cleanup) => {
   const request = new AbortController();
@@ -92,6 +100,14 @@ strong { font-size: .88rem; line-height: 1.4; margin-top: 7px; display: -webkit-
 .side { margin-top: 6px; }
 .side:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
 .side h2 { display: flex; align-items: center; gap: 8px; font-size: .95rem; margin-bottom: 12px; }
+.side--empty { display: grid; place-items: center; }
+.empty { display: grid; justify-items: center; gap: 8px; text-align: center; max-width: 27ch; }
+.empty__icon {
+  display: grid; place-items: center; width: 58px; height: 58px; margin-bottom: 5px;
+  border: 1px solid var(--line); border-radius: 17px; color: var(--ink); background: var(--wash);
+}
+.side .empty h2 { display: block; margin: 0; font-weight: 600; }
+.empty p { margin: 0; line-height: 1.55; }
 .count { padding: 0 7px; border-radius: 999px; background: var(--wash); color: var(--ink); font-size: .74rem; font-weight: 600; line-height: 1.6; }
 .side .results { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px; }
 .side .stage { padding: 12px; }

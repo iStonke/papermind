@@ -236,8 +236,8 @@
           :kind="current.kind || 'document'" :saving="saving" @preview="inspect" @assign="assignSuggestion" />
       </div>
       <aside v-if="docked" ref="readerEl" class="reader" aria-label="Lese-Ansicht">
-        <div class="facts">
-          <!-- Im Dokumente-Tab nur Hinweis und Archiv-Vorschläge, keine Eckdaten. -->
+        <div class="facts" :class="{ 'facts--documents': active === 'docs' }">
+          <!-- Im Dokumente-Tab zeigt die Spalte die Archiv-Vorschläge. -->
           <template v-if="active !== 'docs'">
           <h2>Auf einen Blick</h2>
           <dl>
@@ -841,6 +841,7 @@ nav span { font-size: .76rem; margin-left: 4px; }
 }
 .reader :deep(.doc-overlay) { background: rgb(var(--v-theme-surface)); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .facts { display: grid; gap: 18px; padding: 24px clamp(20px, 3cqw, 36px) 32px; }
+.facts--documents { min-height: 100%; padding-block: 24px; }
 .facts h2 { font-size: .95rem; }
 .facts dl { display: grid; gap: 12px; margin: 0; }
 .facts dl div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; }
