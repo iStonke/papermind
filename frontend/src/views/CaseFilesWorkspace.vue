@@ -73,7 +73,7 @@
                 <span v-if="item.description" class="description">{{ item.description }}</span>
                 <span v-else class="description muted">{{ latestLabel(item) }}</span>
                 <span v-if="item.previews?.length" class="stack" aria-hidden="true">
-                  <CaseFilePaper v-for="doc in item.previews" :id="doc.document_id" :key="doc.document_id" :title="doc.title" />
+                  <CaseFilePaper v-for="doc in item.previews" :id="doc.document_id" :key="doc.document_id" :title="formatFilename(doc.title)" />
                 </span>
               </span>
               <span class="metrics">
@@ -187,9 +187,9 @@
               <div v-if="auto.showMatches && rulePreview.items.length" class="matches">
                 <div v-for="doc in rulePreview.items" :key="doc.document_id" class="match-row">
                   <v-icon size="17">mdi-file-document-outline</v-icon>
-                  <span><b>{{ doc.title }}</b><small>{{ [dateLabel(doc.document_date), doc.sender, doc.manual ? 'auch manuell zugeordnet' : ''].filter(Boolean).join(' · ') }}</small></span>
+                  <span><b>{{ formatFilename(doc.title) }}</b><small>{{ [dateLabel(doc.document_date), doc.sender, doc.manual ? 'auch manuell zugeordnet' : ''].filter(Boolean).join(' · ') }}</small></span>
                   <v-btn icon="mdi-eye-off-outline" size="small" variant="text" :disabled="excluding"
-                    :aria-label="'„' + doc.title + '“ ausschließen'" :title="'Ausschließen'" @click="exclude(doc)" />
+                    :aria-label="'„' + formatFilename(doc.title) + '“ ausschließen'" :title="'Ausschließen'" @click="exclude(doc)" />
                 </div>
                 <small v-if="rulePreview.total > rulePreview.items.length" class="more">
                   und {{ rulePreview.total - rulePreview.items.length }} weitere
@@ -199,9 +199,9 @@
               <h3>Ausgeschlossene Dokumente <span>{{ exclusions.length }}</span></h3>
               <div v-for="doc in exclusions" :key="doc.document_id" class="match-row">
                 <v-icon size="17">mdi-eye-off-outline</v-icon>
-                <span><b>{{ doc.title }}</b><small>{{ [dateLabel(doc.document_date), doc.sender].filter(Boolean).join(' · ') }}</small></span>
+                <span><b>{{ formatFilename(doc.title) }}</b><small>{{ [dateLabel(doc.document_date), doc.sender].filter(Boolean).join(' · ') }}</small></span>
                 <v-btn icon="mdi-undo" size="small" variant="text" :disabled="excluding"
-                  :aria-label="'„' + doc.title + '“ wieder aufnehmen'" title="Wieder aufnehmen" @click="restore(doc)" />
+                  :aria-label="'„' + formatFilename(doc.title) + '“ wieder aufnehmen'" title="Wieder aufnehmen" @click="restore(doc)" />
               </div>
             </div>
           </div>
@@ -221,6 +221,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { dateLabel, groupFiles, period } from '../utils/caseFiles.js';
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { buildQueryDefinition, createRule, hasNestedGroups, isBlankRule, rulesFromQuery } from '../utils/smartRules.js';
 import { useTagStore } from '../stores/tags.js';
 import { useCategoryStore } from '../stores/categories.js';
@@ -290,6 +291,7 @@ const deleting = ref(false);
 const target = ref(null);
 const editingId = ref(null);
 const draft = ref({ title: '' });
+const { formatFilename } = useDocumentTitles();
 // Bearbeiten-Dialog: Stammdaten und automatische Zuordnung getrennt.
 const editTabs = [{ value: 'general', title: 'Allgemein' }, { value: 'rules', title: 'Regeln' }];
 const editTab = ref('general');
@@ -331,7 +333,7 @@ function resetOptions() { Object.assign(filters, DEFAULTS); }
 const favoriteCount = computed(() => items.value.filter(item => item.is_favorite).length);
 function latestLabel(item) {
   const doc = item.previews?.[0];
-  return doc ? 'Zuletzt: ' + doc.title : '';
+  return doc ? 'Zuletzt: ' + formatFilename(doc.title) : '';
 }
 const menu = ref({ open: false, target: null, item: null });
 function openMenu(item, event) {

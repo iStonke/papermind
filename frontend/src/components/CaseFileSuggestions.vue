@@ -5,9 +5,9 @@
     <p v-else-if="failed">Vorschläge nicht verfügbar. <button @click="retry++">Erneut versuchen</button></p>
     <div v-else class="results">
       <article v-for="item in items" :key="item.id">
-        <button v-if="item.document_id" class="preview" :title="item.title" @click="$emit('preview', item, items.filter(entry => entry.document_id))">
+        <button v-if="item.document_id" class="preview" :title="label(item)" @click="$emit('preview', item, items.filter(entry => entry.document_id))">
           <span class="stage"><CaseFilePaper :id="item.document_id" /></span>
-          <strong>{{ item.title }}</strong>
+          <strong>{{ label(item) }}</strong>
           <span v-if="item.sender">{{ item.sender }}</span>
           <time>{{ dateLabel(item.document_date) }}</time>
         </button>
@@ -22,7 +22,7 @@
           <time v-if="item.note_created">{{ dateLabel(item.note_created) }}</time>
         </div>
         <small>{{ item.reason }}</small>
-        <button class="assign" :disabled="saving" :aria-label="item.title + ' zuordnen'" @click="$emit('assign', { kind, id: item.id })">
+        <button class="assign" :disabled="saving" :aria-label="label(item) + ' zuordnen'" @click="$emit('assign', { kind, id: item.id })">
           <v-icon size="17">mdi-plus</v-icon> Zuordnen
         </button>
       </article>
@@ -34,6 +34,11 @@ import { computed, ref, watch } from 'vue';
 import { apiGet } from '../api/client.js';
 import { dateLabel } from '../utils/caseFiles.js';
 import CaseFilePaper from './CaseFilePaper.vue';
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
+
+const { formatFilename } = useDocumentTitles();
+// Dokumenttitel folgen der Einstellung „Dateiendung anzeigen“.
+const label = item => (item.document_id ? formatFilename(item.title) : item.title);
 
 const props = defineProps({
   file: Object, saving: Boolean, kind: { type: String, required: true },

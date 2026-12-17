@@ -89,7 +89,7 @@
             </div>
             <button v-for="row in recent" :key="row.id" class="line" @click="inspect(row)">
               <v-icon size="18">{{ row.document_id ? 'mdi-file-document-outline' : 'mdi-calendar-outline' }}</v-icon>
-              <b>{{ row.title }}</b><small>{{ dateLabel(row.day) }}</small>
+              <b>{{ docTitle(row) }}</b><small>{{ dateLabel(row.day) }}</small>
             </button>
             <template v-if="notes.length">
               <div class="bar"><h2>Notizen</h2></div>
@@ -139,7 +139,7 @@
                   <button class="body entry" @click="inspect(row)">
                     <CaseFilePaper v-if="row.document_id" :id="row.document_id" />
                     <small>{{ dateLabel(row.day) }} · {{ row.document_id ? row.sender || 'Dokument' : 'Ereignis' }}</small>
-                    <b>{{ row.title }}</b><p v-if="row.body">{{ row.body }}</p>
+                    <b>{{ docTitle(row) }}</b><p v-if="row.body">{{ row.body }}</p>
                   </button>
                   <v-btn v-if="!row.document_id" variant="text" size="small" icon="mdi-delete-outline" aria-label="Ereignis löschen" @click="unlink(row)" />
                   <v-btn variant="text" size="small" :icon="row.document_id ? 'mdi-eye' : 'mdi-pencil-outline'"
@@ -178,18 +178,18 @@
           <template v-else>
             <article v-for="row in active === 'docs' ? shownDocuments : notes" :key="row.id" class="row"
               :class="{ automatic: row.origin === 'rule', previewed: isPreviewed(row) }" @contextmenu="row.document_id && openRowMenu(row, $event)">
-              <button v-if="row.document_id" :aria-label="'PDF öffnen – ' + row.title" @click="inspect(row)">
+              <button v-if="row.document_id" :aria-label="'PDF öffnen – ' + docTitle(row)" @click="inspect(row)">
                 <CaseFilePaper :id="row.document_id" />
               </button>
               <v-icon v-else :icon="current.icon" />
               <button class="body" @click="inspect(row)">
-                <b>{{ row.title }}</b>
+                <b>{{ docTitle(row) }}</b>
                 <small><v-icon v-if="row.origin === 'rule'" size="13" class="origin-mark" aria-label="Automatisch zugeordnet"
                   title="Automatisch über die Regeln zugeordnet">mdi-auto-fix</v-icon>{{ row.note_id ? dateLabel(row.note_created) : [dateLabel(row.document_date), row.sender, row.document_type].filter(Boolean).join(' · ') }}</small>
                 <p v-if="row.note_text" class="snippet">{{ row.note_text }}</p>
               </button>
               <v-btn v-if="row.document_id" icon="mdi-dots-horizontal" variant="text" size="small"
-                :aria-label="'Aktionen für ' + row.title" @click="openRowMenu(row, $event)" />
+                :aria-label="'Aktionen für ' + docTitle(row)" @click="openRowMenu(row, $event)" />
               <v-btn v-else icon="mdi-link-off" variant="text" size="small" aria-label="Zuordnung lösen" @click="unlink(row)" />
             </article>
             <div v-if="active === 'docs' && !shownDocuments.length" class="filter-empty">
@@ -253,7 +253,7 @@
           <v-progress-linear v-if="searching" indeterminate />
           <div class="choices">
             <button v-for="choice in choices" :key="choice.id" class="line" :aria-pressed="target?.id === choice.id" @click="target = choice">
-              <span class="body"><b>{{ choice.title }}</b><small>{{ choice.subtitle }}</small></span>
+              <span class="body"><b>{{ linkKind === 'document' ? formatFilename(choice.title) : choice.title }}</b><small>{{ choice.subtitle }}</small></span>
               <small v-if="choice.day">{{ dateLabel(choice.day) }}</small>
               <v-icon v-if="target?.id === choice.id" size="18">mdi-check-circle-outline</v-icon>
             </button>
@@ -326,6 +326,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
@@ -342,6 +343,9 @@ const file = ref(null);
 const loading = ref(false);
 const failure = ref('');
 const documents = computed(() => file.value.links.filter(row => row.document_id));
+// Dokumenttitel folgen der Einstellung „Dateiendung anzeigen“; Ereignisse und Notizen bleiben unverändert.
+const { formatFilename } = useDocumentTitles();
+const docTitle = row => (row?.document_id ? formatFilename(row.title) : row?.title);
 const notes = computed(() => file.value.links.filter(row => row.note_id));
 // Herkunftsfilter, sobald automatische Zuordnungen im Spiel sind.
 const origin = ref('all');
@@ -511,10 +515,11 @@ const confirmText = computed(() => {
 const removalMessage = computed(() => {
   const row = target.value;
   if (row.occurred_on) return '„' + row.title + '“ wird aus der Chronologie gelöscht.';
+  const name = docTitle(row);
   if (row.correspondent_id) return 'Die manuelle Zuordnung und die Rolle werden entfernt. Beteiligte aus verknüpften Dokumenten bleiben sichtbar.';
-  if (row.origin === 'rule') return '„' + row.title + '“ wurde automatisch zugeordnet. Es wird aus diesem Dossier ausgeschlossen und auch künftig nicht mehr automatisch aufgenommen. Das Original bleibt erhalten.';
-  if (row.origin === 'both') return 'Die manuelle Zuordnung von „' + row.title + '“ wird gelöst. Das Dokument bleibt über die automatische Zuordnung im Dossier.';
-  return 'Die Zuordnung von „' + row.title + '“ wird gelöst. Das Original bleibt erhalten.';
+  if (row.origin === 'rule') return '„' + name + '“ wurde automatisch zugeordnet. Es wird aus diesem Dossier ausgeschlossen und auch künftig nicht mehr automatisch aufgenommen. Das Original bleibt erhalten.';
+  if (row.origin === 'both') return 'Die manuelle Zuordnung von „' + name + '“ wird gelöst. Das Dokument bleibt über die automatische Zuordnung im Dossier.';
+  return 'Die Zuordnung von „' + name + '“ wird gelöst. Das Original bleibt erhalten.';
 });
 const valid = computed(() => {
   if (action.value === 'event') return !!draft.value.title?.trim() && !!draft.value.occurred_on;

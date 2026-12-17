@@ -4,7 +4,7 @@
       <span class="desk"><CaseFilePaper :id="first.document_id" /></span>
       <span class="copy">
         <span class="type"><v-icon size="16">mdi-file-document-outline</v-icon>{{ first.document_type || 'PDF' }}</span>
-        <strong>{{ first.title }}</strong>
+        <strong>{{ formatFilename(first.title) }}</strong>
         <span v-if="showSender && first.sender" class="sender">{{ first.sender }}</span>
         <time>{{ dateLabel(first.document_date) }}</time>
         <span class="open">PDF öffnen <v-icon size="16">mdi-arrow-top-right</v-icon></span>
@@ -13,7 +13,7 @@
     <div v-if="documents.length > 1" class="more">
       <button v-for="doc in documents.slice(1)" :key="doc.id" @click="$emit('open', doc)">
         <CaseFilePaper :id="doc.document_id" />
-        <span>{{ doc.title }}<time>{{ dateLabel(doc.document_date) }}</time></span>
+        <span>{{ formatFilename(doc.title) }}<time>{{ dateLabel(doc.document_date) }}</time></span>
       </button>
     </div>
   </div>
@@ -23,6 +23,8 @@
 import { computed } from 'vue';
 import { dateLabel } from '../utils/caseFiles.js';
 import CaseFilePaper from './CaseFilePaper.vue';
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
+const { formatFilename } = useDocumentTitles();
 const props = defineProps({
   documents: { type: Array, required: true },
   showSender: Boolean,

@@ -78,6 +78,9 @@ import BaseDialog from './BaseDialog.vue';
 import { useCaseFileStore } from '../stores/caseFiles.js';
 import { useSidebarStore } from '../stores/sidebar.js';
 import { useNotifications } from '../stores/notifications.js';
+import { useDocumentTitles } from '../composables/useDocumentTitles.js';
+
+const { formatFilename } = useDocumentTitles();
 
 const STATES = {
   ok: { label: 'Stimmt überein', icon: 'mdi-check-circle-outline' },
@@ -104,7 +107,7 @@ const summary = computed(() => {
 });
 
 function names(items, total) {
-  const list = items.map((doc) => doc.title || 'Ohne Titel').join(', ');
+  const list = items.map((doc) => formatFilename(doc.title) || 'Ohne Titel').join(', ');
   return total > items.length ? list + ' und ' + (total - items.length) + ' weitere' : list;
 }
 
