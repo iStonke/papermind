@@ -595,6 +595,8 @@ h2 { font-size: 1rem; font-weight: 620; overflow-wrap: anywhere; min-width: 0; f
 .filters button[aria-pressed=true] { background: rgb(var(--v-theme-surface)); box-shadow: 0 1px 5px #101c321a; }
 .line, .row { width: 100%; padding: 14px 6px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .10); text-align: left; }
 .line:hover, .row:has(button.body:hover) { background: rgba(var(--v-theme-on-surface), .045); }
+/* Trennlinien nur zwischen Einträgen, nicht unter dem letzten. */
+article.row:not(.point):last-of-type { border-bottom: 0; }
 .body, .line b { flex: 1; min-width: 0; text-align: left; }
 b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere; }
 .body p { margin-top: 6px; font-size: .87rem; }
