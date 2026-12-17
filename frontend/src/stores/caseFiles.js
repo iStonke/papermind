@@ -7,7 +7,6 @@
 import { defineSessionStore as defineStore } from './sessionStores.js';
 import { ref } from 'vue';
 import { apiGet, apiPatch, apiPost } from '../api/client.js';
-import { byOrder, weaveOrder } from '../utils/caseFiles.js';
 
 const BASE = '/api/case-files';
 
@@ -78,22 +77,6 @@ export const useCaseFileStore = defineStore('caseFiles', () => {
     }
   }
 
-  /** Speichert die Reihenfolge der übergebenen Geschwister (0..n). */
-  async function reorder(subset) {
-    // Eine Geschwisterliste wird in die Gesamtreihenfolge eingewoben, damit
-    // alle Dossiers eine durchgängige, eindeutige Position behalten.
-    const ids = weaveOrder([...items.value].sort(byOrder).map((item) => item.id), subset);
-    const positions = new Map(ids.map((id, index) => [id, index + 1]));
-    const before = items.value;
-    items.value = items.value.map((item) => (positions.has(item.id) ? { ...item, sort_order: positions.get(item.id) } : item));
-    try {
-      await apiPost(BASE + '/order', { ids });
-    } catch (e) {
-      items.value = before;
-      throw e;
-    }
-  }
-
   // ── Übernahme der intelligenten Ordner ───────────────────────────────────
   // { items, active, retired, matching, complete } vom Server; null = noch nicht geladen.
   const adoption = ref(null);
@@ -116,7 +99,7 @@ export const useCaseFileStore = defineStore('caseFiles', () => {
   }
 
   return {
-    items, categories, loaded, loading, error, load, ensureLoaded, scheduleRefresh, upsert, remove, setFavorite, reorder,
+    items, categories, loaded, loading, error, load, ensureLoaded, scheduleRefresh, upsert, remove, setFavorite,
     adoption, adoptionBusy, loadAdoption,
     adoptMissing: () => changeAdoption('/adopt'),
     retireFolders: () => changeAdoption('/retire'),

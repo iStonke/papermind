@@ -298,7 +298,7 @@ const modes = [{ value: 'cards', label: 'Karten', icon: 'mdi-view-grid-outline' 
   { value: 'compact', label: 'Kompakt', icon: 'mdi-view-headline' }];
 const statuses = [{ value: false, title: 'Aktiv' }, { value: true, title: 'Abgeschlossen' }];
 const sorts = [{ value: 'updated', title: 'Zuletzt geändert' }, { value: 'name', title: 'Name A–Z' },
-  { value: 'manual', title: 'Eigene Reihenfolge' }, { value: 'documents', title: 'Meiste Dokumente' }];
+  { value: 'documents', title: 'Meiste Dokumente' }];
 const kinds = [{ value: 'all', title: 'Alle Dossiers' }, { value: 'auto', title: 'Mit automatischer Zuordnung' },
   { value: 'manual', title: 'Nur manuell' }];
 const groupings = [{ value: 'none', title: 'Keine' }, { value: 'category', title: 'Nach Kategorie' },
@@ -309,7 +309,10 @@ const DEFAULTS = { category: null, state: 'all', grouped: 'none', sort: 'updated
 function restoreView() {
   try {
     const saved = JSON.parse(localStorage.getItem(VIEW_KEY)) || {};
-    return { mode: modes.some(m => m.value === saved.mode) ? saved.mode : 'cards', filters: { ...DEFAULTS, ...saved.filters } };
+    const filters = { ...DEFAULTS, ...saved.filters };
+    // Nicht mehr angebotene Sortierungen (z. B. die frühere eigene Reihenfolge) fallen auf den Standard zurück.
+    if (!sorts.some(option => option.value === filters.sort)) filters.sort = DEFAULTS.sort;
+    return { mode: modes.some(m => m.value === saved.mode) ? saved.mode : 'cards', filters };
   } catch { return { mode: 'cards', filters: { ...DEFAULTS } }; }
 }
 const restored = restoreView();

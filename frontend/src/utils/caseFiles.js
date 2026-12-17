@@ -1,16 +1,7 @@
 const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
 
-/** Eigene Reihenfolge: von Hand sortierte zuerst, danach alphabetisch. */
-export function byOrder(a, b) {
-  const left = a.sort_order ?? Number.POSITIVE_INFINITY;
-  const right = b.sort_order ?? Number.POSITIVE_INFINITY;
-  if (left !== right) return left - right;
-  return collator.compare(a.title, b.title);
-}
-
 const SORTS = {
   name: (a, b) => collator.compare(a.title, b.title),
-  manual: byOrder,
   documents: (a, b) => (b.document_count || 0) - (a.document_count || 0) || collator.compare(a.title, b.title),
   updated: (a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at),
 };
@@ -62,44 +53,6 @@ export function hierarchyGroups(rows, all = rows) {
   }
   if (single.length) groups.push({ title: groups.length ? 'Einzelne Dossiers' : '', rows: single });
   return groups;
-}
-
-/**
- * Baum für die Seitenleiste: Favoriten oben (mit ihren Unterdossiers), darunter
- * alle weiteren aktiven Dossiers in eigener Reihenfolge. Abgeschlossene Dossiers
- * erscheinen nur als Favorit. Jedes Dossier taucht genau einmal auf.
- */
-export function sidebarTree(items) {
-  const shown = items.filter(item => item.is_favorite || !item.closed);
-  const ids = new Set(shown.map(item => item.id));
-  const children = new Map();
-  for (const item of shown) {
-    if (item.is_favorite || !item.parent_id || !ids.has(item.parent_id)) continue;
-    if (!children.has(item.parent_id)) children.set(item.parent_id, []);
-    children.get(item.parent_id).push(item);
-  }
-  const node = item => ({ item, children: (children.get(item.id) || []).sort(byOrder).map(node) });
-  const favorites = shown.filter(item => item.is_favorite).sort(byOrder).map(node);
-  const roots = shown.filter(item => !item.is_favorite && (!item.parent_id || !ids.has(item.parent_id)))
-    .sort(byOrder).map(node);
-  return { favorites, roots };
-}
-
-/** Verschiebt in einer Geschwisterliste ein Element und liefert die neue ID-Folge. */
-/** Setzt die neue Reihenfolge einer Teilmenge an deren bisherige Plätze im Ganzen. */
-export function weaveOrder(all, subset) {
-  const known = new Set(all);
-  const present = subset.filter((id) => known.has(id));
-  const members = new Set(present);
-  let next = 0;
-  return [...all.map((id) => (members.has(id) ? present[next++] : id)), ...subset.filter((id) => !known.has(id))];
-}
-
-export function moveId(ids, from, to) {
-  const next = [...ids];
-  const [moved] = next.splice(from, 1);
-  next.splice(to, 0, moved);
-  return next;
 }
 
 /** Herkunftsfilter der Dokumentliste: manuell umfasst auch „beides“. */
