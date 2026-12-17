@@ -5,7 +5,7 @@
     <p v-else-if="failed">Vorschläge nicht verfügbar. <button @click="retry++">Erneut versuchen</button></p>
     <div v-else class="results">
       <article v-for="item in items" :key="item.id">
-        <button v-if="item.document_id" class="preview" :title="item.title" @click="$emit('preview', item)">
+        <button v-if="item.document_id" class="preview" :title="item.title" @click="$emit('preview', item, items.filter(entry => entry.document_id))">
           <span class="stage"><CaseFilePaper :id="item.document_id" /></span>
           <strong>{{ item.title }}</strong>
           <span v-if="item.sender">{{ item.sender }}</span>

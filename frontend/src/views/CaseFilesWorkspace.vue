@@ -3,7 +3,7 @@
     <CaseFileDetail v-if="fileId" :key="fileId" :file-id="fileId" :items="items"
       :category-names="categoryNames" :revision="revision" @edit="edit" @open="openFile"
       @back="openFile(null)" @updated="syncRow" @favorite="({ id, value }) => setFavorite(id, value)"
-      @open-note="emit('open-note', $event)" />
+      @open-note="emit('open-note', $event)" @open-document="emit('open-document', $event)" />
     <template v-else>
     <PmListHeader v-model:search="filters.search" v-model:view-mode="mode" title="Dossiers"
       :search-disabled="!items.length" :view-modes="modes" search-label="Dossiers durchsuchen" search-placeholder="Dossiers durchsuchen …">
@@ -222,7 +222,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { dateLabel, groupFiles, possibleParents, period } from '../utils/caseFiles.js';
-import { buildQueryDefinition, hasNestedGroups, rulesFromQuery } from '../utils/smartRules.js';
+import { buildQueryDefinition, createRule, hasNestedGroups, rulesFromQuery } from '../utils/smartRules.js';
 import { useTagStore } from '../stores/tags.js';
 import { useCategoryStore } from '../stores/categories.js';
 import { useCorrespondentStore } from '../stores/correspondents.js';
@@ -241,7 +241,7 @@ import PmListHeader from '../components/PmListHeader.vue';
 import PmEmptyState from '../components/PmEmptyState.vue';
 import BaseDialog from '../components/BaseDialog.vue';
 
-const emit = defineEmits(['open-note']);
+const emit = defineEmits(['open-note', 'open-document']);
 const route = useRoute();
 const router = useRouter();
 const fileId = computed(() => route.params.fileId);
@@ -367,7 +367,7 @@ async function load() {
   } catch (e) { loadError.value = e.message; }
   finally { loading.value = false; }
 }
-function edit(row, { automation = false } = {}) {
+function edit(row, { automation = false, addRule = false } = {}) {
   editingId.value = row.id;
   const { title, description, category, icon, color, parent_id, closed, starts_on, ends_on, default_view } = row;
   draft.value = { title, description, category, icon, color, parent_id, closed, starts_on, ends_on,
@@ -375,6 +375,12 @@ function edit(row, { automation = false } = {}) {
   const hydrated = rulesFromQuery(row.rules_json);
   Object.assign(auto, { open: automation || !!row.rules_enabled, enabled: !!row.rules_enabled, matchOp: hydrated.matchOp,
     rules: hydrated.rules, stored: row.rules_json || null, nested: hasNestedGroups(row.rules_json), dirty: false });
+  if (addRule) {
+    // Ohne Regeln startet die Automatik mit ihrer leeren Startregel; sonst kommt eine weitere dazu.
+    // Verschachtelte Regeln bleiben unangetastet, bis man sie hier selbst ändert.
+    if (!auto.enabled) auto.enabled = true;
+    else if (!auto.nested) Object.assign(auto, { rules: [...auto.rules, createRule()], dirty: true });
+  }
   Object.assign(rulePreview, { loading: false, total: null, excluded: 0, manual: 0, items: [], error: '' });
   exclusions.value = [];
   exclusionsChanged = false;

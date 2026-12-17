@@ -352,7 +352,8 @@
         </AppSidebar>
 
         <CaseFilesWorkspace v-if="isCaseFilesRoute" class="panel panel-dossiers"
-          @open-note="leaveDossierRoute(); openLinkedNoteInWorkspace($event)" />
+          @open-note="leaveDossierRoute(); openLinkedNoteInWorkspace($event)"
+          @open-document="leaveDossierRoute(); openDocumentFromDashboard($event)" />
 
         <WikiWorkspace
           v-if="isWikiRoute"

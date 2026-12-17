@@ -1,5 +1,5 @@
 <template>
-  <div class="detail" :style="{ '--accent': file?.color || 'currentColor' }">
+  <div class="detail" :style="{ '--accent': file?.color || 'currentColor' }" @click.capture="clickOrigin = $event.target">
     <div class="head">
       <v-btn variant="text" size="small" prepend-icon="mdi-arrow-left" @click="emit('back')">Dossiers</v-btn>
       <span class="head-actions">
@@ -119,7 +119,7 @@
               <button v-if="!related.length" @click="pick('related')"><v-icon>mdi-link-variant-plus</v-icon>Dossier verknüpfen</button>
               <button @click="editEvent()"><v-icon>mdi-calendar-outline</v-icon>Ereignis anlegen</button>
               <button @click="newNote"><v-icon>mdi-note-plus-outline</v-icon>Neue Notiz</button>
-              <button v-if="!file.rules_enabled" @click="emit('edit', file, { automation: true })"><v-icon>mdi-auto-fix</v-icon>Automatisch zuordnen</button>
+              <button @click="emit('edit', file, { automation: true, addRule: true })"><v-icon>mdi-auto-fix</v-icon>Regel hinzufügen</button>
             </div>
           </aside>
         </div>
@@ -252,18 +252,40 @@
         <p v-if="error" role="alert">{{ error }}</p>
       </div>
     </BaseDialog>
-    <v-dialog :model-value="!!preview" max-width="1050" @update:model-value="preview = null">
-      <v-card v-if="preview">
-        <div class="bar pa-3"><h2>{{ preview.title }}</h2>
-          <v-btn variant="text" icon="mdi-close" aria-label="Vorschau schließen" @click="preview = null" />
+    <!-- Vorschau als Fläche über dem Dossier: ←/→ blättern in der Liste, aus der sie geöffnet wurde. -->
+    <DocumentPreviewOverlay v-if="file" v-model="previewId" :items="previewItems" :thumbnail="previewThumb" container=".detail"
+      @closed="previewThumb = null">
+      <template #meta="{ item }">
+        <span v-if="item.sender" class="preview-sender">{{ item.sender }}</span>
+        <span class="preview-origin" :class="'preview-origin--' + previewOrigin(item).tone">{{ previewOrigin(item).label }}</span>
+      </template>
+      <template #actions="{ item }">
+        <div class="preview-actions">
+          <template v-if="item.note_id">
+            <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-pencil-outline"
+              title="Im Notizeditor öffnen" @click="emit('open-note', item.note_id)"><span class="preview-label">Bearbeiten</span></v-btn>
+            <v-btn v-if="linkOf(item)" variant="text" size="small" prepend-icon="mdi-link-off" title="Zuordnung lösen"
+              :disabled="saving" @click="unlink(linkOf(item))"><span class="preview-label">Lösen</span></v-btn>
+          </template>
+          <template v-else-if="!linkOf(item)">
+            <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-plus" title="Diesem Dossier zuordnen"
+              :loading="saving" @click="assignSuggestion({ kind: 'document', id: item.document_id })"><span class="preview-label">Zuordnen</span></v-btn>
+          </template>
+          <template v-else>
+            <v-btn v-if="linkOf(item).origin === 'rule'" variant="text" size="small" prepend-icon="mdi-pin-outline"
+              title="Dauerhaft zuordnen – bleibt auch ohne passende Regel" :disabled="saving" @click="keep(linkOf(item))">
+              <span class="preview-label">Dauerhaft zuordnen</span></v-btn>
+            <v-btn v-if="linkOf(item).origin !== 'rule'" variant="text" size="small" prepend-icon="mdi-link-off"
+              title="Zuordnung lösen" :disabled="saving" @click="unlink(linkOf(item))"><span class="preview-label">Lösen</span></v-btn>
+            <v-btn v-if="linkOf(item).origin !== 'manual'" variant="text" size="small" prepend-icon="mdi-eye-off-outline"
+              title="Ausschließen – nicht mehr automatisch aufnehmen" :disabled="saving" @click="excludeRow(linkOf(item))">
+              <span class="preview-label">Ausschließen</span></v-btn>
+          </template>
+          <v-btn v-if="item.document_id" variant="text" size="small" icon="mdi-open-in-new" aria-label="Im Dokumentbereich öffnen"
+            title="Im Dokumentbereich öffnen" @click="emit('open-document', item.document_id)" />
         </div>
-        <PdfPreview v-if="preview.document_id" :key="preview.id" class="pdf" fit-page :src="documentFileUrl(preview.document_id, 'searchable')" />
-        <template v-else>
-          <p class="note-text">{{ preview.note_text }}</p>
-          <v-card-actions><v-btn color="primary" @click="emit('open-note', preview.note_id)">Im Notizeditor öffnen</v-btn></v-card-actions>
-        </template>
-      </v-card>
-    </v-dialog>
+      </template>
+    </DocumentPreviewOverlay>
   </div>
 </template>
 
@@ -271,17 +293,16 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
-import { documentFileUrl } from '../api/documents.js';
 import { useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
 import BaseDialog from './BaseDialog.vue';
+import DocumentPreviewOverlay from './DocumentPreviewOverlay.vue';
 
-const PdfPreview = defineAsyncComponent(() => import('./PdfPreview.vue'));
 const props = defineProps({ fileId: String, items: Array, categoryNames: Map, revision: Number });
-const emit = defineEmits(['edit', 'open', 'back', 'updated', 'open-note', 'favorite']);
+const emit = defineEmits(['edit', 'open', 'back', 'updated', 'open-note', 'open-document', 'favorite']);
 const route = useRoute();
 const router = useRouter();
 const noteStore = useNotesStore();
@@ -289,7 +310,6 @@ const base = '/api/case-files/' + encodeURIComponent(props.fileId);
 const file = ref(null);
 const loading = ref(false);
 const failure = ref('');
-const preview = ref(null);
 const documents = computed(() => file.value.links.filter(row => row.document_id));
 const notes = computed(() => file.value.links.filter(row => row.note_id));
 // Herkunftsfilter, sobald automatische Zuordnungen im Spiel sind.
@@ -479,9 +499,68 @@ function start(type, title, row = null) {
   target.value = row;
   dialog.value = true;
 }
-function inspect(row) {
-  if (row.document_id || row.note_id) preview.value = row;
-  else editEvent(row);
+// ── Vorschau ───────────────────────────────────────────────────────────────
+// Die Vorschau blättert in der Liste, aus der sie geöffnet wurde; sie bleibt
+// reaktiv, damit gelöste oder ausgeschlossene Dokumente herausfallen.
+const previewId = ref(null);
+const previewSource = ref(null);
+const previewThumb = ref(null);
+let clickOrigin = null;
+const previewKey = item => item.document_id || item.key;
+function previewItem(row) {
+  if (!row.document_id) {
+    return { key: 'note:' + row.note_id, note_id: row.note_id, title: row.title, text: row.note_text || '', document_date: row.note_created || null };
+  }
+  return { document_id: row.document_id, title: row.title, document_type: row.document_type,
+    document_date: row.document_date || row.day || null, sender: row.sender || '' };
+}
+function previewRows(source) {
+  if (source.rows) return source.rows;
+  if (source.notes) return notes.value;
+  if (source.tab === 'timeline') return years.value.flatMap(([, entries]) => entries).filter(row => row.document_id);
+  if (source.tab === 'docs') return shownDocuments.value;
+  if (source.tab === 'people') return people.value.flatMap(person => person.documents);
+  return history.value.filter(row => row.document_id);
+}
+const previewItems = computed(() => {
+  if (!previewSource.value || !file.value) return [];
+  const seen = new Set();
+  return previewRows(previewSource.value).map(previewItem).filter(item => !seen.has(previewKey(item)) && seen.add(previewKey(item)));
+});
+// Fällt das gezeigte Dokument heraus (gelöst, ausgeschlossen), rückt das nächste nach.
+watch(previewItems, (next, previous = []) => {
+  if (!previewId.value || next.some(item => previewKey(item) === previewId.value)) return;
+  const at = previous.findIndex(item => previewKey(item) === previewId.value);
+  const neighbour = next[Math.min(Math.max(at, 0), next.length - 1)];
+  previewId.value = neighbour ? previewKey(neighbour) : null;
+});
+function linkOf(item) {
+  return item.note_id ? notes.value.find(row => row.note_id === item.note_id) : documents.value.find(row => row.document_id === item.document_id);
+}
+function previewOrigin(item) {
+  if (item.note_id) return { label: 'Notiz', tone: 'note' };
+  const link = linkOf(item);
+  if (!link) return { label: 'Vorschlag', tone: 'suggestion' };
+  if (link.origin === 'rule') return { label: 'Automatisch zugeordnet', tone: 'rule' };
+  return { label: link.origin === 'both' ? 'Manuell und automatisch' : 'Manuell zugeordnet', tone: 'manual' };
+}
+/** Vorschaubild unter dem Klick, aus dem das Blatt beim Öffnen herauswächst. */
+function thumbnailNear(element) {
+  for (let node = element, depth = 0; node && depth < 5; node = node.parentElement, depth += 1) {
+    if (node.classList?.contains('detail')) break;
+    const paper = node.classList?.contains('paper') ? node : node.querySelector?.('.paper');
+    if (paper) return paper;
+  }
+  return null;
+}
+function inspect(row, suggestions) {
+  if (!row.document_id && !row.note_id) return editEvent(row);
+  const source = suggestions ? { rows: suggestions } : row.document_id ? { tab: active.value } : { notes: true };
+  previewSource.value = source;
+  // Stammt das Dokument nicht aus der Liste des Tabs (z. B. Notiz im Überblick), genügt es allein.
+  if (!previewRows(source).some(entry => previewKey(previewItem(entry)) === previewKey(previewItem(row)))) previewSource.value = { rows: [row] };
+  previewThumb.value = thumbnailNear(clickOrigin);
+  previewId.value = previewKey(previewItem(row));
 }
 function editEvent(row) {
   const now = new Date();
@@ -583,8 +662,15 @@ async function submit() {
 .detail {
   --ink: color-mix(in srgb, var(--accent) 78%, rgb(var(--v-theme-on-surface)));
   --wash: color-mix(in srgb, var(--accent) 10%, transparent);
-  display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden;
+  position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden;
 }
+/* Vorschau: Herkunft als kleines Etikett, Aktionen als ruhige Knopfgruppe. */
+/* Die Trennpunkte der Kopfzeile gelten nur für deren eigene Angaben. */
+.preview-sender::before { content: '·'; margin: 0 8px; opacity: .6; }
+.preview-origin { margin-left: 8px; padding: 0 7px; border-radius: 6px; font-weight: 600; background: rgba(var(--v-theme-on-surface), .06); }
+.preview-origin--rule { color: var(--ink); background: var(--wash); }
+.preview-origin--suggestion { color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .10); }
+.preview-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px; margin-right: 6px; }
 .head, .bar, .hero, nav, .row, .line, .year-title { display: flex; align-items: center; gap: 12px; }
 .head { justify-content: space-between; padding: 10px 16px 0; }
 .hero { gap: 18px; }
@@ -605,7 +691,7 @@ nav span { font-size: .76rem; margin-left: 4px; }
 .scroll { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; padding: 16px clamp(16px, 3cqw, 40px) 42px; }
 .overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(235px, 1fr); gap: 32px; }
 aside { border-left: 1px solid var(--line); padding-left: 24px; min-width: 0; }
-.description, .note-text, .body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.description, .body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .description { font-size: .95rem; margin-bottom: 20px; }
 .bar { margin-bottom: 14px; flex-wrap: wrap; gap: 6px; }
 .bar:not(:first-child) { margin-top: 24px; }
@@ -631,8 +717,6 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 .chosen-contact .avatar { flex: none; background: rgba(var(--v-theme-primary), .1); color: rgb(var(--v-theme-primary)); }
 .choices { max-height: 42vh; overflow-y: auto; scrollbar-width: thin; }
 .choices button[aria-pressed=true] { background: rgba(var(--v-theme-primary), .10); color: rgb(var(--v-theme-primary)); }
-.pdf { height: 76dvh; min-height: 0; }
-.note-text { padding: 8px 24px 24px; overflow-y: auto; }
 .issue, [role=alert] { padding: 10px 16px; font-size: .85rem; color: rgb(var(--v-theme-error)); }
 @container (max-width: 780px) {
   .overview { grid-template-columns: minmax(0, 1fr); gap: 22px; }
@@ -648,6 +732,9 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 }
 /* Schmaler: Aktionen nur als Symbole, damit alle Tabs sichtbar bleiben; der Name steht in Tooltip und aria-label. */
 @container (max-width: 820px) {
+  .preview-label { display: none; }
+  .preview-actions .v-btn:not(.v-btn--icon) { min-width: 0; padding: 0 8px; }
+  .preview-actions :deep(.v-btn__prepend) { margin-inline: 0; }
   .tool-label, .tool-filter :deep(.v-btn__append) { display: none; }
   .tab-actions .v-btn:not(.v-btn--icon) { min-width: 0; padding: 0 8px; }
   .tab-actions :deep(.v-btn__prepend) { margin-inline: 0; }

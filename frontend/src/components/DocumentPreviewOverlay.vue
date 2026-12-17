@@ -6,6 +6,11 @@
   Beim Öffnen wächst das Blatt aus dem angeklickten Vorschaubild.
   ←/→ wechseln ohne Animation zwischen den Dokumenten der Liste,
   Esc oder ein Klick daneben schließt. Öffnet nichts im Dokumentbereich.
+
+  Optional: Slots `meta` (weitere Angaben in der Kopfzeile) und `actions`
+  (Knöpfe vor dem Blättern), beide mit `{ item }`. Einträge ohne
+  `document_id` brauchen einen eigenen `key` und erscheinen mit `text` als
+  Textblatt (z. B. Notizen).
 -->
 <template>
   <span ref="anchorEl" class="doc-overlay__anchor" hidden />
@@ -28,8 +33,12 @@
               <span v-if="current.document_type">{{ current.document_type }}</span>
               <span v-if="pageLabel">{{ pageLabel }}</span>
               <span v-if="dateLabel">{{ dateLabel }}</span>
+              <slot name="meta" :item="current" />
               <span v-if="items.length > 1" class="doc-overlay__position">{{ index + 1 }} / {{ items.length }}</span>
             </p>
+          </div>
+          <div v-if="$slots.actions" class="doc-overlay__actions">
+            <slot name="actions" :item="current" />
           </div>
           <div class="doc-overlay__nav">
             <button
@@ -61,7 +70,7 @@
           </div>
         </header>
         <div
-          :key="current.document_id"
+          :key="keyOf(current)"
           class="doc-overlay__stage"
           :class="{ 'is-opening': opening, 'is-ready': pageReady && !opening }"
           :aria-busy="!pageReady"
@@ -79,7 +88,14 @@
               </div>
             </div>
           </div>
+          <article v-if="!current.document_id" class="doc-overlay__text" @click.self="close">
+            <div class="doc-overlay__paper">
+              <h3>{{ titleOf(current) }}</h3>
+              <p>{{ current.text || 'Diese Notiz ist leer.' }}</p>
+            </div>
+          </article>
           <PdfPreview
+            v-else
             ref="previewRef"
             class="doc-overlay__pdf"
             :src="documentFileUrl(current.document_id, 'searchable')"
@@ -95,7 +111,7 @@
 
 <script setup>
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
-import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { documentFileUrl } from '../api/documents.js';
 import { formatDocumentDateInputFromIso } from '../utils/dates.js';
 import { motionOff } from '../utils/expandPanel.js';
@@ -127,8 +143,12 @@ onMounted(() => {
   containerEl.value = anchorEl.value?.closest?.(props.container) || null;
 });
 
-const current = computed(() => props.items.find(item => item.document_id === props.modelValue) || null);
-const index = computed(() => props.items.findIndex(item => item.document_id === props.modelValue));
+/** Dokumente über ihre ID, andere Einträge (z. B. Notizen) über einen eigenen Schlüssel. */
+function keyOf(item) {
+  return item?.document_id || item?.key || null;
+}
+const current = computed(() => props.items.find(item => keyOf(item) === props.modelValue) || null);
+const index = computed(() => props.items.findIndex(item => keyOf(item) === props.modelValue));
 const pageLabel = computed(() => {
   const count = previewRef.value?.pageCount;
   if (!count) return '';
@@ -152,7 +172,7 @@ function close() {
 function step(delta) {
   const next = props.items[index.value + delta];
   if (!next) return;
-  emit('update:modelValue', next.document_id);
+  emit('update:modelValue', keyOf(next));
 }
 
 function onKeydown(event) {
@@ -168,13 +188,23 @@ function onKeydown(event) {
   else if (event.key === 'ArrowRight') { event.preventDefault(); step(1); }
 }
 
+// Geht der Fokus verloren (z. B. nach einem Bestätigungsdialog), nimmt die
+// offene Vorschau Esc und ←/→ trotzdem an.
+function onStrayKeydown(event) {
+  const focus = document.activeElement;
+  if (props.modelValue && (!focus || focus === document.body)) onKeydown(event);
+}
+onMounted(() => window.addEventListener('keydown', onStrayKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onStrayKeydown));
+
 // Verschwindet das Dokument aus der Liste (z. B. zugeordnet), schließt die Vorschau.
 watch(() => props.items, () => {
   if (props.modelValue && !current.value) close();
 });
 watch(() => props.modelValue, async (id, previous, onCleanup) => {
   opening.value = null;
-  pageReady.value = false;
+  // Ein Textblatt ist sofort fertig; nur PDFs melden ihre erste Seite.
+  pageReady.value = !!id && !current.value?.document_id;
   if (!id || previous) return;
   staticMotion.value = motionOff();
   const image = props.thumbnail?.querySelector('img');
@@ -242,6 +272,7 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
 .doc-overlay__meta span + span::before { content: '·'; margin: 0 8px; color: color-mix(in srgb, var(--pm-muted) 70%, transparent); }
 .doc-overlay__position { font-variant-numeric: tabular-nums; }
 .doc-overlay__nav { display: flex; flex: none; gap: 6px; }
+.doc-overlay__actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 .doc-overlay__btn {
   display: grid;
   place-items: center;
@@ -269,7 +300,8 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
   align-items: safe center;
   overscroll-behavior: contain;
 }
-.doc-overlay__stage.is-opening .doc-overlay__pdf { visibility: hidden; }
+.doc-overlay__stage.is-opening .doc-overlay__pdf,
+.doc-overlay__stage.is-opening .doc-overlay__text { visibility: hidden; }
 .doc-overlay__stage.is-opening .doc-overlay__sheet {
   transform-origin: top left;
   animation: doc-grow 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -314,6 +346,16 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
   box-shadow: 0 10px 28px rgb(0 0 0 / 0.12), 0 1px 3px rgb(0 0 0 / 0.1);
 }
 .doc-overlay__stage.is-ready .doc-overlay__placeholder { opacity: 0; }
+
+/* Textblatt: dieselbe Papierfläche wie ein PDF, nur mit Fließtext. */
+.doc-overlay__text { position: absolute; inset: 4px clamp(24px, 6%, 56px) 12px; overflow-y: auto; overscroll-behavior: contain; }
+.doc-overlay__paper {
+  max-width: 720px; min-height: 100%; margin: 0 auto; padding: clamp(24px, 5%, 56px);
+  border-radius: 3px; background: #fff; color: #1f2933;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.12), 0 1px 3px rgb(0 0 0 / 0.1);
+}
+.doc-overlay__paper h3 { margin: 0 0 16px; font-size: 1.3rem; font-weight: 650; letter-spacing: -0.01em; }
+.doc-overlay__paper p { margin: 0; font-size: 0.95rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Eigene Ladeanzeige der Vorschau ausblenden – der Platzhalter übernimmt. */
 .doc-overlay__stage :deep(.pdf-preview__state--loading) { visibility: hidden; }
