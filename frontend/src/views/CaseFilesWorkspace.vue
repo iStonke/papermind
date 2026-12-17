@@ -8,11 +8,9 @@
     <PmListHeader v-model:search="filters.search" v-model:view-mode="mode" title="Dossiers"
       :search-disabled="!items.length" :view-modes="modes" search-label="Dossiers durchsuchen" search-placeholder="Dossiers durchsuchen …">
       <template v-if="items.length" #actions>
-        <div v-if="favoriteCount || automaticCount" class="case-quick" role="group" aria-label="Schnellfilter">
+        <div v-if="favoriteCount" class="case-quick" role="group" aria-label="Schnellfilter">
           <button v-if="favoriteCount" type="button" :aria-pressed="filters.favorites" title="Nur Favoriten"
             @click="filters.favorites = !filters.favorites"><v-icon size="15">mdi-star-outline</v-icon> {{ favoriteCount }}</button>
-          <button v-if="automaticCount" type="button" :aria-pressed="filters.kind === 'auto'" title="Nur automatische Dossiers"
-            @click="filters.kind = filters.kind === 'auto' ? 'all' : 'auto'"><v-icon size="15">mdi-auto-fix</v-icon> {{ automaticCount }}</button>
         </div>
         <v-menu location="bottom end" :offset="8" :close-on-content-click="false">
           <template #activator="{ props }">
@@ -333,7 +331,6 @@ const customized = computed(() => Object.entries(DEFAULTS).some(([key, value]) =
 const menuLabel = computed(() => customized.value ? 'Filter und Sortierung angepasst' : 'Filter und Sortierung');
 function resetOptions() { Object.assign(filters, DEFAULTS); }
 const favoriteCount = computed(() => items.value.filter(item => item.is_favorite).length);
-const automaticCount = computed(() => items.value.filter(item => item.rules_enabled).length);
 function latestLabel(item) {
   const doc = item.previews?.[0];
   return doc ? 'Zuletzt: ' + doc.title : '';
@@ -541,14 +538,14 @@ onMounted(load);
 .cases {
   --line: rgba(var(--v-theme-on-surface), .10);
   --muted: rgba(var(--v-theme-on-surface), .68);
-  display: flex; flex-direction: column; min-height: 0; container-type: inline-size;
+  display: flex; flex-direction: column; min-height: 0; container: cases / inline-size;
 }
 .cases :deep(.pm-list-header) { justify-content: flex-start; }
 .cases :deep(.pm-list-header__title) { flex-shrink: 0; }
 .cases :deep(.pm-searchbar--header) { max-width: 420px; min-width: 0; }
 .cases :deep(.pm-list-header__actions) { margin-left: auto; }
 /* Titel und Aktionen lassen ab 450 px genug Platz für die aktive Suche. */
-@container (min-width: 450px) {
+@container cases (min-width: 450px) {
   .cases :deep(.pm-list-header--search-focused .pm-list-header__title) {
     max-width: 40% !important;
     opacity: 1;
@@ -556,7 +553,7 @@ onMounted(load);
     pointer-events: auto;
   }
 }
-@container (max-width: 350px) {
+@container cases (max-width: 350px) {
   .cases :deep(.pm-list-header__title) { display: none; }
 }
 .case-options { display: grid; gap: 16px; padding: 14px 16px; font-size: .9rem; }
@@ -621,7 +618,7 @@ onMounted(load);
 }
 .case-quick button:hover { color: rgb(var(--v-theme-on-surface)); }
 .case-quick button[aria-pressed=true] { color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .12); }
-.list .record { border-radius: 12px; margin-bottom: 5px; }
+.list .record { border-radius: 12px; margin-bottom: 8px; }
 .list .open { min-height: 70px; padding: 10px 84px 10px 14px; grid-template-columns: auto minmax(0, 1fr) minmax(150px, 25%) 170px; }
 .list .identity, .list .metrics, .list .dates { grid-area: auto; }
 .list .identity { padding: 0; }
@@ -652,16 +649,38 @@ fieldset button { display: grid; place-items: center; width: min(100%, 38px); he
 fieldset span { width: 18px; height: 18px; border-radius: 50%; }
 fieldset button:hover { background: rgba(var(--v-theme-on-surface), .07); }
 fieldset button[aria-pressed=true] { box-shadow: inset 0 0 0 2px rgb(var(--v-theme-primary)); }
-@container (max-width: 900px) {
+@container cases (max-width: 900px) {
   .compact .open { grid-template-columns: auto minmax(0, 1fr) auto; }
   .compact .dates { display: none; }
   .list .open { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
   .list .dates { grid-column: 2; }
   .list .metrics { display: none; }
 }
-@container (max-width: 640px) {
+@container cases (max-width: 640px) {
   .list .open { padding-right: 40px; }
   .cards .open { padding: 14px; }
+}
+/* Breite Fenster: kompakte und Listen-Ansicht zweispaltig, zeilenweise je Gruppe.
+   Der Zeileninhalt richtet sich nach der Breite der einzelnen Zeile (Container „rec“). */
+.records.compact .record, .records.list .record { container: rec / inline-size; }
+@container cases (min-width: 1000px) {
+  .records.compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; align-items: start; }
+  .compact .open { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+}
+@container cases (min-width: 1100px) {
+  .records.list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; align-items: start; }
+  .list .open { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .list .metrics { flex-direction: column; align-items: flex-start; gap: 2px; }
+}
+/* Schmale Zeilen: Titel hat Vorrang vor Datum bzw. Kennzahlen. */
+@container rec (max-width: 660px) {
+  .compact .open { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .compact .dates { display: none; }
+}
+@container rec (max-width: 700px) {
+  .list .open { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
+  .list .metrics { display: none; }
+  .list .dates { grid-column: 2; }
 }
 @media (max-width: 520px) { .pair { grid-template-columns: minmax(0, 1fr); } }
 /* Der Dialog wird teleportiert: nur --v-theme-* verwenden, keine .cases-Variablen. */
