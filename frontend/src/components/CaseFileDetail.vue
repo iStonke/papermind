@@ -2,8 +2,14 @@
   <div class="detail" :style="{ '--accent': file?.color || 'currentColor' }">
     <div class="head">
       <v-btn variant="text" size="small" prepend-icon="mdi-arrow-left" @click="emit('back')">Dossiers</v-btn>
-      <v-btn v-if="file && categoryNames.size" variant="text" size="small" prepend-icon="mdi-pencil-outline"
-        :disabled="saving" @click="emit('edit', file)">Bearbeiten</v-btn>
+      <span class="head-actions">
+        <v-btn v-if="file" :icon="file.is_favorite ? 'mdi-star' : 'mdi-star-outline'" variant="text" size="small"
+          :class="{ favorite: file.is_favorite }" :aria-pressed="!!file.is_favorite"
+          :aria-label="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'"
+          :title="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'" @click="toggleFavorite" />
+        <v-btn v-if="file && categoryNames.size" variant="text" size="small" prepend-icon="mdi-pencil-outline"
+          :disabled="saving" @click="emit('edit', file)">Bearbeiten</v-btn>
+      </span>
     </div>
     <v-progress-linear v-if="loading" indeterminate color="primary" />
     <div v-if="failure" class="issue" role="alert">{{ failure }}
@@ -14,7 +20,9 @@
         <v-icon class="watermark" :icon="file.icon" aria-hidden="true" />
         <span class="symbol"><v-icon :icon="file.icon" size="32" /></span>
         <div>
-          <small>{{ categoryNames.get(file.category) }} <span class="status" :class="{ closed: file.closed }">{{ file.closed ? 'Abgeschlossen' : 'Aktiv' }}</span></small>
+          <small>{{ categoryNames.get(file.category) }} <span class="status" :class="{ closed: file.closed }">{{ file.closed ? 'Abgeschlossen' : 'Aktiv' }}</span>
+            <button v-if="file.rules_enabled" type="button" class="auto-badge" title="Regeln bearbeiten"
+              @click="emit('edit', file, { automation: true })"><v-icon size="13">mdi-auto-fix</v-icon> Automatisch</button></small>
           <h1 :title="file.title">{{ file.title }}</h1>
           <small>{{ period(file) }}</small>
         </div>
@@ -86,6 +94,7 @@
               <button v-if="!related.length" @click="pick('related')"><v-icon>mdi-link-variant-plus</v-icon>Dossier verknüpfen</button>
               <button @click="editEvent()"><v-icon>mdi-calendar-outline</v-icon>Ereignis anlegen</button>
               <button @click="newNote"><v-icon>mdi-note-plus-outline</v-icon>Neue Notiz</button>
+              <button v-if="!file.rules_enabled" @click="emit('edit', file, { automation: true })"><v-icon>mdi-auto-fix</v-icon>Automatisch zuordnen</button>
             </div>
           </aside>
         </div>
@@ -158,24 +167,51 @@
             </article>
           </div>
           <template v-else>
-            <article v-for="row in active === 'docs' ? documents : notes" :key="row.id" class="row">
+            <div v-if="active === 'docs' && showOriginFilter" class="filters origin" role="group" aria-label="Herkunft">
+              <button v-for="choice in origins" :key="choice.value" :aria-pressed="origin === choice.value"
+                @click="origin = choice.value">{{ choice.title }} <span>{{ choice.count }}</span></button>
+            </div>
+            <article v-for="row in active === 'docs' ? shownDocuments : notes" :key="row.id" class="row"
+              :class="{ automatic: row.origin === 'rule' }" @contextmenu="row.document_id && openRowMenu(row, $event)">
               <button v-if="row.document_id" :aria-label="'PDF öffnen – ' + row.title" @click="inspect(row)">
                 <CaseFilePaper :id="row.document_id" />
               </button>
               <v-icon v-else :icon="current.icon" />
               <button class="body" @click="inspect(row)">
                 <b>{{ row.title }}</b>
-                <small>{{ row.note_id ? dateLabel(row.note_created) : [dateLabel(row.document_date), row.sender, row.document_type].filter(Boolean).join(' · ') }}</small>
+                <small><v-icon v-if="row.origin === 'rule'" size="13" class="origin-mark" aria-label="Automatisch zugeordnet"
+                  title="Automatisch über die Regeln zugeordnet">mdi-auto-fix</v-icon>{{ row.note_id ? dateLabel(row.note_created) : [dateLabel(row.document_date), row.sender, row.document_type].filter(Boolean).join(' · ') }}</small>
                 <p v-if="row.note_text" class="snippet">{{ row.note_text }}</p>
               </button>
-              <v-btn icon="mdi-link-off" variant="text" size="small" aria-label="Zuordnung lösen" @click="unlink(row)" />
+              <v-btn v-if="row.document_id" icon="mdi-dots-horizontal" variant="text" size="small"
+                :aria-label="'Aktionen für ' + row.title" @click="openRowMenu(row, $event)" />
+              <v-btn v-else icon="mdi-link-off" variant="text" size="small" aria-label="Zuordnung lösen" @click="unlink(row)" />
             </article>
+            <div v-if="active === 'docs' && !shownDocuments.length" class="filter-empty">
+              <p>{{ origin === 'rule' ? 'Die Regeln haben noch keine Dokumente gefunden.' : 'Keine manuell zugeordneten Dokumente.' }}</p>
+              <v-btn v-if="origin === 'rule'" variant="text" @click="emit('edit', file, { automation: true })">Regeln anpassen</v-btn>
+              <v-btn v-else variant="text" @click="pick('document')">Dokument zuordnen</v-btn>
+            </div>
+            <p v-if="active === 'docs' && file.documents_truncated" class="truncated">
+              Angezeigt werden die neuesten {{ documents.length }} von {{ file.document_count }} Dokumenten.
+            </p>
           </template>
         </template>
-        <CaseFileSuggestions v-if="active !== 'timeline' || kind !== 'event'" :file="file"
+        <CaseFileSuggestions v-if="(active !== 'timeline' || kind !== 'event') && !(active === 'docs' && origin === 'rule')" :file="file"
           :kind="current.kind || 'document'" :saving="saving" @preview="inspect" @assign="assignSuggestion" />
       </div>
     </template>
+    <v-menu v-model="rowMenu.open" :target="rowMenu.target" location="bottom end" :offset="4">
+      <v-list v-if="rowMenu.row" density="compact" class="pm-menu" min-width="230">
+        <v-list-item prepend-icon="mdi-eye" title="PDF öffnen" @click="inspect(rowMenu.row)" />
+        <v-list-item v-if="rowMenu.row.origin === 'rule'" prepend-icon="mdi-pin-outline" title="Dauerhaft zuordnen"
+          subtitle="Bleibt auch ohne passende Regel" @click="keep(rowMenu.row)" />
+        <v-list-item v-if="rowMenu.row.origin !== 'rule'" prepend-icon="mdi-link-off" title="Zuordnung lösen"
+          @click="unlink(rowMenu.row)" />
+        <v-list-item v-if="rowMenu.row.origin !== 'manual'" prepend-icon="mdi-eye-off-outline" title="Ausschließen"
+          subtitle="Nicht mehr automatisch aufnehmen" @click="excludeRow(rowMenu.row)" />
+      </v-list>
+    </v-menu>
     <BaseDialog v-model="dialog" :title="dialogTitle" :loading="saving" :persistent="saving"
       :primary-text="confirmText" :variant="action === 'remove' ? 'destructive' : 'confirm'"
       :primary-disabled="!valid" :max-width="610" @primary="submit">
@@ -234,7 +270,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { documentFileUrl } from '../api/documents.js';
 import { useNotesStore } from '../stores/notes.js';
-import { dateLabel, participants, period, timeline } from '../utils/caseFiles.js';
+import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
@@ -242,7 +278,7 @@ import BaseDialog from './BaseDialog.vue';
 
 const PdfPreview = defineAsyncComponent(() => import('./PdfPreview.vue'));
 const props = defineProps({ fileId: String, items: Array, categoryNames: Map, revision: Number });
-const emit = defineEmits(['edit', 'open', 'back', 'updated', 'open-note']);
+const emit = defineEmits(['edit', 'open', 'back', 'updated', 'open-note', 'favorite']);
 const route = useRoute();
 const router = useRouter();
 const noteStore = useNotesStore();
@@ -253,6 +289,33 @@ const failure = ref('');
 const preview = ref(null);
 const documents = computed(() => file.value.links.filter(row => row.document_id));
 const notes = computed(() => file.value.links.filter(row => row.note_id));
+// Herkunftsfilter, sobald automatische Zuordnungen im Spiel sind.
+const origin = ref('all');
+const showOriginFilter = computed(() => !!file.value.rules_enabled || documents.value.some(row => row.origin === 'rule'));
+const shownDocuments = computed(() => filterByOrigin(documents.value, origin.value));
+const origins = computed(() => [
+  { value: 'all', title: 'Alle', count: documents.value.length },
+  { value: 'manual', title: 'Manuell', count: filterByOrigin(documents.value, 'manual').length },
+  { value: 'rule', title: 'Automatisch', count: filterByOrigin(documents.value, 'rule').length },
+]);
+const rowMenu = ref({ open: false, target: null, row: null });
+function openRowMenu(row, event) {
+  event.preventDefault();
+  // Rechtsklick öffnet am Mauszeiger, der Knopf an sich selbst.
+  const target = event.type === 'contextmenu' ? [event.clientX, event.clientY] : event.currentTarget;
+  rowMenu.value = { open: true, target, row };
+}
+async function keep(row) {
+  await assignSuggestion({ kind: 'document', id: row.document_id });
+}
+function excludeRow(row) {
+  start('remove', 'Dokument ausschließen?', { ...row, origin: 'rule' });
+}
+async function toggleFavorite() {
+  const value = !file.value.is_favorite;
+  file.value = { ...file.value, is_favorite: value };
+  emit('favorite', { id: file.value.id, value });
+}
 function initials(title) {
   return title.split(/[\s-]+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
 }
@@ -269,11 +332,13 @@ const empty = computed(() => !!file.value && !file.value.links.length && !file.v
 const documentAction = { title: 'Dokument zuordnen', hint: 'Aus dem Archiv auswählen', icon: 'mdi-file-document-outline', run: () => pick('document') };
 const eventAction = { title: 'Ereignis festhalten', hint: 'Ein Datum mit Details ergänzen', icon: 'mdi-calendar-outline', run: () => editEvent() };
 const personAction = { title: 'Beteiligte hinzufügen', hint: 'Person oder Organisation wählen', icon: 'mdi-account-group-outline', run: () => pick('correspondent') };
+const automationAction = { title: 'Automatisch füllen', hint: 'Passende Dokumente per Regel aufnehmen',
+  icon: 'mdi-auto-fix', run: () => emit('edit', file.value, { automation: true }) };
 const noteAction = { title: 'Notiz erstellen', hint: 'Gedanken und Fakten festhalten', icon: 'mdi-note-plus-outline', run: newNote };
 const startPages = {
   overview: { title: 'Womit möchtest du beginnen?', actions: [documentAction, eventAction, personAction, noteAction] },
   timeline: { title: 'Wie beginnt deine Chronologie?', actions: [eventAction, documentAction] },
-  docs: { title: 'Welche Dokumente gehören dazu?', actions: [documentAction] },
+  docs: { title: 'Welche Dokumente gehören dazu?', actions: [documentAction, automationAction] },
   people: { title: 'Wer ist beteiligt?', actions: [personAction, { ...documentAction, hint: 'Korrespondenten automatisch übernehmen' }] },
   notes: { title: 'Was möchtest du festhalten?', actions: [noteAction,
     { title: 'Notiz zuordnen', hint: 'Vorhandene Notiz auswählen', icon: 'mdi-note-outline', run: () => pick('note') }] },
@@ -313,16 +378,26 @@ function toggle(year) {
 const tabs = computed(() => [
   { key: 'overview', title: 'Überblick' },
   { key: 'timeline', title: 'Chronologie', count: history.value.length },
-  { key: 'docs', title: 'Dokumente', kind: 'document', count: documents.value.length, icon: 'mdi-file-document-outline',
+  { key: 'docs', title: 'Dokumente', kind: 'document', count: file.value?.document_count ?? documents.value.length,
+    icon: 'mdi-file-document-outline',
     action: 'Dokument zuordnen' },
   { key: 'people', title: 'Beteiligte', kind: 'correspondent', count: people.value.length, icon: 'mdi-account-group-outline',
     action: 'Beteiligte hinzufügen' },
   { key: 'notes', title: 'Notizen', kind: 'note', count: notes.value.length, icon: 'mdi-note-outline',
     action: 'Notiz zuordnen' },
 ]);
-const current = computed(() => tabs.value.find(tab => tab.key === route.query.tab) || tabs.value[0]);
+// Ohne ausdrücklichen Tab öffnet das Dossier in seiner Standardansicht.
+const current = computed(() => tabs.value.find(tab => tab.key === (route.query.tab || file.value?.default_view))
+  || tabs.value[0]);
 const active = computed(() => current.value.key);
-const startPage = computed(() => startPages[active.value]);
+const startPage = computed(() => {
+  // Mit aktiven Regeln ohne Treffer zeigt die Dokumentseite, wie es weitergeht.
+  if (active.value === 'docs' && file.value?.rules_enabled) {
+    return { title: 'Noch erfüllt kein Dokument die Regeln', actions: [
+      { ...automationAction, title: 'Regeln anpassen', hint: 'Bedingungen prüfen oder erweitern' }, documentAction] };
+  }
+  return startPages[active.value];
+});
 const showStart = computed(() => active.value === 'overview' ? empty.value : !current.value.count);
 function selectTab(tab) {
   router.replace({ query: { ...route.query, tab } });
@@ -362,7 +437,10 @@ const term = ref('');
 const more = ref(false);
 const searching = ref(false);
 const confirmText = computed(() => {
-  if (action.value === 'remove') return target.value?.occurred_on ? 'Löschen' : 'Zuordnung lösen';
+  if (action.value === 'remove') {
+    if (target.value?.occurred_on) return 'Löschen';
+    return target.value?.origin === 'rule' ? 'Ausschließen' : 'Zuordnung lösen';
+  }
   if (action.value === 'pick') return 'Zuordnen';
   return 'Speichern';
 });
@@ -370,6 +448,8 @@ const removalMessage = computed(() => {
   const row = target.value;
   if (row.occurred_on) return '„' + row.title + '“ wird aus der Chronologie gelöscht.';
   if (row.correspondent_id) return 'Die manuelle Zuordnung und die Rolle werden entfernt. Beteiligte aus verknüpften Dokumenten bleiben sichtbar.';
+  if (row.origin === 'rule') return '„' + row.title + '“ wurde automatisch zugeordnet. Es wird aus diesem Dossier ausgeschlossen und auch künftig nicht mehr automatisch aufgenommen. Das Original bleibt erhalten.';
+  if (row.origin === 'both') return 'Die manuelle Zuordnung von „' + row.title + '“ wird gelöst. Das Dokument bleibt über die automatische Zuordnung im Dossier.';
   return 'Die Zuordnung von „' + row.title + '“ wird gelöst. Das Original bleibt erhalten.';
 });
 const valid = computed(() => {
@@ -403,7 +483,9 @@ function editRole(person) {
   linkKind.value = 'correspondent';
   start('role', person.role ? 'Rolle bearbeiten' : 'Rolle hinzufügen', person);
 }
-function unlink(row) { start('remove', row.occurred_on ? 'Ereignis löschen?' : 'Zuordnung lösen?', row); }
+function unlink(row) {
+  start('remove', row.occurred_on ? 'Ereignis löschen?' : row.origin === 'rule' ? 'Dokument ausschließen?' : 'Zuordnung lösen?', row);
+}
 function pick(type) {
   linkKind.value = type;
   term.value = '';
@@ -452,7 +534,9 @@ async function submit() {
   error.value = '';
   const row = target.value;
   try {
-    if (action.value === 'remove') {
+    if (action.value === 'remove' && row.origin === 'rule') {
+      await apiPost(base + '/exclusions', { document_id: row.document_id });
+    } else if (action.value === 'remove') {
       await apiDelete(base + (row.occurred_on ? '/events/' : '/links/') + row.id);
     } else if (action.value === 'event') {
       if (row) await apiPut(base + '/events/' + row.id, draft.value);
@@ -521,6 +605,7 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 .point { position: relative; border: 1px solid var(--line); border-radius: 14px; padding: 13px 15px; }
 .point + .point { margin-top: 12px; }
 .marker { position: absolute; top: 20px; left: -42px; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 13%, rgb(var(--v-theme-surface))); }
+.truncated { margin: 12px 4px; font-size: .8rem; color: var(--muted); }
 .snippet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); }
 .form { display: grid; gap: 14px; padding-top: 6px; }
 .chosen-contact { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: rgba(var(--v-theme-primary), .055); overflow-wrap: anywhere; }
@@ -554,6 +639,18 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 .status { display: inline-flex; align-items: center; gap: 6px; margin-left: 9px; }
 .status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #299976; }
 .status.closed::before { background: currentColor; }
+.head-actions { display: inline-flex; align-items: center; gap: 2px; }
+.head-actions .favorite { color: #d49a1f; }
+.auto-badge {
+  display: inline-flex; align-items: center; gap: 4px; margin-left: 9px; padding: 1px 8px; border-radius: 20px;
+  font-size: .74rem; font-weight: 600; color: color-mix(in srgb, var(--accent) 75%, rgb(var(--v-theme-on-surface)));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.auto-badge:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.filters.origin { display: inline-flex; margin: 0 0 12px; }
+.filters.origin span { padding-left: 3px; opacity: .7; font-variant-numeric: tabular-nums; }
+.origin-mark { margin-right: 5px; vertical-align: -1px; color: color-mix(in srgb, var(--accent) 70%, rgb(var(--v-theme-on-surface))); opacity: .8; }
+.filter-empty { padding: 26px 4px; color: var(--muted); font-size: .9rem; }
 .main { min-width: 0; }
 .avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--wash); color: var(--ink); font-weight: 650; }
 .rail { display: flex; overflow-x: auto; scrollbar-width: thin; margin-bottom: 12px; padding: 4px; }

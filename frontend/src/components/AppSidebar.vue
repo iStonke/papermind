@@ -30,13 +30,34 @@
       <SidebarItem
         v-if="showCaseFiles"
         item-class="sidebar-item--primary sidebar-item--plain-label"
-        :active="caseFilesActive"
+        :active="caseFilesActive && !(activeCaseFileId && dossierTreeVisible)"
         :count="sidebarCounts.case_files_total"
+        :action-mode="hasDossierTree && !collapsed ? 'hover-active' : 'never'"
         @click="openCaseFiles()"
       >
         <template #icon><v-icon size="18">mdi-folder-clock-outline</v-icon></template>
         Dossiers
+        <template v-if="hasDossierTree && !collapsed" #action>
+          <button type="button" class="sidebar-dossier-toggle" :aria-expanded="!dossiersCollapsed"
+            :aria-label="dossiersCollapsed ? 'Dossiers einblenden' : 'Dossiers ausblenden'"
+            @click.stop="toggleSection('dossiers')">
+            <v-icon size="14">{{ dossiersCollapsed ? 'mdi-chevron-right' : 'mdi-chevron-down' }}</v-icon>
+          </button>
+        </template>
       </SidebarItem>
+
+      <!-- Dossierbaum: Favoriten oben, darunter alle aktiven Dossiers in eigener Reihenfolge -->
+      <div v-if="dossierTreeVisible" class="sidebar-dossiers">
+        <template v-if="dossierTree.favorites.length">
+          <div class="sidebar-dossiers__label"><v-icon size="11">mdi-star</v-icon> Favoriten</div>
+          <SidebarCaseFileTree :nodes="dossierTree.favorites" label="Favorisierte Dossiers" :active-id="activeCaseFileId"
+            :expanded="openDossiers" @open="openCaseFile" @toggle="toggleDossier" @reorder="reorderDossiers" />
+          <div v-if="dossierTree.roots.length" class="sidebar-dossiers__label">Alle</div>
+        </template>
+        <SidebarCaseFileTree v-if="dossierTree.roots.length" :nodes="dossierTree.roots" label="Dossiers"
+          :active-id="activeCaseFileId" :expanded="openDossiers"
+          @open="openCaseFile" @toggle="toggleDossier" @reorder="reorderDossiers" />
+      </div>
 
       <SidebarItem
         v-if="settingsStore.settings.ui.sidebar_show_chat !== false"
@@ -306,15 +327,6 @@
         <div class="sidebar-section-header-actions sidebar-section-header-actions--folders">
           <button
             type="button"
-            class="sidebar-section-icon-action sidebar-section-create-action"
-            aria-label="Ordner erstellen"
-            title="Ordner erstellen"
-            @click.stop="emit('create-folder')"
-          >
-            <v-icon size="15">mdi-folder-plus-outline</v-icon>
-          </button>
-          <button
-            type="button"
             class="sidebar-section-toggle"
             :aria-label="ordnerCollapsed ? 'Bereich einblenden' : 'Bereich ausblenden'"
             tabindex="-1"
@@ -327,15 +339,15 @@
 
       <div class="sidebar-section-drawer" :class="{ 'sidebar-section-drawer--collapsed': ordnerCollapsed }">
         <div class="sidebar-section-content">
+          <!-- Ordner leben in Dossiers weiter; der Bereich bleibt bis zum Abgleich sichtbar. -->
           <SidebarItem
-            v-if="collapsed"
-            item-class="sidebar-item--secondary sidebar-item--folder-create"
-            @click="emit('create-folder')"
+            item-class="sidebar-item--secondary sidebar-item--folder-adoption"
+            @click="openFolderAdoption"
           >
             <template #icon>
-              <v-icon size="18">mdi-folder-plus-outline</v-icon>
+              <v-icon size="18">mdi-folder-sync-outline</v-icon>
             </template>
-            Ordner erstellen
+            In Dossiers übernommen
           </SidebarItem>
 
           <SidebarItem
@@ -525,7 +537,8 @@
         :key="row.id"
         type="button"
         class="sidebar-rail-flyout__row"
-        :class="{ 'sidebar-rail-flyout__row--active': row.active }"
+        :class="{ 'sidebar-rail-flyout__row--active': row.active, 'sidebar-rail-flyout__row--sub': row.sub }"
+        :style="row.color ? { '--row-accent': row.color } : undefined"
         @click="runFlyout(row)"
       >
         <v-icon size="17" class="sidebar-rail-flyout__icon">{{ row.icon }}</v-icon>
@@ -569,6 +582,10 @@ import { useNotesStore } from '../stores/notes.js';
 import { useLearnStore } from '../stores/learn.js';
 import { useCorrespondentStore } from '../stores/correspondents.js';
 import SidebarItem from './SidebarItem.vue';
+import SidebarCaseFileTree from './SidebarCaseFileTree.vue';
+import { useCaseFileStore } from '../stores/caseFiles.js';
+import { useNotifications } from '../stores/notifications.js';
+import { sidebarTree } from '../utils/caseFiles.js';
 
 // ── Props & Emits ──────────────────────────────────────────────────────────
 const props = defineProps({
@@ -647,6 +664,8 @@ onBeforeUnmount(() => {
 const orderedSidebarSections = computed(() =>
   normalizeSidebarSections(settingsStore.settings.ui.sidebar_sections)
     .filter((section) => section.visible !== false)
+    // Intelligente Ordner gehen in Dossiers auf: ohne verbliebene Ordner entfällt der Bereich.
+    .filter((section) => section.key !== 'ordner' || savedSearches.value.length > 0)
 );
 
 // Die beiden Hauptbereiche folgen der persönlichen Reihenfolge; darunter
@@ -682,6 +701,7 @@ const dokumenteCollapsed  = ref(loadCollapsed('dokumente'));
 const ordnerCollapsed     = ref(loadCollapsed('ordner'));
 const tagsCollapsed       = ref(loadCollapsed('tags'));
 const kategorienCollapsed = ref(loadCollapsed('kategorien'));
+const dossiersCollapsed   = ref(loadCollapsed('dossiers'));
 
 const sectionStates = {
   notizen:    notizenCollapsed,
@@ -689,7 +709,50 @@ const sectionStates = {
   ordner:     ordnerCollapsed,
   tags:       tagsCollapsed,
   kategorien: kategorienCollapsed,
+  dossiers:   dossiersCollapsed,
 };
+
+// ── Dossiers ───────────────────────────────────────────────────────────────
+const caseFileStore = useCaseFileStore();
+const { notify } = useNotifications();
+const dossierTree = computed(() => sidebarTree(caseFileStore.items));
+const hasDossierTree = computed(() => dossierTree.value.favorites.length + dossierTree.value.roots.length > 0);
+const dossierTreeVisible = computed(() => showCaseFiles.value && !props.collapsed && !dossiersCollapsed.value && hasDossierTree.value);
+const activeCaseFileId = computed(() => (caseFilesActive.value && route.params.fileId) || null);
+const OPEN_DOSSIERS_KEY = 'pm-sidebar-open-dossiers';
+function loadOpenDossiers() {
+  try { return new Set(JSON.parse(localStorage.getItem(OPEN_DOSSIERS_KEY)) || []); } catch { return new Set(); }
+}
+const openDossiers = ref(loadOpenDossiers());
+function saveOpenDossiers() {
+  try { localStorage.setItem(OPEN_DOSSIERS_KEY, JSON.stringify([...openDossiers.value])); } catch { /* ignore */ }
+}
+function toggleDossier(id) {
+  const next = new Set(openDossiers.value);
+  if (!next.delete(id)) next.add(id);
+  openDossiers.value = next;
+  saveOpenDossiers();
+}
+// Das geöffnete Dossier bleibt im Baum sichtbar: Elternknoten aufklappen.
+watch([activeCaseFileId, () => caseFileStore.items], ([id]) => {
+  if (!id) return;
+  const byId = new Map(caseFileStore.items.map((item) => [item.id, item]));
+  const next = new Set(openDossiers.value);
+  let parent = byId.get(id)?.parent_id;
+  while (parent && byId.has(parent) && !next.has(parent)) { next.add(parent); parent = byId.get(parent).parent_id; }
+  if (next.size !== openDossiers.value.size) { openDossiers.value = next; saveOpenDossiers(); }
+});
+function openFolderAdoption() {
+  router.push({ name: 'case-files', params: { fileId: '' }, query: { abgleich: '1' } }).catch(() => {});
+}
+function openCaseFile(id) { router.push({ name: 'case-files', params: { fileId: id } }).catch(() => {}); }
+async function reorderDossiers(ids) {
+  try { await caseFileStore.reorder(ids); }
+  catch (e) { notify({ type: 'error', message: e.message || 'Reihenfolge konnte nicht gespeichert werden.' }); }
+}
+watch(showCaseFiles, (show) => { if (show) caseFileStore.ensureLoaded().catch(() => {}); }, { immediate: true });
+// Geänderte Dokumente verschieben Dossierzähler: mit den Seitenleistenzählern abgleichen.
+watch(sidebarCounts, () => caseFileStore.scheduleRefresh());
 
 function toggleSection(key) {
   const state = sectionStates[key];
@@ -853,10 +916,20 @@ const flyoutRows = computed(() => {
   switch (railFlyoutSection.value) {
     case 'arbeitsbereiche': {
       const rows = [];
-      if (showCaseFiles.value) rows.push({
-        id: 'case-files', icon: 'mdi-folder-clock-outline', label: 'Dossiers',
-        count: sidebarCounts.value.case_files_total, active: caseFilesActive.value, run: openCaseFiles,
-      });
+      if (showCaseFiles.value) {
+        rows.push({
+          id: 'case-files', icon: 'mdi-folder-clock-outline', label: 'Dossiers',
+          count: sidebarCounts.value.case_files_total, active: caseFilesActive.value && !activeCaseFileId.value,
+          run: openCaseFiles,
+        });
+        // Kompakt: Favoriten und oberste Ebene, ohne Unterdossiers.
+        for (const { item } of [...dossierTree.value.favorites, ...dossierTree.value.roots].slice(0, 12)) {
+          rows.push({
+            id: 'case-file-' + item.id, icon: item.icon, color: item.color, sub: true, label: item.title,
+            count: item.document_count, active: activeCaseFileId.value === item.id, run: () => openCaseFile(item.id),
+          });
+        }
+      }
       if (ui.sidebar_show_chat !== false) rows.push({
         id: 'chat', icon: 'mdi-brain', label: 'Wissen',
         count: null, active: props.chatActive && !props.dossiersActive, run: () => emit('open-chat'),
@@ -930,8 +1003,8 @@ const flyoutRows = computed(() => {
       ];
     case 'ordner': {
       const rows = [{
-        id: 'create', icon: 'mdi-folder-plus-outline', label: 'Ordner erstellen',
-        count: null, active: false, run: () => emit('create-folder'),
+        id: 'adoption', icon: 'mdi-folder-sync-outline', label: 'In Dossiers übernommen',
+        count: null, active: false, run: openFolderAdoption,
       }];
       for (const folder of sortedFolderItems.value) {
         rows.push({
@@ -1140,33 +1213,11 @@ onBeforeUnmount(() => {
   outline-offset: 1px;
 }
 
-.sidebar-section-create-action {
-  opacity: 0;
-  transform: translateX(3px);
-  transition:
-    opacity var(--pm-duration-fast) var(--pm-easing),
-    transform var(--pm-duration-fast) var(--pm-easing),
-    background var(--pm-duration-fast) var(--pm-easing),
-    color var(--pm-duration-fast) var(--pm-easing);
-}
-
-.sidebar-section-header:hover .sidebar-section-create-action,
-.sidebar-section-header:focus-within .sidebar-section-create-action,
-.sidebar-section-create-action:focus-visible {
-  opacity: 1;
-  transform: translateX(0);
-}
-
 @media (hover: none) {
   .sidebar-section-header-actions {
     opacity: 1;
     transform: none;
     pointer-events: auto;
-  }
-
-  .sidebar-section-create-action {
-    opacity: 0.72;
-    transform: none;
   }
 }
 
@@ -1435,6 +1486,42 @@ onBeforeUnmount(() => {
 
 .sidebar-chips--flyout {
   padding: 6px 4px 2px;
+}
+
+/* Dossiers: eingerückte Unterliste unter dem Eintrag „Dossiers". */
+.sidebar-rail-flyout__row--sub { padding-left: 22px; }
+.sidebar-rail-flyout__row--sub .sidebar-rail-flyout__icon {
+  color: color-mix(in srgb, var(--row-accent) 80%, var(--pm-text)) !important;
+}
+
+.sidebar-dossiers {
+  padding: 0 0 4px 8px;
+}
+
+.sidebar-dossiers__label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px 2px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pm-sidebar-muted);
+}
+
+.sidebar-dossier-toggle {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--pm-sidebar-muted);
+}
+
+.sidebar-dossier-toggle:hover {
+  color: var(--pm-sidebar-text);
+  background: var(--pm-sidebar-hover);
 }
 
 /* Chips im weißen Rail-Flyout tragen den hellen Inhalts-Chip-Ton (nicht den

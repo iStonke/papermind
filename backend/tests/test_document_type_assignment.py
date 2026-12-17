@@ -95,8 +95,10 @@ class DocumentTypeAssignmentTest(unittest.TestCase):
             title,
         ])
         self.assertIn("smart_folders.owner_id", str(self.db.scalars.call_args.args[0]))
-        rename_query = str(self.db.execute.call_args.args[0])
+        rename_query, case_file_query = (str(call.args[0]) for call in self.db.execute.call_args_list[-2:])
         self.assertIn("documents.owner_id", rename_query)
+        # Dossierregeln desselben Besitzers werden im selben Zug mit angepasst.
+        self.assertIn("FROM case_files WHERE owner_id = :owner", case_file_query)
         self.assertIn("lower(trim(documents.document_type))", rename_query)
         self.db.commit.assert_called_once()
 

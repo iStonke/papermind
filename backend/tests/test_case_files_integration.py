@@ -68,3 +68,114 @@ class CaseFileIntegrationTest(unittest.TestCase):
         self.assertIsNone(api.detail(child, a)["parent_id"])
         self.assertEqual(api.detail(child, a)["document_count"], 1)
         self.assertIsNotNone(self.db.get(Document, doc_id))
+
+    def test_rules_merge_with_manual_links_and_exclusions(self):
+        a, b = [api.Files(self.db, user) for user in self.users]
+
+        def document(name, day, owner=a.owner, deleted=False):
+            row = Document(owner_id=owner, original_filename=name, document_date=day, is_deleted=deleted,
+                           status="imported", ocr_status="not_started", text_source="none")
+            self.db.add(row)
+            self.db.commit()
+            return row.id
+
+        rules = {"version": 1, "group": {"op": "AND", "rules": [
+            {"field": "filename", "op": "contains", "value": "strom"}]}}
+        first = document("strom-2024.pdf", date(2024, 3, 1))
+        second = document("strom-2025.pdf", date(2025, 3, 1))
+        document("strom-geloescht.pdf", date(2025, 4, 1), deleted=True)
+        document("strom-fremd.pdf", date(2025, 5, 1), owner=b.owner)
+        manual = document("vertrag.pdf", date(2023, 1, 1))
+
+        file_id = api.create(api.FileInput(title="Strom", rules_json=rules), a)["id"]
+        api.link(file_id, api.LinkInput(kind="document", target_id=manual), a)
+        api.link(file_id, api.LinkInput(kind="document", target_id=first), a)
+        # Stored but inactive rules do not add documents.
+        self.assertEqual(api.detail(file_id, a)["document_count"], 2)
+
+        info = api.replace(file_id, api.FileInput(title="Strom", rules_enabled=True), a)
+        self.assertTrue(info["rules_enabled"])
+        self.assertEqual(info["rules_json"]["group"]["rules"][0]["value"], "strom")
+        self.assertEqual((info["document_count"], info["automatic_count"]), (3, 1))
+        self.assertEqual((info["period_start"], info["period_end"]), (date(2023, 1, 1), date(2025, 3, 1)))
+
+        info = api.detail(file_id, a)
+        origins = {row["document_id"]: row["origin"] for row in info["links"] if row["document_id"]}
+        self.assertEqual(origins, {manual: "manual", first: "both", second: "rule"})
+        self.assertEqual(len(origins), len([row for row in info["links"] if row["document_id"]]))
+        self.assertFalse(info["documents_truncated"])
+        # Rule matches are not offered again when assigning documents.
+        self.assertEqual(api.choices(file_id, "document", "strom", 0, a)["items"], [])
+
+        preview = api.preview_rules(file_id, api.RulePreviewInput(rules_json=rules), a)
+        self.assertEqual((preview["total"], preview["excluded"], preview["manual"]), (2, 0, 1))
+        self.assertEqual([row["document_id"] for row in preview["items"]], [second, first])
+
+        # Excluding removes the manual link as well; the document leaves the file.
+        api.exclude(file_id, api.ExclusionInput(document_id=first), a)
+        info = api.detail(file_id, a)
+        self.assertEqual(info["document_count"], 2)
+        self.assertEqual([row["document_id"] for row in info["exclusions"]], [first])
+        self.assertEqual(api.list_exclusions(file_id, a)["items"][0]["title"], "strom-2024.pdf")
+        preview = api.preview_rules(file_id, api.RulePreviewInput(rules_json=rules), a)
+        self.assertEqual((preview["total"], preview["excluded"], preview["manual"]), (1, 1, 0))
+        self.assertEqual(api.choices(file_id, "document", "strom-2024", 0, a)["items"][0]["id"], first)
+
+        # Lifting the exclusion restores the automatic match.
+        api.remove_entry(file_id, "exclusions", first, a)
+        self.assertEqual(api.detail(file_id, a)["document_count"], 3)
+
+        # A manual assignment overrides an exclusion.
+        api.exclude(file_id, api.ExclusionInput(document_id=second), a)
+        api.link(file_id, api.LinkInput(kind="document", target_id=second), a)
+        info = api.detail(file_id, a)
+        self.assertEqual(info["exclusions"], [])
+        self.assertEqual(next(r for r in info["links"] if r["document_id"] == second)["origin"], "both")
+
+        # New matching documents are picked up without any synchronisation.
+        document("strom-2026.pdf", date(2026, 1, 1))
+        self.assertEqual(api.overview(a)["items"][0]["document_count"], 4)
+        self.assertEqual(api.overview(b)["items"], [])
+
+        # Switching rules off keeps them stored and leaves only manual links.
+        info = api.replace(file_id, api.FileInput(title="Strom", rules_enabled=False, default_view="docs"), a)
+        self.assertEqual((info["document_count"], info["default_view"]), (2, "docs"))
+        self.assertIsNotNone(info["rules_json"])
+        with self.assertRaises(HTTPException):
+            api.create(api.FileInput(title="Leer", rules_enabled=True), a)
+        with self.assertRaises(HTTPException):
+            api.replace(file_id, api.FileInput(title="Strom", rules_json={"version": 1, "group": {}}), a)
+        with self.assertRaises(HTTPException):
+            api.exclude(file_id, api.ExclusionInput(document_id=second), b)
+
+    def test_favorites_order_and_previews(self):
+        a, b = [api.Files(self.db, user) for user in self.users]
+        ids = [api.create(api.FileInput(title=name), a)["id"] for name in ("Eins", "Zwei", "Drei")]
+        for offset, name in enumerate(("2020.pdf", "2023.pdf", "2022.pdf", "2021.pdf")):
+            doc = Document(owner_id=a.owner, original_filename=name, document_date=date(2020 + (offset * 3) % 4, 1, 1),
+                           status="imported", ocr_status="not_started", text_source="none")
+            self.db.add(doc)
+            self.db.commit()
+            api.link(ids[0], api.LinkInput(kind="document", target_id=doc.id), a)
+
+        api.reorder(api.OrderInput(ids=[ids[2], ids[0]]), a)
+        overview = api.overview(a)["items"]
+        self.assertEqual([row["id"] for row in overview][:2], [ids[2], ids[0]])
+        first = next(row for row in overview if row["id"] == ids[0])
+        self.assertEqual([p["title"] for p in first["previews"]], ["2023.pdf", "2022.pdf", "2021.pdf"])
+        self.assertEqual(next(row for row in overview if row["id"] == ids[1])["previews"], [])
+
+        before = api.detail(ids[1], a)["updated_at"]
+        api.mark_favorite(ids[1], api.FavoriteInput(is_favorite=True), a)
+        info = api.detail(ids[1], a)
+        self.assertTrue(info["is_favorite"])
+        self.assertEqual(info["updated_at"], before)
+        # A full update keeps the favourite flag.
+        self.assertTrue(api.replace(ids[1], api.FileInput(title="Zwei!"), a)["is_favorite"])
+
+        with self.assertRaises(HTTPException):
+            api.mark_favorite(ids[1], api.FavoriteInput(is_favorite=False), b)
+        with self.assertRaises(HTTPException):
+            api.reorder(api.OrderInput(ids=[ids[0]]), b)
+        with self.assertRaises(HTTPException):
+            api.reorder(api.OrderInput(ids=[ids[0], ids[0]]), a)

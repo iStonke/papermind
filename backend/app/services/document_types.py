@@ -1,7 +1,8 @@
+import json
 import logging
 import uuid
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only, noload
 
@@ -284,6 +285,17 @@ class DocumentTypeService:
             query = _replace_folder_type(folder.query_json, old_name.lower(), new_name)
             if query != folder.query_json:
                 folder.query_json = query
+        # Dossierregeln verwenden dasselbe Format und folgen der Umbenennung ebenso.
+        rows = self.db.execute(text(
+            "SELECT id, rules_json FROM case_files WHERE owner_id = :owner AND rules_json IS NOT NULL "
+            "ORDER BY id FOR UPDATE"
+        ), {"owner": owner_id}).all()
+        for file_id, rules in rows:
+            updated = _replace_folder_type(rules, old_name.lower(), new_name)
+            if updated != rules:
+                self.db.execute(text(
+                    "UPDATE case_files SET rules_json = CAST(:rules AS jsonb) WHERE id = :id AND owner_id = :owner"
+                ), {"rules": json.dumps(updated), "id": file_id, "owner": owner_id})
 
     def delete_document_type(self, document_type_id: uuid.UUID) -> None:
         document_type = self.get_document_type_or_404(document_type_id, lock=True)

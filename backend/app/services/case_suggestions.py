@@ -59,10 +59,12 @@ def rank(file, rows, kind="document"):
 
 CANDIDATES = """
 WITH linked AS (
-    SELECT d.id, coalesce(l.correspondent_id, d.correspondent_id) AS sender
-    FROM case_file_links l
-    LEFT JOIN documents d ON d.id=l.document_id AND d.owner_id=:owner AND NOT d.is_deleted
-    WHERE l.owner_id=:owner AND l.file_id=:id
+    -- :docs holds the file's effective documents (manual links and rule matches).
+    SELECT d.id, d.correspondent_id AS sender
+    FROM documents d WHERE d.owner_id=:owner AND d.id = ANY(CAST(:docs AS uuid[]))
+    UNION ALL
+    SELECT NULL, l.correspondent_id FROM case_file_links l
+    WHERE l.owner_id=:owner AND l.file_id=:id AND l.correspondent_id IS NOT NULL
 ), centers AS (
     SELECT e.model, avg(e.embedding) AS center
     FROM linked l JOIN doc_chunks ch ON ch.doc_id=l.id AND ch.chunk_index=0
@@ -86,6 +88,7 @@ LEFT JOIN LATERAL (
     WHERE dt.document_id=d.id
 ) meta ON true
 WHERE d.owner_id=:owner AND NOT d.is_deleted AND NOT EXISTS (SELECT 1 FROM linked WHERE id=d.id)
+  AND NOT EXISTS (SELECT 1 FROM case_file_exclusions x WHERE x.file_id=:id AND x.owner_id=:owner AND x.document_id=d.id)
 ORDER BY d.document_date DESC NULLS LAST, d.id
 """
 
@@ -96,9 +99,10 @@ SELECT c.id AS correspondent_id, c.name AS title, c.short_name AS subtitle,
 FROM correspondents c
 LEFT JOIN documents d ON d.correspondent_id=c.id AND d.owner_id=:owner AND NOT d.is_deleted
 WHERE c.owner_id=:owner AND NOT EXISTS (
-    SELECT 1 FROM case_file_links l
-    LEFT JOIN documents doc ON doc.id=l.document_id AND doc.owner_id=:owner AND NOT doc.is_deleted
-    WHERE l.file_id=:id AND l.owner_id=:owner AND (l.correspondent_id=c.id OR doc.correspondent_id=c.id)
+    SELECT 1 FROM case_file_links l WHERE l.file_id=:id AND l.owner_id=:owner AND l.correspondent_id=c.id
+) AND NOT EXISTS (
+    SELECT 1 FROM documents doc WHERE doc.owner_id=:owner AND doc.correspondent_id=c.id
+      AND doc.id = ANY(CAST(:docs AS uuid[]))
 )
 GROUP BY c.id ORDER BY lower(c.name), c.id
 """

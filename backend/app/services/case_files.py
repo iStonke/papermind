@@ -35,20 +35,13 @@ def valid_parent(parents, file_id, parent_id):
     return True
 
 
-# Only active documents contribute to dates and automatically inferred participants.
+VIEWS = ("overview", "timeline", "docs", "people", "notes")
+
+# Document counts, participants and the derived period come from
+# case_file_rules.attach_statistics, because automatic rules are compiled per file.
 SUMMARY = """
-SELECT f.*, d.document_count, d.participant_count, e.event_count,
-       COALESCE(f.starts_on, least(d.first_date, e.first_date)) AS period_start,
-       COALESCE(f.ends_on, greatest(d.last_date, e.last_date)) AS period_end
+SELECT f.*, e.event_count, e.first_date AS event_first, e.last_date AS event_last
 FROM case_files f
-CROSS JOIN LATERAL (
-    SELECT count(doc.id) AS document_count,
-           count(DISTINCT coalesce(l.correspondent_id, doc.correspondent_id)) AS participant_count,
-           min(doc.document_date) AS first_date, max(doc.document_date) AS last_date
-    FROM case_file_links l
-    LEFT JOIN documents doc ON doc.id=l.document_id AND doc.owner_id=f.owner_id AND NOT doc.is_deleted
-    WHERE l.file_id=f.id AND l.owner_id=f.owner_id
-) d
 CROSS JOIN LATERAL (
     SELECT count(*) AS event_count, min(occurred_on) AS first_date, max(occurred_on) AS last_date
     FROM case_file_events WHERE file_id=f.id AND owner_id=f.owner_id

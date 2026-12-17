@@ -101,7 +101,7 @@ class SidebarService:
 
     def _smart_folder_counts(self) -> dict[str, int]:
         try:
-            sf_stmt = select(SmartFolder.id, SmartFolder.query_json)
+            sf_stmt = select(SmartFolder.id, SmartFolder.query_json).where(SmartFolder.retired_at.is_(None))
             if self.owner_id is not None:
                 sf_stmt = sf_stmt.where(SmartFolder.owner_id == self.owner_id)
             smart_folder_rows = self.db.execute(sf_stmt).all()

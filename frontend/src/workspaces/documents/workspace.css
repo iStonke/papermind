@@ -2851,10 +2851,6 @@
   border-radius: 10px;
 }
 
-.sidebar-item--folder-create .v-list-item-title {
-  font-weight: 500;
-}
-
 /* Vorlage 6a: Icons inaktiv gedämpft, aktiv im Akzent-Ton. */
 .papermind-app .panel-left .sidebar-item .v-icon {
   color: var(--pm-muted) !important;

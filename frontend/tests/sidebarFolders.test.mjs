@@ -38,11 +38,12 @@ test('folder and tag section headers use calm text navigation with a dedicated d
   assert.match(sidebarSource, /class="sidebar-section-toggle"[\s\S]*?@click\.stop="toggleSection\('tags'\)"/);
 });
 
-test('create-folder action stays quiet until pointer or keyboard interaction', () => {
-  assert.match(sidebarSource, /class="sidebar-section-icon-action sidebar-section-create-action"[\s\S]*?aria-label="Ordner erstellen"/);
-  assert.match(sidebarSource, /\.sidebar-section-create-action\s*\{[\s\S]*?opacity:\s*0;[\s\S]*?transform:\s*translateX\(3px\)/);
-  assert.match(sidebarSource, /\.sidebar-section-header:hover \.sidebar-section-create-action,[\s\S]*?\.sidebar-section-header:focus-within \.sidebar-section-create-action[\s\S]*?opacity:\s*1/);
-  assert.match(sidebarSource, /@media \(hover: none\)[\s\S]*?\.sidebar-section-create-action[\s\S]*?opacity:\s*0\.72/);
+test('folders are no longer created; the area points to the dossier adoption and disappears when empty', () => {
+  assert.doesNotMatch(sidebarSource, /aria-label="Ordner erstellen"/);
+  assert.doesNotMatch(sidebarSource, /emit\('create-folder'\)/);
+  assert.match(sidebarSource, /In Dossiers übernommen/);
+  assert.match(sidebarSource, /query: \{ abgleich: '1' \}/);
+  assert.match(sidebarSource, /section\.key !== 'ordner' \|\| savedSearches\.value\.length > 0/);
 });
 
 test('folder, tag and document-type header icons appear only on interaction', () => {

@@ -45,6 +45,7 @@ class SmartFolderService:
     def list_smart_folders(self) -> list[SmartFolder]:
         stmt = (
             select(SmartFolder)
+            .where(SmartFolder.retired_at.is_(None))
             .order_by(SmartFolder.is_pinned.desc(), func.lower(SmartFolder.name).asc(), SmartFolder.created_at.asc())
         )
         if self.owner_id is not None:
@@ -53,7 +54,10 @@ class SmartFolderService:
 
     def get_smart_folder_or_404(self, smart_folder_id: uuid.UUID) -> SmartFolder:
         folder = self.db.get(SmartFolder, smart_folder_id)
-        if folder is None or (self.owner_id is not None and folder.owner_id != self.owner_id):
+        # In Dossiers übernommene und ausgeblendete Ordner gelten als nicht mehr vorhanden.
+        if folder is None or folder.retired_at is not None or (
+            self.owner_id is not None and folder.owner_id != self.owner_id
+        ):
             raise NotFoundError("Smart folder not found", details={"smart_folder_id": str(smart_folder_id)})
         return folder
 
