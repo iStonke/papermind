@@ -1,6 +1,6 @@
 <template>
-  <section v-if="busy || failed || items.length" :aria-label="headings[kind]" aria-live="polite">
-    <h2 v-if="items.length">{{ headings[kind] }}</h2>
+  <section v-if="busy || failed || items.length" :class="{ side }" :aria-label="title" aria-live="polite">
+    <h2 v-if="items.length">{{ title }}<span v-if="side" class="count">{{ items.length }}</span></h2>
     <p v-if="busy">Archiv wird durchsucht …</p>
     <p v-else-if="failed">Vorschläge nicht verfügbar. <button @click="retry++">Erneut versuchen</button></p>
     <div v-else class="results">
@@ -30,18 +30,25 @@
   </section>
 </template>
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { apiGet } from '../api/client.js';
 import { dateLabel } from '../utils/caseFiles.js';
 import CaseFilePaper from './CaseFilePaper.vue';
 
-const props = defineProps({ file: Object, saving: Boolean, kind: { type: String, required: true } });
+const props = defineProps({
+  file: Object, saving: Boolean, kind: { type: String, required: true },
+  /** Eigene, kürzere Überschrift (z. B. in der Seitenspalte). */
+  heading: { type: String, default: '' },
+  /** Kompakte Darstellung in einer Seitenspalte. */
+  side: Boolean,
+});
 defineEmits(['preview', 'assign']);
 const headings = {
   document: 'Passende Dokumente aus deinem Archiv',
   correspondent: 'Mögliche Beteiligte',
   note: 'Passende Notizen',
 };
+const title = computed(() => props.heading || headings[props.kind]);
 const items = ref([]);
 const busy = ref(false);
 const failed = ref(false);
@@ -77,6 +84,13 @@ strong { font-size: .88rem; line-height: 1.4; margin-top: 7px; display: -webkit-
 .assign { display: flex; gap: 5px; align-items: center; justify-content: center; border-radius: 9px; color: var(--ink); background: var(--wash); padding: 8px; font-size: .84rem; font-weight: 600; }
 .assign:hover { box-shadow: inset 0 0 0 1px var(--accent); }
 .preview .badge { display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink); background: var(--wash); border-radius: 14px; font-size: 1.15rem; font-weight: 600; }
+.side { margin-top: 6px; }
+.side:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+.side h2 { display: flex; align-items: center; gap: 8px; font-size: .95rem; margin-bottom: 12px; }
+.count { padding: 0 7px; border-radius: 999px; background: var(--wash); color: var(--ink); font-size: .74rem; font-weight: 600; line-height: 1.6; }
+.side .results { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.side .stage { padding: 12px; }
+.side .stage .paper { width: 74px; }
 .excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 button.preview:hover strong { text-decoration: underline; }
 @container (max-width: 460px) {

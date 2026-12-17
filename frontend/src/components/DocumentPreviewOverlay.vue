@@ -11,6 +11,9 @@
   (Knöpfe vor dem Blättern), beide mit `{ item }`. Einträge ohne
   `document_id` brauchen einen eigenen `key` und erscheinen mit `text` als
   Textblatt (z. B. Notizen).
+
+  `target` setzt die Fläche in ein bestimmtes Element (z. B. eine feste
+  Lese-Spalte); `vertical-keys` lässt dort auch ↑/↓ blättern.
 -->
 <template>
   <span ref="anchorEl" class="doc-overlay__anchor" hidden />
@@ -19,7 +22,7 @@
       <div
         v-if="current"
         class="doc-overlay"
-        :class="{ 'doc-overlay--detached': !containerEl, 'is-static': staticMotion }"
+        :class="{ 'doc-overlay--detached': !containerEl, 'doc-overlay--compact': compact, 'is-static': staticMotion }"
         role="region"
         :aria-label="`Vorschau: ${titleOf(current)}`"
         tabindex="-1"
@@ -30,10 +33,10 @@
           <div class="doc-overlay__caption">
             <h2 class="doc-overlay__title" :title="titleOf(current)">{{ titleOf(current) }}</h2>
             <p class="doc-overlay__meta">
-              <span v-if="current.document_type">{{ current.document_type }}</span>
-              <span v-if="pageLabel">{{ pageLabel }}</span>
+              <span v-if="current.document_type && !compact">{{ current.document_type }}</span>
+              <span v-if="pageLabel && !compact">{{ pageLabel }}</span>
               <span v-if="dateLabel">{{ dateLabel }}</span>
-              <slot name="meta" :item="current" />
+              <slot v-if="!compact" name="meta" :item="current" />
               <span v-if="items.length > 1" class="doc-overlay__position">{{ index + 1 }} / {{ items.length }}</span>
             </p>
           </div>
@@ -127,11 +130,18 @@ const props = defineProps({
   thumbnail: { type: Object, default: null },
   /** Bereich, den das Overlay überdeckt (nächster Vorfahr mit diesem Selektor). */
   container: { type: String, default: '.corr-profile' },
+  /** Fester Zielbereich; hat Vorrang vor `container`. */
+  target: { type: Object, default: null },
+  /** Schlichter Kopf: nur Titel, Datum und Position; Metadaten-Slot entfällt. */
+  compact: { type: Boolean, default: false },
+  /** ↑/↓ blättern zusätzlich (Liste neben der Vorschau). */
+  verticalKeys: { type: Boolean, default: false },
 });
 const emit = defineEmits(['update:modelValue', 'closed']);
 
 const anchorEl = ref(null);
-const containerEl = ref(null);
+const closestEl = ref(null);
+const containerEl = computed(() => props.target || closestEl.value);
 const sheetEl = ref(null);
 const previewRef = ref(null);
 const closeRef = ref(null);
@@ -140,7 +150,7 @@ const pageReady = ref(false);
 const staticMotion = ref(false);
 
 onMounted(() => {
-  containerEl.value = anchorEl.value?.closest?.(props.container) || null;
+  closestEl.value = anchorEl.value?.closest?.(props.container) || null;
 });
 
 /** Dokumente über ihre ID, andere Einträge (z. B. Notizen) über einen eigenen Schlüssel. */
@@ -184,8 +194,9 @@ function onKeydown(event) {
   }
   // In Eingabefeldern (z. B. PDF-Suche) bleiben die Pfeiltasten beim Feld.
   if (event.target?.closest?.('input, textarea, [contenteditable="true"]')) return;
-  if (event.key === 'ArrowLeft') { event.preventDefault(); step(-1); }
-  else if (event.key === 'ArrowRight') { event.preventDefault(); step(1); }
+  const vertical = props.verticalKeys && ['ArrowUp', 'ArrowDown'].includes(event.key);
+  if (event.key === 'ArrowLeft' || (vertical && event.key === 'ArrowUp')) { event.preventDefault(); step(-1); }
+  else if (event.key === 'ArrowRight' || (vertical && event.key === 'ArrowDown')) { event.preventDefault(); step(1); }
 }
 
 // Geht der Fokus verloren (z. B. nach einem Bestätigungsdialog), nimmt die
@@ -288,6 +299,10 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
 }
 .doc-overlay__btn:hover:not(:disabled) { background: color-mix(in srgb, var(--pm-text) 14%, transparent); }
 .doc-overlay__btn:disabled { opacity: 0.35; cursor: default; }
+.doc-overlay--compact .doc-overlay__bar { align-items: center; gap: 8px; padding: 10px 12px 4px 18px; }
+.doc-overlay--compact .doc-overlay__meta { flex-wrap: nowrap; white-space: nowrap; }
+.doc-overlay--compact .doc-overlay__nav { gap: 4px; }
+.doc-overlay--compact .doc-overlay__btn { width: 30px; height: 30px; }
 .doc-overlay__btn:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; }
 
 .doc-overlay__stage {

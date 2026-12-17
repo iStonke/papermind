@@ -1,5 +1,5 @@
 <template>
-  <div class="detail" :style="{ '--accent': file?.color || 'currentColor' }" @click.capture="clickOrigin = $event.target">
+  <div ref="detailEl" class="detail" :style="{ '--accent': file?.color || 'currentColor' }" @click.capture="clickOrigin = $event.target">
     <div class="head">
       <v-btn variant="text" size="small" prepend-icon="mdi-arrow-left" @click="emit('back')">Dossiers</v-btn>
       <span class="head-actions">
@@ -57,6 +57,8 @@
             :title="tools.action.label" @click="tools.action.run()"><span class="tool-label">{{ tools.action.short }}</span></v-btn>
         </div>
       </div>
+      <!-- Breit: Liste links, feste Lese-Spalte rechts (außer im Überblick). -->
+      <div class="content" :class="{ docked }">
       <div :key="active" class="scroll">
         <section v-if="showStart" class="welcome">
           <h2>{{ startPage.title }}</h2>
@@ -132,7 +134,7 @@
             <div v-if="!collapsed.has(year)" class="track">
               <template v-for="(row, index) in entries" :key="row.kind + row.id">
                 <h3 v-if="row.day && row.day.slice(0, 7) !== entries[index - 1]?.day.slice(0, 7)">{{ month.format(new Date(row.day + 'T12:00:00')) }}</h3>
-                <article class="row point" :class="{ event: !row.document_id }">
+                <article class="row point" :class="{ event: !row.document_id, previewed: isPreviewed(row) }">
                   <span class="marker"><v-icon size="16">{{ row.document_id ? 'mdi-file-document-outline' : 'mdi-calendar-outline' }}</v-icon></span>
                   <button class="body entry" @click="inspect(row)">
                     <CaseFilePaper v-if="row.document_id" :id="row.document_id" />
@@ -175,7 +177,7 @@
           </div>
           <template v-else>
             <article v-for="row in active === 'docs' ? shownDocuments : notes" :key="row.id" class="row"
-              :class="{ automatic: row.origin === 'rule' }" @contextmenu="row.document_id && openRowMenu(row, $event)">
+              :class="{ automatic: row.origin === 'rule', previewed: isPreviewed(row) }" @contextmenu="row.document_id && openRowMenu(row, $event)">
               <button v-if="row.document_id" :aria-label="'PDF öffnen – ' + row.title" @click="inspect(row)">
                 <CaseFilePaper :id="row.document_id" />
               </button>
@@ -200,8 +202,35 @@
             </p>
           </template>
         </template>
-        <CaseFileSuggestions v-if="(active !== 'timeline' || kind !== 'event') && !(active === 'docs' && origin === 'rule')" :file="file"
+        <CaseFileSuggestions v-if="showSuggestions && !(docked && active === 'docs')" :file="file"
           :kind="current.kind || 'document'" :saving="saving" @preview="inspect" @assign="assignSuggestion" />
+      </div>
+      <aside v-if="docked" ref="readerEl" class="reader" aria-label="Lese-Ansicht">
+        <div class="facts">
+          <!-- Im Dokumente-Tab nur Hinweis und Archiv-Vorschläge, keine Eckdaten. -->
+          <template v-if="active !== 'docs'">
+          <h2>Auf einen Blick</h2>
+          <dl>
+            <div><dt>Zeitraum</dt><dd>{{ period(file) }}</dd></div>
+            <div><dt>Dokumente</dt><dd>{{ documentTotal }}<small v-if="originSplit">{{ originSplit }}</small></dd></div>
+            <div><dt>Beteiligte</dt><dd>{{ peopleSummary }}</dd></div>
+            <div><dt>Automatik</dt><dd>{{ ruleSummary }}</dd></div>
+            <div v-if="file.updated_at"><dt>Zuletzt geändert</dt><dd>{{ new Date(file.updated_at).toLocaleDateString('de-DE') }}</dd></div>
+          </dl>
+          <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-auto-fix"
+            @click="emit('edit', file, { automation: true, addRule: true })">Regel hinzufügen</v-btn>
+          <section v-if="related.length" class="facts-related">
+            <h3>Verknüpfte Dossiers</h3>
+            <button v-for="row in related" :key="row.id" type="button" @click="emit('open', row.id)">
+              <small>{{ row.label }}</small>{{ row.title }}
+            </button>
+          </section>
+          </template>
+          <!-- Im Dokumente-Tab stehen die Archiv-Vorschläge hier statt unter der Liste. -->
+          <CaseFileSuggestions v-if="showSuggestions && active === 'docs'" :file="file" kind="document" heading="Aus dem Archiv"
+            side :saving="saving" @preview="inspect" @assign="assignSuggestion" />
+        </div>
+      </aside>
       </div>
     </template>
     <v-menu v-model="rowMenu.open" :target="rowMenu.target" location="bottom end" :offset="4">
@@ -254,43 +283,45 @@
     </BaseDialog>
     <!-- Vorschau als Fläche über dem Dossier: ←/→ blättern in der Liste, aus der sie geöffnet wurde. -->
     <DocumentPreviewOverlay v-if="file" v-model="previewId" :items="previewItems" :thumbnail="previewThumb" container=".detail"
-      @closed="previewThumb = null">
-      <template #meta="{ item }">
-        <span v-if="item.sender" class="preview-sender">{{ item.sender }}</span>
-        <span class="preview-origin" :class="'preview-origin--' + previewOrigin(item).tone">{{ previewOrigin(item).label }}</span>
-      </template>
+      :target="docked ? readerEl : null" :vertical-keys="docked" compact @closed="previewThumb = null">
+      <!-- Schlichter Kopf: Herkunft und alle Aktionen liegen im ⋯-Menü. -->
       <template #actions="{ item }">
-        <div class="preview-actions">
-          <template v-if="item.note_id">
-            <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-pencil-outline"
-              title="Im Notizeditor öffnen" @click="emit('open-note', item.note_id)"><span class="preview-label">Bearbeiten</span></v-btn>
-            <v-btn v-if="linkOf(item)" variant="text" size="small" prepend-icon="mdi-link-off" title="Zuordnung lösen"
-              :disabled="saving" @click="unlink(linkOf(item))"><span class="preview-label">Lösen</span></v-btn>
+        <v-menu location="bottom end" :offset="6">
+          <template #activator="{ props: menuProps }">
+            <button v-bind="menuProps" type="button" class="preview-more" aria-label="Aktionen" title="Aktionen">
+              <v-icon size="20">mdi-dots-horizontal</v-icon>
+            </button>
           </template>
-          <template v-else-if="!linkOf(item)">
-            <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-plus" title="Diesem Dossier zuordnen"
-              :loading="saving" @click="assignSuggestion({ kind: 'document', id: item.document_id })"><span class="preview-label">Zuordnen</span></v-btn>
-          </template>
-          <template v-else>
-            <v-btn v-if="linkOf(item).origin === 'rule'" variant="text" size="small" prepend-icon="mdi-pin-outline"
-              title="Dauerhaft zuordnen – bleibt auch ohne passende Regel" :disabled="saving" @click="keep(linkOf(item))">
-              <span class="preview-label">Dauerhaft zuordnen</span></v-btn>
-            <v-btn v-if="linkOf(item).origin !== 'rule'" variant="text" size="small" prepend-icon="mdi-link-off"
-              title="Zuordnung lösen" :disabled="saving" @click="unlink(linkOf(item))"><span class="preview-label">Lösen</span></v-btn>
-            <v-btn v-if="linkOf(item).origin !== 'manual'" variant="text" size="small" prepend-icon="mdi-eye-off-outline"
-              title="Ausschließen – nicht mehr automatisch aufnehmen" :disabled="saving" @click="excludeRow(linkOf(item))">
-              <span class="preview-label">Ausschließen</span></v-btn>
-          </template>
-          <v-btn v-if="item.document_id" variant="text" size="small" icon="mdi-open-in-new" aria-label="Im Dokumentbereich öffnen"
-            title="Im Dokumentbereich öffnen" @click="emit('open-document', item.document_id)" />
-        </div>
+          <v-list density="compact" class="pm-menu" min-width="240">
+            <v-list-subheader class="preview-origin" :class="'preview-origin--' + previewOrigin(item).tone">
+              {{ [previewOrigin(item).label, item.sender].filter(Boolean).join(' · ') }}
+            </v-list-subheader>
+            <template v-if="item.note_id">
+              <v-list-item prepend-icon="mdi-pencil-outline" title="Bearbeiten" @click="emit('open-note', item.note_id)" />
+              <v-list-item v-if="linkOf(item)" prepend-icon="mdi-link-off" title="Zuordnung lösen" :disabled="saving"
+                @click="unlink(linkOf(item))" />
+            </template>
+            <v-list-item v-else-if="!linkOf(item)" prepend-icon="mdi-plus" title="Diesem Dossier zuordnen" :disabled="saving"
+              @click="assignSuggestion({ kind: 'document', id: item.document_id })" />
+            <template v-else>
+              <v-list-item v-if="linkOf(item).origin === 'rule'" prepend-icon="mdi-pin-outline" title="Dauerhaft zuordnen"
+                subtitle="Bleibt auch ohne passende Regel" :disabled="saving" @click="keep(linkOf(item))" />
+              <v-list-item v-if="linkOf(item).origin !== 'rule'" prepend-icon="mdi-link-off" title="Zuordnung lösen"
+                :disabled="saving" @click="unlink(linkOf(item))" />
+              <v-list-item v-if="linkOf(item).origin !== 'manual'" prepend-icon="mdi-eye-off-outline" title="Ausschließen"
+                subtitle="Nicht mehr automatisch aufnehmen" :disabled="saving" @click="excludeRow(linkOf(item))" />
+            </template>
+            <v-list-item v-if="item.document_id" prepend-icon="mdi-open-in-new" title="Im Dokumentbereich öffnen"
+              @click="emit('open-document', item.document_id)" />
+          </v-list>
+        </v-menu>
       </template>
     </DocumentPreviewOverlay>
   </div>
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { useNotesStore } from '../stores/notes.js';
@@ -368,6 +399,7 @@ const related = computed(() => {
     return label ? [{ id: row.id, title: row.title, label, link }] : [];
   });
 });
+const showSuggestions = computed(() => (active.value !== 'timeline' || kind.value !== 'event') && !(active.value === 'docs' && origin.value === 'rule'));
 const empty = computed(() => !!file.value && !file.value.links.length && !file.value.events.length && !related.value.length);
 const documentAction = { title: 'Dokument zuordnen', hint: 'Aus dem Archiv auswählen', icon: 'mdi-file-document-outline', run: () => pick('document') };
 const eventAction = { title: 'Ereignis festhalten', hint: 'Ein Datum mit Details ergänzen', icon: 'mdi-calendar-outline', run: () => editEvent() };
@@ -562,6 +594,49 @@ function inspect(row, suggestions) {
   previewThumb.value = thumbnailNear(clickOrigin);
   previewId.value = previewKey(previewItem(row));
 }
+function isPreviewed(row) {
+  return docked.value && !!previewId.value && (row.document_id || row.note_id) && previewKey(previewItem(row)) === previewId.value;
+}
+
+// ── Lese-Spalte ─────────────────────────────────────────────────────────────
+// Ab dieser Breite des Dossierbereichs steht die Vorschau fest rechts neben der Liste.
+const DOCKED_MIN_WIDTH = 1240;
+const detailEl = ref(null);
+const readerEl = ref(null);
+const wide = ref(false);
+let resizeObserver = null;
+onMounted(() => {
+  resizeObserver = new ResizeObserver(([entry]) => { wide.value = entry.contentRect.width >= DOCKED_MIN_WIDTH; });
+  if (detailEl.value) resizeObserver.observe(detailEl.value);
+});
+onBeforeUnmount(() => resizeObserver?.disconnect());
+const docked = computed(() => wide.value && !!file.value && active.value !== 'overview');
+// Die Vorschau gehört zu Liste und Darstellung, in der sie geöffnet wurde.
+watch(() => file.value ? active.value + '|' + docked.value : '', () => { previewId.value = null; });
+// Der gezeigte Eintrag bleibt in der Liste sichtbar, auch beim Blättern mit ↑/↓.
+watch(previewId, async id => {
+  if (!id || !docked.value) return;
+  await nextTick();
+  detailEl.value?.querySelector('.scroll .previewed')?.scrollIntoView({ block: 'nearest' });
+});
+const documentTotal = computed(() => file.value?.document_count ?? documents.value.length);
+const originSplit = computed(() => {
+  if (!showOriginFilter.value || file.value?.documents_truncated) return '';
+  return ' · ' + origins.value[1].count + ' manuell, ' + origins.value[2].count + ' automatisch';
+});
+const peopleSummary = computed(() => {
+  const names = people.value.map(person => person.title);
+  if (!names.length) return 'Noch niemand';
+  return names.slice(0, 3).join(', ') + (names.length > 3 ? ' und ' + (names.length - 3) + ' weitere' : '');
+});
+function countRules(group) {
+  return (group?.rules || []).reduce((sum, rule) => sum + (rule.type === 'group' ? countRules(rule.group) : 1), 0);
+}
+const ruleSummary = computed(() => {
+  if (!file.value?.rules_enabled) return 'Aus';
+  const count = countRules(file.value.rules_json?.group);
+  return 'Aktiv · ' + (count === 1 ? '1 Regel' : count + ' Regeln');
+});
 function editEvent(row) {
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -666,11 +741,10 @@ async function submit() {
 }
 /* Vorschau: Herkunft als kleines Etikett, Aktionen als ruhige Knopfgruppe. */
 /* Die Trennpunkte der Kopfzeile gelten nur für deren eigene Angaben. */
-.preview-sender::before { content: '·'; margin: 0 8px; opacity: .6; }
-.preview-origin { margin-left: 8px; padding: 0 7px; border-radius: 6px; font-weight: 600; background: rgba(var(--v-theme-on-surface), .06); }
-.preview-origin--rule { color: var(--ink); background: var(--wash); }
-.preview-origin--suggestion { color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .10); }
-.preview-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px; margin-right: 6px; }
+.preview-more { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--ink); }
+.preview-more:hover, .preview-more[aria-expanded="true"] { background: rgba(var(--v-theme-on-surface), .08); }
+.preview-origin { font-weight: 600; }
+.preview-origin--suggestion { color: rgb(var(--v-theme-primary)); }
 .head, .bar, .hero, nav, .row, .line, .year-title { display: flex; align-items: center; gap: 12px; }
 .head { justify-content: space-between; padding: 10px 16px 0; }
 .hero { gap: 18px; }
@@ -689,6 +763,31 @@ nav button { padding: 11px 1px; border-bottom: 3px solid transparent; font-size:
 nav button[aria-pressed=true] { border-color: var(--accent); color: var(--ink); }
 nav span { font-size: .76rem; margin-left: 4px; }
 .scroll { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; padding: 16px clamp(16px, 3cqw, 40px) 42px; }
+.content { display: flex; flex: 1; min-height: 0; }
+.content > .scroll { min-width: 0; }
+/* Listeneinträge werden auf breiten Flächen nicht endlos gestreckt. */
+.row, .year, .directory, .filter-empty, .truncated { max-width: 980px; }
+.row.previewed { background: var(--wash); box-shadow: inset 3px 0 0 var(--accent); }
+.row.point.previewed { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+/* Lese-Spalte: Vorschau fest neben der Liste; ohne Auswahl die Eckdaten des Dossiers. */
+.reader {
+  position: relative; flex: none; width: clamp(440px, 44%, 860px); min-height: 0; overflow-y: auto; scrollbar-width: thin;
+  border-left: 1px solid var(--line); background: rgba(var(--v-theme-on-surface), .018);
+}
+.reader :deep(.doc-overlay) { background: rgb(var(--v-theme-surface)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.facts { display: grid; gap: 18px; padding: 24px clamp(20px, 3cqw, 36px) 32px; }
+.facts h2 { font-size: .95rem; }
+.facts dl { display: grid; gap: 12px; margin: 0; }
+.facts dl div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; }
+.facts dt { color: var(--muted); font-size: .82rem; }
+.facts dd { margin: 0; font-size: .88rem; font-weight: 560; overflow-wrap: anywhere; }
+.facts dd small { color: var(--muted); font-weight: 450; }
+.facts > .v-btn { justify-self: start; }
+.facts-related { display: grid; gap: 4px; }
+.facts-related h3 { margin-bottom: 4px; font-size: .82rem; font-weight: 600; color: var(--muted); }
+.facts-related button { display: grid; text-align: left; padding: 8px 10px; border-radius: 10px; font-size: .88rem; font-weight: 560; }
+.facts-related button:hover { background: rgba(var(--v-theme-on-surface), .045); }
+.facts-related small { color: var(--muted); font-size: .74rem; font-weight: 450; }
 .overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(235px, 1fr); gap: 32px; }
 aside { border-left: 1px solid var(--line); padding-left: 24px; min-width: 0; }
 .description, .body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
@@ -732,9 +831,6 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 }
 /* Schmaler: Aktionen nur als Symbole, damit alle Tabs sichtbar bleiben; der Name steht in Tooltip und aria-label. */
 @container (max-width: 820px) {
-  .preview-label { display: none; }
-  .preview-actions .v-btn:not(.v-btn--icon) { min-width: 0; padding: 0 8px; }
-  .preview-actions :deep(.v-btn__prepend) { margin-inline: 0; }
   .tool-label, .tool-filter :deep(.v-btn__append) { display: none; }
   .tab-actions .v-btn:not(.v-btn--icon) { min-width: 0; padding: 0 8px; }
   .tab-actions :deep(.v-btn__prepend) { margin-inline: 0; }
