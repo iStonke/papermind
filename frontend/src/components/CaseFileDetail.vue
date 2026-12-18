@@ -345,7 +345,8 @@
     </BaseDialog>
     <!-- Vorschau als Fläche über dem Dossier: ←/→ blättern in der Liste, aus der sie geöffnet wurde. -->
     <DocumentPreviewOverlay v-if="file" v-model="previewId" :items="previewItems" :thumbnail="previewThumb" container=".detail"
-      :target="docked ? readerEl : null" :vertical-keys="docked" compact @closed="previewThumb = null">
+      :target="docked ? readerEl : null" :vertical-keys="docked" :animate-switch="docked"
+      compact @closed="previewThumb = null">
       <!-- Schlichter Kopf: Herkunft und alle Aktionen liegen im ⋯-Menü. -->
       <template #actions="{ item }">
         <v-menu location="bottom end" :offset="6">

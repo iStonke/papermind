@@ -4,8 +4,8 @@
   milchige Fläche mit einer scrollbaren PDF-Vorschau.
 
   Beim Öffnen wächst das Blatt aus dem angeklickten Vorschaubild.
-  ←/→ wechseln ohne Animation zwischen den Dokumenten der Liste,
-  Esc oder ein Klick daneben schließt. Öffnet nichts im Dokumentbereich.
+  ←/→ wechseln zwischen den Dokumenten der Liste. In der Lese-Spalte
+  kann der Wechsel animiert werden. Esc oder ein Klick daneben schließt.
 
   Optional: Slots `meta` (weitere Angaben in der Kopfzeile) und `actions`
   (Knöpfe vor dem Blättern), beide mit `{ item }`. Einträge ohne
@@ -72,40 +72,44 @@
             ><v-icon size="20" aria-hidden="true">mdi-close</v-icon></button>
           </div>
         </header>
-        <div
-          :key="keyOf(current)"
-          class="doc-overlay__stage"
-          :class="{ 'is-opening': opening, 'is-ready': pageReady && !opening }"
-          :aria-busy="!pageReady"
-          @click.self="close"
-        >
-          <div class="doc-overlay__placeholder">
-            <div class="doc-overlay__placeholder-box">
-              <div
-                ref="sheetEl"
-                class="doc-overlay__sheet"
-                :style="opening?.style"
-                @animationend.self="opening = null"
-              >
-                <img v-if="opening?.image" class="doc-overlay__thumbnail" :src="opening.image" alt="">
+        <div class="doc-overlay__stages">
+          <Transition name="doc-swap" :css="switchMotion" @before-leave="hideLeavingStage">
+            <div
+              :key="keyOf(current)"
+              class="doc-overlay__stage"
+              :class="{ 'is-opening': opening, 'is-ready': pageReady && !opening }"
+              :aria-busy="!pageReady"
+              @click.self="close"
+            >
+              <div class="doc-overlay__placeholder">
+                <div class="doc-overlay__placeholder-box">
+                  <div
+                    ref="sheetEl"
+                    class="doc-overlay__sheet"
+                    :style="opening?.style"
+                    @animationend.self="opening = null"
+                  >
+                    <img v-if="opening?.image" class="doc-overlay__thumbnail" :src="opening.image" alt="">
+                  </div>
+                </div>
               </div>
+              <article v-if="!current.document_id" class="doc-overlay__text" @click.self="close">
+                <div class="doc-overlay__paper">
+                  <h3>{{ titleOf(current) }}</h3>
+                  <p>{{ current.text || 'Diese Notiz ist leer.' }}</p>
+                </div>
+              </article>
+              <PdfPreview
+                v-else
+                ref="previewRef"
+                class="doc-overlay__pdf"
+                :src="documentFileUrl(current.document_id, 'searchable')"
+                fit-page
+                @first-page="pageReady = true"
+                @failed="pageReady = true"
+              />
             </div>
-          </div>
-          <article v-if="!current.document_id" class="doc-overlay__text" @click.self="close">
-            <div class="doc-overlay__paper">
-              <h3>{{ titleOf(current) }}</h3>
-              <p>{{ current.text || 'Diese Notiz ist leer.' }}</p>
-            </div>
-          </article>
-          <PdfPreview
-            v-else
-            ref="previewRef"
-            class="doc-overlay__pdf"
-            :src="documentFileUrl(current.document_id, 'searchable')"
-            fit-page
-            @first-page="pageReady = true"
-            @failed="pageReady = true"
-          />
+          </Transition>
         </div>
       </div>
     </Transition>
@@ -128,6 +132,8 @@ const props = defineProps({
   items: { type: Array, default: () => [] },
   /** Thumbnail des Auslösers für die Öffnungsanimation. */
   thumbnail: { type: Object, default: null },
+  /** Sanfter Übergang beim Wechsel in einer bereits geöffneten Vorschau. */
+  animateSwitch: { type: Boolean, default: false },
   /** Bereich, den das Overlay überdeckt (nächster Vorfahr mit diesem Selektor). */
   container: { type: String, default: '.corr-profile' },
   /** Fester Zielbereich; hat Vorrang vor `container`. */
@@ -148,6 +154,12 @@ const closeRef = ref(null);
 const opening = ref(null);
 const pageReady = ref(false);
 const staticMotion = ref(false);
+const switchMotion = ref(false);
+
+function hideLeavingStage(element) {
+  element.inert = true;
+  element.setAttribute('aria-hidden', 'true');
+}
 
 onMounted(() => {
   closestEl.value = anchorEl.value?.closest?.(props.container) || null;
@@ -216,8 +228,9 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
   opening.value = null;
   // Ein Textblatt ist sofort fertig; nur PDFs melden ihre erste Seite.
   pageReady.value = !!id && !current.value?.document_id;
-  if (!id || previous) return;
   staticMotion.value = motionOff();
+  switchMotion.value = !!(id && previous && props.animateSwitch && !staticMotion.value);
+  if (!id || previous) return;
   const image = props.thumbnail?.querySelector('img');
   const loadedImage = image?.complete && image.naturalWidth && !image.hidden ? image : null;
   const source = staticMotion.value ? null : (loadedImage || props.thumbnail)?.getBoundingClientRect();
@@ -305,12 +318,17 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
 .doc-overlay--compact .doc-overlay__btn { width: 30px; height: 30px; }
 .doc-overlay__btn:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; }
 
+.doc-overlay__stages { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
 .doc-overlay__stage {
   position: relative;
-  flex: 1;
+  grid-area: 1 / 1;
   min-height: 0;
   padding: 4px clamp(24px, 6%, 56px) 12px;
 }
+.doc-swap-enter-active { transition: opacity 200ms ease-out, transform 220ms ease-out; }
+.doc-swap-leave-active { transition: opacity 160ms ease-in, transform 180ms ease-in; pointer-events: none; }
+.doc-swap-enter-from { opacity: 0; transform: translateX(12px); }
+.doc-swap-leave-to { opacity: 0; transform: translateX(-8px); }
 .doc-overlay__stage :deep(.pdf-preview__pages) {
   align-items: safe center;
   overscroll-behavior: contain;
