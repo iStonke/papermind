@@ -39,6 +39,7 @@ _EXEMPT_EXACT = {
     "/health/live",
     "/health/ready",
     "/api/health",
+    "/api/health/ai",
     "/api/auth/login",
     "/api/auth/register",
     "/api/auth/refresh",

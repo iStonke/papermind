@@ -40,6 +40,20 @@
         </div>
       </header>
 
+      <!-- Hintergrundläufe, die wiederholt fehlschlagen (nur Administratoren) -->
+      <div v-if="backgroundWarnings.length" class="dash-warning" role="status" data-background-warning>
+        <v-icon size="18" class="dash-warning__icon">mdi-alert-outline</v-icon>
+        <div class="dash-warning__text">
+          <div v-for="warning in backgroundWarnings" :key="warning.key" class="dash-warning__line">
+            <strong>{{ warning.label }}</strong> {{ warning.text }}
+            <span v-if="warning.error" class="dash-warning__error">{{ warning.error }}</span>
+          </div>
+        </div>
+        <button type="button" class="dash-btn dash-warning__action" @click="ui.openSettings('background')">
+          Ansehen
+        </button>
+      </div>
+
       <!-- Leerer Zustand -->
       <div v-if="isEmpty" class="dash-empty">
         <div class="dash-empty__icon"><v-icon size="34">mdi-view-dashboard-outline</v-icon></div>
@@ -64,6 +78,8 @@ import { storeToRefs } from 'pinia';
 import { useAuthStore } from '../stores/auth.js';
 import { useDashboardStore } from '../stores/dashboard.js';
 import { useSettingsStore } from '../stores/settings.js';
+import { useUiStore } from '../stores/ui.js';
+import { getBackgroundWarnings } from '../api/system.js';
 import { DASHBOARD_ACTIONS } from '../components/dashboard/dashboardShared.js';
 import DashboardBoard from '../components/dashboard/DashboardBoard.vue';
 import '../components/dashboard/dashboard.css';
@@ -82,7 +98,20 @@ const emit = defineEmits([
 const dashboardStore = useDashboardStore();
 const settingsStore = useSettingsStore();
 const auth = useAuthStore();
+const ui = useUiStore();
 const { overview, hasLoadedOnce } = storeToRefs(dashboardStore);
+
+// Hinweis bei wiederholt fehlgeschlagenen Hintergrundläufen (Reiter „Hintergrund“ ist admin-only).
+const backgroundWarnings = ref([]);
+async function loadBackgroundWarnings() {
+  if (!auth.isAdmin) return;
+  try {
+    const data = await getBackgroundWarnings();
+    backgroundWarnings.value = Array.isArray(data?.warnings) ? data.warnings : [];
+  } catch {
+    backgroundWarnings.value = [];
+  }
+}
 
 // Bearbeitungsmodus des Boards (Umschalter sitzt in der Kopfzeile).
 const editing = ref(false);
@@ -119,6 +148,7 @@ function refreshAfterNoteSave() {
 onMounted(() => {
   window.addEventListener('papermind:note-content-saved', refreshAfterNoteSave);
   void dashboardStore.fetchOverview();
+  void loadBackgroundWarnings();
 });
 
 onBeforeUnmount(() => {
@@ -146,3 +176,40 @@ const headMeta = computed(() =>
   new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 );
 </script>
+
+<style scoped>
+.dash-warning {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--pm-warning) 45%, transparent);
+  background: color-mix(in srgb, var(--pm-warning) 10%, transparent);
+  font-size: 13px;
+  line-height: 1.45;
+  flex: none;
+}
+
+.dash-warning__icon {
+  color: var(--pm-warning);
+  flex: none;
+}
+
+.dash-warning__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.dash-warning__error {
+  display: block;
+  font-size: 12px;
+  opacity: 0.75;
+  word-break: break-word;
+}
+
+.dash-warning__action {
+  flex: none;
+}
+</style>

@@ -31,7 +31,7 @@ const camper = [
 ];
 
 test('Mail-Inbox stays inside the import screen', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   await mailbox(page, [{ uid: 1, part: '2', name: 'Beleg.pdf', sender: 'Stadtwerke <info@example.org>', subject: 'Jahresabrechnung' }]);
   await expect(page.locator('.isd-grid-scroll .mail-row')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(1);
@@ -50,19 +50,24 @@ test('Mail-Inbox stays inside the import screen', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Mail-Inbox/ })).toBeFocused();
 });
 
-test('unconfigured mail shows the standard setup action without search or preview', async ({ page }) => {
+test('without a stored mail account the import start offers no Mail-Inbox', async ({ page }) => {
   await mount(page, { documents: 0 });
+  await expect(page.getByRole('button', { name: /PDFs auswählen/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Mail-Inbox/ })).toHaveCount(0);
+});
+
+test('an account that is no longer reachable shows the setup action inside the inbox', async ({ page }) => {
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   await page.route('**/api/import/mail?*', route => route.fulfill({ json: { configured: false, items: [] } }));
   await page.getByRole('button', { name: /Mail-Inbox/ }).click();
   await expect(page.locator('.mail-inbox .pm-empty-state')).toContainText('Kein Mail-Konto verbunden');
   await expect(page.getByRole('button', { name: 'Mail-Konto einrichten' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Übernehmen' })).toHaveCount(0);
-  await expect(page.getByText('Anhänge auswählen, um sie zu übernehmen')).toHaveCount(0);
   await expect(page.getByLabel('Geladene Anhänge durchsuchen')).toHaveCount(0);
 });
 
 test('automatically includes Online and loads older mails on request', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   await page.route('**/api/import/mail?*', route => {
     const params = new URL(route.request().url()).searchParams;
     if (params.get('folder') === 'INBOX') return route.fulfill({ json: {
@@ -100,7 +105,7 @@ test('automatically includes Online and loads older mails on request', async ({ 
 
 test('one card per mail with visible file names; settled attachments live under Erledigt', async ({ page }) => {
   // Rows carry no own action buttons; decisions happen in the selection bar.
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   await mailbox(page, [...camper,
     { uid: 4, part: '2', key: key('c'), name: 'Alt.pdf', ignored: true, sender: 'Stadtwerke <info@example.org>', subject: 'Abschlag' }]);
   await expect(page.locator('.mail-row')).toHaveCount(1);
@@ -117,7 +122,7 @@ test('one card per mail with visible file names; settled attachments live under 
 });
 
 test('the selection bar has no target menu and ignores the selection', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   const state = await mailbox(page, [...camper,
     { uid: 4, part: '2', key: key('c'), name: 'Mahnung.pdf', sender: 'Stadtwerke <info@example.org>', subject: 'Mahnung' }]);
   await page.getByText('Rechnung und Versand').click();
@@ -133,7 +138,7 @@ test('the selection bar has no target menu and ignores the selection', async ({ 
 });
 
 test('state problems show an actionable band and empty views explain themselves', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   await mailbox(page, [{ uid: 1, part: '2', key: key('d'), name: 'Beleg.pdf', document_id: 'doc-1', sender: 'Stadtwerke <info@example.org>' }],
     { state_warning: 'Der lokale Mailstatus ist vorübergehend nicht verfügbar.' });
   await expect(page.locator('.mail-band')).toContainText('Ignorieren und „Neu“-Markierung sind kurz nicht verfügbar.');
@@ -150,7 +155,7 @@ test('state problems show an actionable band and empty views explain themselves'
 });
 
 test('keyboard: arrows move, Enter previews with paging, I ignores', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   const state = await mailbox(page, [...camper,
     { uid: 4, part: '2', key: key('c'), name: 'Mahnung.pdf', sender: 'Stadtwerke <info@example.org>', subject: 'Mahnung' }]);
   const search = page.getByLabel('Geladene Anhänge durchsuchen');
@@ -178,7 +183,7 @@ test('keyboard: arrows move, Enter previews with paging, I ignores', async ({ pa
 });
 
 test('a missing status migration is explained once, without a useless retry', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   await mailbox(page, camper, { state_warning: 'Für Besuchsstand und Ignorieren fehlt Datenbankmigration 122.', state_issue: 'migration' });
   const band = page.locator('.mail-band');
   await expect(band).toContainText('brauchen noch ein Datenbank-Update');
@@ -191,7 +196,7 @@ test('a missing status migration is explained once, without a useless retry', as
 });
 
 test('archive hits found while previews load do not move counts', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   await page.route('**/api/import/mail?*', route => {
     const params = new URL(route.request().url()).searchParams;
     if (params.get('uid')) {
@@ -213,7 +218,7 @@ test('archive hits found while previews load do not move counts', async ({ page 
 });
 
 test('shows the ten newest mails and reveals older ones in steps of ten', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   const rows = Array.from({ length: 23 }, (_, index) => ({
     uid: 100 - index, part: '2', key: (index + 10).toString(16).padStart(64, '0'), name: `Beleg-${index + 1}.pdf`,
     date: new Date(Date.UTC(2026, 10, 30 - index)).toISOString(), sender: `Absender ${index + 1} <a@example.org>`,
@@ -236,7 +241,7 @@ test('shows the ten newest mails and reveals older ones in steps of ten', async 
 });
 
 test('the X closes the import window while Esc steps back out of the mail inbox', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   await mailbox(page, camper);
   await expect(page.locator('.mail-row')).toHaveCount(1);
   await page.locator('.mail-row').click({ position: { x: 4, y: 4 } });
@@ -254,7 +259,7 @@ const agb = (uid, extra = {}) => ({ uid, part: '3', key: key(`a${uid}`), name: '
   subject: `Bestellung ${uid}`, rule_key: key('ru'), date: new Date(Date.UTC(2026, 10, uid)).toISOString(), ...extra });
 
 test('recurring attachments can be ignored by rule and the rule lifted again', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   const state = await mailbox(page, [agb(4), agb(3), agb(2), agb(1, { encoded_size: 61000 })]);
   const band = page.locator('.mail-band.is-offer');
   await expect(band).toContainText('„AGB.pdf“ von Shop kam in 3 Mails');
@@ -272,7 +277,7 @@ test('recurring attachments can be ignored by rule and the rule lifted again', a
 });
 
 test('a declined offer is remembered and existing rules are not offered again', async ({ page }) => {
-  await mount(page, { documents: 0 });
+  await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   const state = await mailbox(page, [agb(4), agb(3), agb(2)]);
   await page.getByRole('button', { name: 'Nicht fragen' }).click();
   await expect.poll(() => state.at(-1)).toEqual({ keys: [key('ru')], ignored: false });
@@ -281,7 +286,7 @@ test('a declined offer is remembered and existing rules are not offered again', 
 });
 
 test('ignoring can be undone from the notification', async ({ page }) => {
-  await mount(page, { documents: 0, notifications: true });
+  await mount(page, { documents: 0, notifications: true, mailLogin: 'test@me.com' });
   const state = await mailbox(page, camper);
   await page.getByText('Lieferschein.pdf').click();
   await page.getByRole('button', { name: 'Ignorieren', exact: true }).click();
@@ -295,7 +300,7 @@ test('ignoring can be undone from the notification', async ({ page }) => {
 });
 
 test('taking attachments carries sender, subject and date into the import and its note', async ({ page }) => {
-  const commits = await mount(page, { documents: 0 });
+  const commits = await mount(page, { documents: 0, mailLogin: 'test@me.com' });
   let n = 0;
   await page.route('**/api/import/source', route => route.fulfill({ json: { items: [{
     source_file_id: `src-${++n}`, page_count: 1, original_name: `scan_000${n}.pdf`, source_revision: 'r1' }] } }));

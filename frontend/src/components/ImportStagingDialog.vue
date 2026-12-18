@@ -168,7 +168,8 @@
                       </small>
                     </span>
                   </button>
-                  <button type="button" class="isd-dropzone__action"
+                  <!-- Only offered once a mail account was stored successfully. -->
+                  <button v-if="mailConfigured" type="button" class="isd-dropzone__action"
                     :disabled="isUploadingSources || isCommitting || Boolean(stagingStore.pendingCommit)"
                     ref="mailTrigger" @click.stop="mailOpen = true">
                     <span class="isd-dropzone__action-icon"><v-icon size="22">mdi-email-outline</v-icon></span>
@@ -561,6 +562,7 @@ import ImportCorrespondentDialog from './ImportCorrespondentDialog.vue';
 import ImportPaneDivider from './ImportPaneDivider.vue';
 import { matchesTab } from '../utils/mailStatus.js';
 import MailInbox from './MailInbox.vue';
+import { refreshMailAccount, useMailAccount } from '../composables/useMailAccount.js';
 import MailSelectionBar from './MailSelectionBar.vue';
 import ImportScannerError from './ImportScannerError.vue';
 import { useAvailableImportRemoval } from '../composables/useAvailableImportRemoval.js';
@@ -759,7 +761,11 @@ function focusSource() {
   if (mailOpen.value) mailInbox.value?.focus();
   else mailTrigger.value?.focus();
 }
-watch(() => props.modelValue, open => { if (!open) mailOpen.value = false; });
+const mailConfigured = useMailAccount();
+watch(() => props.modelValue, open => {
+  if (open) refreshMailAccount();
+  else mailOpen.value = false;
+}, { immediate: true });
 const peekPanelRef = ref(null);
 const peekAnchorEl = ref(null);
 const bodyScrollRef = ref(null);
@@ -953,7 +959,7 @@ const isEmpty = computed(() => documentCount.value === 0 && totalPages.value ===
 const isEmptyLayout = ref(isEmpty.value);
 const mailCounts = ref(null);
 // Poll only while the entry tile is on screen. Listing does not advance visit cursors.
-watch(() => props.modelValue && isEmptyLayout.value && !mailOpen.value, (visible, _, cleanup) => {
+watch(() => props.modelValue && isEmptyLayout.value && !mailOpen.value && mailConfigured.value === true, (visible, _, cleanup) => {
   mailCounts.value = null;
   if (!visible) return;
   const controller = new AbortController();

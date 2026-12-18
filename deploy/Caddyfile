@@ -4,6 +4,15 @@
 # das die SPA ausliefert und /api an das Backend weiterreicht (same-origin).
 {
 	local_certs
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers>Referer delete
+			}
+		}
+	}
 }
 
 papermind, papermind.local, papermind.fritz.box {
@@ -11,9 +20,11 @@ papermind, papermind.local, papermind.fritz.box {
 	reverse_proxy frontend:80
 }
 
-# Fallback für direkten Zugriff per IP im Heimnetz. Für dauerhaften Betrieb ist
-# einer der Hostnamen oben bevorzugt, damit HTTPS + sichere Auth-Cookies greifen.
 :80 {
-	encode zstd gzip
+	respond "PaperMind unter https://papermind.local öffnen." 421
+}
+
+http://:2016 {
+	bind 127.0.0.1
 	reverse_proxy frontend:80
 }

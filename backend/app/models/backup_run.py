@@ -31,4 +31,5 @@ class BackupRun(Base):
     kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
     size_bytes: Mapped[int | None] = mapped_column(BIGINT, nullable=True)
     location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    archive_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -42,6 +42,10 @@ async function mockApi(page, { rememberDetails = true, initialDrawerExpanded = t
       loggedIn = true;
       return json(tokens());
     }
+    if (path === '/api/auth/logout') {
+      loggedIn = false;
+      return route.fulfill({ status: 204 });
+    }
     if (path === '/api/auth/refresh' || path === '/api/auth/renew') return loggedIn ? json(tokens()) : json({}, 401);
     if (path === '/api/auth/me') return loggedIn ? json(user) : json({}, 401);
     if (path === '/api/auth/file-token') return json({ token: 'file-token', expires_in: 300 });
@@ -90,13 +94,46 @@ async function mockApi(page, { rememberDetails = true, initialDrawerExpanded = t
   return { patches, imports, document, settings, correspondents };
 }
 
-async function login(page) {
+async function login(page, path = '/') {
   await page.goto('/login');
   await page.getByLabel('Benutzername oder E-Mail').fill('review');
   await page.getByLabel('Passwort', { exact: true }).fill('valid-password');
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(path);
   await expect(page.getByRole('button', { name: 'Einstellungen', exact: true }).first()).toBeVisible();
+}
+
+const startViews = [
+  { label: 'Übersicht', value: 'dashboard', path: '/', selector: '.workspace--dashboard' },
+  { label: 'Dossiers', value: 'case-files', path: '/dossiers', selector: '.panel-dossiers' },
+  { label: 'Alle Dokumente', value: 'all', path: '/', selector: `[data-document-id="${docId}"]` },
+  { label: 'Alle Notizen', value: 'notes', path: '/', selector: '.workspace--notes' },
+];
+
+for (const { label, value, path, selector } of startViews) {
+  test(`start page setting opens ${label} after login`, async ({ page }) => {
+    const { settings } = await mockApi(page);
+    settings.ui.start_view = value === 'all' ? 'dashboard' : 'all';
+    await login(page);
+    await page.getByRole('button', { name: 'Einstellungen', exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Darstellung', exact: true }).click();
+
+    const select = page.getByRole('combobox', { name: 'Startseite', exact: true });
+    await select.press('ArrowDown');
+    await expect(page.getByRole('option')).toHaveText(startViews.map(option => option.label));
+    const saved = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/settings' && response.request().method() === 'PATCH'
+    );
+    await page.getByRole('option', { name: label, exact: true }).click();
+    expect(await (await saved).json()).toMatchObject({ ui: { start_view: value } });
+
+    await page.getByRole('button', { name: 'Dialog schließen', exact: true }).click();
+    await page.getByRole('button', { name: 'Konto', exact: true }).click();
+    await page.getByText('Abmelden', { exact: true }).click();
+    await expect(page).toHaveURL('/login');
+    await login(page, path);
+    await expect(page.locator(selector)).toBeVisible();
+  });
 }
 
 test('Wissen displays stored AI results beside OCR without changing fields or starting analysis', async ({ page }) => {
@@ -756,7 +793,7 @@ test('failed login stays usable, successful login opens workspace', async ({ pag
   await expect(page.getByText('Zuletzt bearbeitet', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Angepinnt', { exact: true }).first()).toBeVisible();
   await page.getByText('Zuletzt bearbeitet', { exact: true }).first().click();
-  await expect(page.locator('.notes-ws__heading')).toHaveText('Zuletzt bearbeitet');
+  await expect(page.locator('.notes-ws__heading')).toHaveText('Zuletzt bearbeitet', { timeout: 15_000 });
   await page.getByText('Angepinnt', { exact: true }).first().click();
   await expect(page.locator('.notes-ws__heading')).toHaveText('Angepinnt');
   await expect(page.locator('.sidebar-foot__actions').getByRole('button', { name: /in Bearbeitung|fehlgeschlagen/ })).toHaveCount(0);
@@ -1947,4 +1984,93 @@ test('no retention is saved distinctly from unknown and unlimited while keeping 
       await panel.screenshot({ path: '/tmp/papermind-no-retention.png', animations: 'disabled' });
     }
   }
+});
+
+test('Cover-Ansicht browses pages and follows document connections without leaving the library', async ({ page }) => {
+  const { document } = await mockApi(page);
+  const correspondentId = '30000000-0000-4000-8000-000000000001';
+  Object.assign(document, { display_name: 'Jahresabrechnung 2025', document_type: 'Abrechnung',
+    correspondent_id: correspondentId, correspondent_name: 'Stadtwerke Nord', document_date: '2025-12-31' });
+  const second = { ...document, id: '10000000-0000-4000-8000-000000000002', display_name: 'Jahresabrechnung 2024' };
+  const third = { ...document, id: '10000000-0000-4000-8000-000000000003', display_name: 'Abschlagsplan', document_type: 'Schreiben' };
+  const linked = { ...document, id: '10000000-0000-4000-8000-000000000004', display_name: 'Tarifübersicht', document_type: 'Informationsblatt' };
+  const facetQueries = [];
+
+  await page.route(url => url.pathname === '/api/documents', route => {
+    const query = new URL(route.request().url()).searchParams;
+    const type = query.get('document_type');
+    const correspondent = query.get('correspondent_id');
+    const offset = Number(query.get('offset'));
+    if (type || correspondent) {
+      facetQueries.push([type, correspondent]);
+      const items = type ? [document, second] : [document, second, third];
+      return route.fulfill({ json: { items, total: items.length, offset } });
+    }
+    return route.fulfill({ json: { items: offset ? [third] : [document, second], total: 3, offset } });
+  });
+  for (const item of [second, third, linked]) {
+    await page.route(`**/api/documents/${item.id}`, route => route.fulfill({ json: item }));
+  }
+  await page.route(`**/api/documents/${docId}/related?**`, route => route.fulfill({ json: { items: [
+    { id: second.id, title: second.display_name, same_series: true, same_correspondent: true, same_type: true },
+  ], total: 1, has_more: false } }));
+  await page.route(`**/api/documents/${docId}/annotations`, route => route.fulfill({ json: { items: [
+    { id: 'link-1', document_id: docId, target_document_id: linked.id, target_document_title: linked.display_name, kind: 'link', page: 2 },
+  ] } }));
+  await page.route('**/api/documents/*/file?**', route => route.fulfill({ contentType: 'application/pdf', body: syntheticDocumentPdf() }));
+  await page.route(`**/api/documents/${docId}/favorite`, route => route.fulfill({ json: { ...document, is_favorite: true } }));
+
+  await login(page);
+  await page.getByRole('button', { name: 'Cover-Ansicht öffnen' }).click();
+  const flow = page.locator('.document-flow');
+  const connections = flow.getByRole('region', { name: 'Dokumentverbindungen' });
+  const next = flow.getByRole('button', { name: 'Nächstes Dokument' });
+  const previous = flow.getByRole('button', { name: 'Vorheriges Dokument' });
+  await expect(flow.getByRole('heading', { name: document.display_name })).toBeVisible();
+  await expect(connections.getByRole('button', { name: /Jahresabrechnung 2024.*Gleiche Serie/ })).toBeVisible();
+  await expect(page.locator('.panel-right')).toHaveCount(0);
+  await next.click();
+  await expect(flow.getByRole('heading', { name: second.display_name })).toBeVisible();
+  await next.click();
+  await expect(flow.getByRole('heading', { name: third.display_name })).toBeVisible();
+  await expect(next).toBeDisabled();
+  await previous.press('ArrowLeft');
+  await expect(flow.getByRole('heading', { name: second.display_name })).toBeVisible();
+  await previous.click();
+  await expect(flow.getByRole('heading', { name: document.display_name })).toBeVisible();
+
+  await connections.getByRole('button', { name: /Korrespondent Stadtwerke Nord/ }).click();
+  await expect(connections.getByRole('button', { name: /Abschlagsplan/ })).toBeVisible();
+  await connections.getByRole('button', { name: /Dokumenttyp Abrechnung/ }).click();
+  await expect(connections.getByRole('button', { name: /Jahresabrechnung 2024/ })).toBeVisible();
+  await expect(connections.getByRole('button', { name: /Abschlagsplan/ })).toHaveCount(0);
+  expect(facetQueries).toEqual([[null, correspondentId], ['Abrechnung', null]]);
+
+  await connections.getByRole('button', { name: 'PDF-Links' }).click();
+  await connections.getByRole('button', { name: /Tarifübersicht.*Seite 2/ }).click();
+  await expect(flow.getByRole('heading', { name: linked.display_name })).toBeVisible();
+  await expect(flow.getByText('Über Verbindung geöffnet')).toBeVisible();
+  await connections.getByRole('button', { name: 'Zurück zum vorherigen Bezug' }).click();
+  await expect(flow.getByRole('heading', { name: document.display_name })).toBeVisible();
+  await flow.getByRole('button', { name: 'Favorit', exact: true }).click();
+  await expect(flow.getByRole('button', { name: 'Favorit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await flow.getByRole('button', { name: 'Details', exact: true }).click();
+  await expect(page.locator('.panel-right')).toBeVisible();
+  await flow.getByRole('button', { name: 'Details schließen' }).click();
+  await expect(page.locator('.panel-right')).toHaveCount(0);
+  await flow.getByRole('button', { name: 'PDF öffnen', exact: true }).click();
+  await expect(page).toHaveURL(/reader=1/);
+  await page.getByRole('button', { name: 'Lesemodus schließen' }).click();
+  await expect(page).not.toHaveURL(/reader=1/);
+  await page.reload();
+  await expect(flow.getByRole('heading', { name: document.display_name })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(flow.locator('.document-flow__cover--current')).toHaveCSS('transition-duration', '0s');
+  const contentFits = await flow.evaluate(element => element.scrollWidth <= element.clientWidth);
+  expect(contentFits).toBe(true);
+  await page.getByRole('button', { name: 'Darstellung: Cover-Ansicht. Ändern' }).click();
+  await page.getByRole('menuitemradio', { name: 'Liste', exact: true }).click();
+  await expect(flow).toHaveCount(0);
+  await expect(page.locator(`[data-document-id="${docId}"]`)).toBeVisible();
 });

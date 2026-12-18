@@ -335,6 +335,16 @@ class BackgroundLaneReportTest(unittest.TestCase):
                            background={"ocr_backfill": "off"}, retention=0)
         self.assertEqual((check.due, check.requested), (["ocr_backfill", "wiki_lint"], {"ocr_backfill", "wiki_lint"}))
 
+    def test_requested_lanes_run_as_manual(self) -> None:
+        from types import SimpleNamespace as NS
+
+        check = NS(settings=NS(), due=["trash", "wiki_lint"], requested={"wiki_lint"})
+        with mock.patch.object(worker_main, "_run_lane") as run_lane, \
+                mock.patch.object(worker_main, "_scheduled_next_due"):
+            worker_main._run_due_lanes(check)
+        self.assertEqual([(call.args[0], call.kwargs["trigger"]) for call in run_lane.call_args_list],
+                         [("trash", "schedule"), ("wiki_lint", "manual")])
+
     def test_lane_check_survives_database_errors(self) -> None:
         with mock.patch.object(worker_main, "SessionLocal", side_effect=RuntimeError("DB weg")), \
                 self.assertLogs("papermind.worker", level="WARNING"):

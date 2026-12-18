@@ -99,7 +99,33 @@ Quellstand und bisherige Images wieder her. Keine freien Parameter, echten
 `.env`-Änderungen, Host-Updates oder Pi-Neustarts. Ablauf und Prüfsummen:
 `docs/import-rollout-2026-10-19.md` und `deploy/import-release-2026-10-19.json`.
 
-Host-Sicherheitsupdates dieses Releases verwenden nach manueller Einrichtung
+Der ausdrücklich freigegebene Rollout der Dossier-Vorschläge verwendet die
+festen Aktionen `dossier_release_inspect`, `dossier_release_prepare`,
+`dossier_release_apply`, `dossier_release_status` und `dossier_release_verify`.
+Sie sind an Ausgangsstand `7e04d50e87017f4811d3f512ab710799e0e4bd8d`, Ziel
+`b7e503c73fed8db28e91def1bfcadd35c2d8b0ae` und Bundle-SHA-256
+`3067513d90ec76ee2b023bca599a13c7eee688f3c80bd63c70b67976ddb2e3db` gebunden.
+Staging, frische verifizierte verschlüsselte Sicherung, Schreibsperre und
+Rückfall sind auf dieses Paket begrenzt. Die Prüfung verwendet synthetische
+Daten in einer zurückgerollten Transaktion. Keine freien Parameter,
+Schemaänderungen, Änderungen an echten `.env`-Dateien, Host-Updates oder
+Pi-Neustarts.
+
+Für die Startseitenauswahl sind ausdrücklich die festen Aktionen
+`start_view_release_inspect`, `start_view_release_prepare`,
+`start_view_release_apply`, `start_view_release_status` und
+`start_view_release_verify` freigegeben. Sie sind an Ausgangsstand
+`7e04d50e87017f4811d3f512ab710799e0e4bd8d`, Ziel
+`0c4b952c1d03b365ec3c83659dcffc3a451d2179` und Bundle-SHA-256
+`84c1c76acb4696b984e9352667e888c987fc59116e7dd45730f166be2cd7d1b0` gebunden.
+Die Bridge legt die laufende Anwendung erst nach vorbereitetem Build und
+frischer verifizierter verschlüsselter Sicherung in eine Schreibsperre. Sie
+wechselt Backend und Frontend und stellt bei Fehlern den Ausgangsstand wieder
+her. Die technische Login-Prüfung verwendet zurückgerollte Testkonten. Keine
+freien Parameter, Schemaänderungen, echten `.env`-Änderungen, Host-Updates oder
+Pi-Neustarts.
+
+Die Host-Sicherheitsupdates vom 12. Oktober verwenden nach manueller Einrichtung
 den root-eigenen Helfer `/usr/local/libexec/papermind-security-20261012`.
 Sudoers pinnt dessen SHA-256; nur `update`, `plan`, `download`, `verify`,
 `install` sind zulässig. Keine Passworteingabe über die Bridge. Anleitung:

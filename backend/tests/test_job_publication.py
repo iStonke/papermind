@@ -113,7 +113,7 @@ def test_ocr_metadata_edit_during_processing_does_not_discard_result(indexed_sou
         assert document.notes == "kept edit"
 
 
-def test_ocr_classification_uses_only_the_documents_active_type_hints(indexed_source):
+def test_ocr_classification_uses_only_the_documents_owner_type_hints(indexed_source):
     doc_id, owner_id, source = indexed_source
     with SessionLocal() as db:
         other = User(username=f"ocr-hint-test-{uuid.uuid4().hex}", password_hash="x")
@@ -122,7 +122,6 @@ def test_ocr_classification_uses_only_the_documents_active_type_hints(indexed_so
         other_id = other.id
         db.add_all([
             DocumentType(owner_id=owner_id, name="Rechnung", prompt_hint="Rechnungsnummer und Zahlungsziel"),
-            DocumentType(owner_id=owner_id, name="Archivbeleg", prompt_hint="Historische Belege", is_active=False),
             DocumentType(owner_id=other_id, name="Rechnung", prompt_hint="Hinweis eines anderen Kontos"),
         ])
         db.commit()

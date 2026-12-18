@@ -194,6 +194,7 @@
           'workspace--tag': activeView === 'tag',
           'workspace--correspondents': activeView === 'correspondents',
           'workspace--document-types': isCategoryView,
+          'workspace--document-flow': isDocumentFlowActive && !isDocumentFlowPreviewOpen,
           'workspace--dossiers': isCaseFilesRoute,
           'workspace--wiki': isWikiRoute,
           'workspace--lernraum': isLernraumRoute,
@@ -654,6 +655,18 @@
               </v-btn>
             </div>
             <div v-if="!isChatView && !isTagView && !isTrashView" class="panel-middle__actions">
+              <v-btn
+                v-if="canShowDocumentFlow && !isDocumentFlowActive"
+                class="list-header-viewmode document-flow-launch"
+                color="primary"
+                variant="tonal"
+                aria-label="Cover-Ansicht öffnen"
+                title="Cover-Ansicht"
+                @click="setDocumentViewMode('flow')"
+              >
+                <v-icon size="20">mdi-view-carousel-outline</v-icon>
+                <span>Cover</span>
+              </v-btn>
               <v-menu v-if="activeSavedSearch" location="bottom end" :offset="8" transition="fade-transition">
                 <template #activator="{ props: menuProps }">
                   <v-btn
@@ -709,10 +722,10 @@
                     v-for="option in documentViewModeOptions"
                     :key="option.value"
                     class="document-viewmode-menu__item"
-                    :class="{ 'document-viewmode-menu__item--active': documentViewMode === option.value }"
+                    :class="{ 'document-viewmode-menu__item--active': effectiveDocViewMode === option.value }"
                     :ripple="false"
                     role="menuitemradio"
-                    :aria-checked="documentViewMode === option.value ? 'true' : 'false'"
+                    :aria-checked="effectiveDocViewMode === option.value ? 'true' : 'false'"
                     @click="setDocumentViewMode(option.value)"
                   >
                     <template #prepend>
@@ -723,7 +736,7 @@
                     <v-list-item-title>{{ option.label }}</v-list-item-title>
                     <template #append>
                       <span class="document-viewmode-menu__check" aria-hidden="true">
-                        <v-icon v-if="documentViewMode === option.value" size="15">mdi-check</v-icon>
+                        <v-icon v-if="effectiveDocViewMode === option.value" size="15">mdi-check</v-icon>
                       </span>
                     </template>
                   </v-list-item>
@@ -739,9 +752,10 @@
                 :title="[availableImportButtonLabel, mailNewsLabel(mailNews)].filter(Boolean).join(' · ')"
                 @click="openImport"
               >
-                <v-badge :model-value="mailNews.attachments > 0" dot color="primary" offset-x="-2" offset-y="-2">
+                <v-badge v-if="mailNews.attachments > 0" dot color="primary" offset-x="-2" offset-y="-2">
                   <v-icon size="20">mdi-plus</v-icon>
                 </v-badge>
+                <v-icon v-else size="20">mdi-plus</v-icon>
               </v-btn>
             </div>
 
@@ -763,8 +777,33 @@
             {{ searchHintMessages[0] }}
           </div>
 
+          <DocumentFlowWorkspace
+            v-if="isDocumentFlowActive"
+            class="panel-middle__view"
+            :documents="documents"
+            :selected-id="selectedDocumentId"
+            :selected-document="selectedDocumentDetail"
+            :correspondent-label="documentCorrespondentLabel(selectedDocumentDetail)"
+            :annotations="documentAnnotations"
+            :annotations-loading="annotationStore.isLoading"
+            :preferences="settingsStore.settings.ui.related_documents"
+            :show-suffix="showPdfSuffix"
+            :total="documentListTotal"
+            :loading="isLoadingDocuments"
+            :has-more="hasMoreDocuments"
+            :loading-more="isLoadingMoreDocuments"
+            :empty-state="documentListEmptyState"
+            :preview-open="isDocumentFlowPreviewOpen"
+            :context-key="documentListQueryReloadKey"
+            @select="selectDocument"
+            @read="openDocumentReaderFromWorkspace"
+            @toggle-preview="toggleDocumentFlowPreview"
+            @toggle-favorite="toggleDocumentFavorite"
+            @load-more="loadMoreDocuments"
+          />
+
           <DocumentTimeline
-            v-if="effectiveDocViewMode === 'timeline'"
+            v-else-if="effectiveDocViewMode === 'timeline'"
             ref="documentTimelineRef"
             key="timeline"
             class="panel-middle__view"
@@ -1096,7 +1135,8 @@
 
         <!-- Auch Dokumenttreffer der globalen Suche nutzen dieses Panel, damit
              Vorschau und Detailschublade identisch zur Dokumentliste sind. -->
-        <section v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && (!FULL_WIDTH_VIEWS.has(activeView) || isSearchDocumentPreview)" class="panel panel-right">
+        <section v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && (!isDocumentFlowActive || isDocumentFlowPreviewOpen) && (!FULL_WIDTH_VIEWS.has(activeView) || isSearchDocumentPreview)"
+          ref="documentPreviewPanel" class="panel panel-right">
           <div class="document-preview-resizer" role="separator" tabindex="0"
             aria-label="Breite der Dokumentvorschau" aria-orientation="vertical"
             :aria-valuenow="documentPreviewWidth" :aria-valuemin="39" :aria-valuemax="47"
@@ -1589,6 +1629,7 @@ const SmartFolderEditor = defineAsyncComponent(() => import('../components/Smart
 const DashboardView = defineAsyncComponent(() => import('./DashboardView.vue'));
 const CorrespondentsWorkspace = defineAsyncComponent(() => import('./CorrespondentsWorkspace.vue'));
 const DocumentTypesWorkspace = defineAsyncComponent(() => import('./DocumentTypesWorkspace.vue'));
+const DocumentFlowWorkspace = defineAsyncComponent(() => import('../components/DocumentFlowWorkspace.vue'));
 const CaseFilesWorkspace = defineAsyncComponent(() => import('./CaseFilesWorkspace.vue'));
 const WikiWorkspace = defineAsyncComponent(() => import('./WikiWorkspace.vue'));
 const LernraumWorkspace = defineAsyncComponent(() => import('./LernraumWorkspace.vue'));
@@ -3600,7 +3641,7 @@ const visibleTrashedNotes = computed(() => {
 
 
 // ── Darstellungs-Modus der Dokumentliste ───────────────────────────────────
-const DOCUMENT_VIEW_MODES = ['list', 'timeline', 'correspondents', 'document_types'];
+const DOCUMENT_VIEW_MODES = ['list', 'flow', 'timeline', 'correspondents', 'document_types'];
 const DOCUMENT_VIEW_MODE_KEY = 'pm.documentViewMode';
 function loadDocumentViewMode() {
   try {
@@ -3615,23 +3656,40 @@ const documentViewMode = ref(loadDocumentViewMode());
 const showViewModeSwitcher = computed(() =>
   !isChatView.value && !isTagView.value && !isCategoryView.value && !isTrashView.value && !isFavoritesView.value
 );
-const documentViewModeOptions = [
+const canShowDocumentFlow = computed(() => activeView.value === 'all' && !activeSavedSearchId.value && !isSelectionMode.value);
+const baseDocumentViewModeOptions = [
   { value: 'list', label: 'Liste', icon: 'mdi-format-list-bulleted' },
+  { value: 'flow', label: 'Cover-Ansicht', icon: 'mdi-view-carousel-outline' },
   { value: 'timeline', label: 'Zeitleiste', icon: 'mdi-timeline-text-outline' },
   { value: 'correspondents', label: 'Korrespondenten', icon: 'mdi-account-group-outline' },
   { value: 'document_types', label: 'Dokumenttyp', icon: 'mdi-file-document-outline' }
 ];
+const documentViewModeOptions = computed(() => baseDocumentViewModeOptions.filter(option =>
+  option.value !== 'flow' || canShowDocumentFlow.value));
 const documentViewModeIcon = computed(() =>
-  documentViewModeOptions.find((o) => o.value === documentViewMode.value)?.icon || 'mdi-format-list-bulleted'
+  documentViewModeOptions.value.find((o) => o.value === effectiveDocViewMode.value)?.icon || 'mdi-format-list-bulleted'
 );
 const documentViewModeLabel = computed(() =>
-  documentViewModeOptions.find((o) => o.value === documentViewMode.value)?.label || 'Liste'
+  documentViewModeOptions.value.find((o) => o.value === effectiveDocViewMode.value)?.label || 'Liste'
 );
 // Effektiver Modus: außerhalb der Dokumentlisten-Kontexte immer 'list',
 // damit Chat/Tags/Typen/Papierkorb ihre eigene Ansicht behalten.
 const effectiveDocViewMode = computed(() =>
-  showViewModeSwitcher.value && !isTrashView.value ? documentViewMode.value : 'list'
+  showViewModeSwitcher.value && (documentViewMode.value !== 'flow' || canShowDocumentFlow.value)
+    ? documentViewMode.value : 'list'
 );
+const isDocumentFlowActive = computed(() => effectiveDocViewMode.value === 'flow');
+const isDocumentFlowPreviewOpen = ref(false);
+const documentPreviewPanel = ref(null);
+watch(isDocumentFlowActive, active => { if (!active) isDocumentFlowPreviewOpen.value = false; });
+async function toggleDocumentFlowPreview() {
+  if (isDocumentFlowPreviewOpen.value && !canDiscardMetadataChanges()) return;
+  isDocumentFlowPreviewOpen.value = !isDocumentFlowPreviewOpen.value;
+  if (isDocumentFlowPreviewOpen.value && window.matchMedia('(max-width: 1260px)').matches) {
+    await nextTick();
+    documentPreviewPanel.value?.scrollIntoView({ block: 'nearest' });
+  }
+}
 function setDocumentViewMode(mode) {
   if (!DOCUMENT_VIEW_MODES.includes(mode) || mode === documentViewMode.value) return;
   documentViewMode.value = mode;
@@ -5333,10 +5391,8 @@ function handleSidebarCategoryFilter(categoryName) {
 }
 
 function configuredStartSidebarSelection() {
-  return {
-    kind: 'view',
-    value: settingsStore.settings.ui.start_view === 'dashboard' ? 'dashboard' : 'all',
-  };
+  const value = settingsStore.settings.ui.start_view;
+  return { kind: value === 'case-files' ? 'route' : 'view', value };
 }
 
 function isSidebarSectionVisible(sectionKey) {
@@ -5358,12 +5414,12 @@ function canRestoreSidebarView(viewKey) {
   return ['dashboard', 'all', 'notes', 'trash', 'correspondents'].includes(viewKey);
 }
 
-async function restoreSidebarSelection(selection) {
+async function restoreSidebarSelection(selection, { isStartView = false } = {}) {
   if (!selection) return false;
 
   if (selection.kind === 'route') {
-    if (selection.value === 'case-files' && settingsStore.settings.ui.sidebar_show_case_files !== false) {
-      await router.replace({ name: 'case-files' });
+    if (selection.value === 'case-files' && (isStartView || settingsStore.settings.ui.sidebar_show_case_files !== false)) {
+      await router.replace({ name: 'case-files', params: { fileId: '' } });
       return true;
     }
     if (selection.value === 'wiki' && settingsStore.settings.ui.sidebar_show_chat !== false) {
@@ -6009,6 +6065,7 @@ async function openCitation(citation) {
 
   leaveActiveSavedSearch();
   activeView.value = 'all';
+  if (isDocumentFlowActive.value) isDocumentFlowPreviewOpen.value = true;
   searchText.value = '';
   const toolbarState = resolveDocumentToolbarState('all');
   patchDocumentListQuery({
@@ -8228,6 +8285,7 @@ async function openDocumentFromDashboard(documentId, options = {}) {
   // überschreiben, sobald die Dokumentenliste geladen wird.
   await nextTick();
   pendingSelectFirstDocument = false;
+  if (isDocumentFlowActive.value) isDocumentFlowPreviewOpen.value = true;
   // 1) Zielauswahl + Detail (Vorschau) setzen. selectDocument setzt
   //    selectedDocumentId, sodass die anschließende Reconciliation das Ziel als
   //    aktuelle Auswahl sieht und nicht auf ein anderes Dokument zurückfällt.
@@ -9744,7 +9802,7 @@ watch(effectiveDocViewMode, mode => {
   if (mode === 'correspondents') searchScope.value = 'correspondent';
   else if (mode === 'document_types') searchScope.value = 'document_type';
   else if (mode === 'timeline') searchScope.value = 'year';
-  else if (mode === 'list') searchScope.value = 'all';
+  else searchScope.value = 'all';
 }, { immediate: true, flush: 'sync' });
 
 watch(
@@ -9809,13 +9867,7 @@ onMounted(async () => {
   // Ein gewöhnlicher Reload stellt dagegen die zuletzt gewählte Sidebar-Auswahl
   // wieder her. Ohne gespeicherten Zustand bleibt die Startseite der Fallback.
   const useConfiguredStart = consumeSidebarStartAfterLogin();
-  const storedSidebarSelection = useConfiguredStart
-    ? configuredStartSidebarSelection()
-    : readSidebarSelection();
-
-  if (useConfiguredStart && route.name !== 'documents') {
-    await router.replace({ name: 'documents' });
-  }
+  const storedSidebarSelection = useConfiguredStart ? null : readSidebarSelection();
 
   sidebarSelectionRestorePending = true;
 
@@ -9833,8 +9885,9 @@ onMounted(async () => {
     sidebarSelectionRestored = await restoreSidebarSelection(storedSidebarSelection);
   }
   if (!sidebarSelectionRestored) {
-    if (route.name !== 'documents') await router.replace({ name: 'documents' });
-    await restoreSidebarSelection(configuredStartSidebarSelection());
+    const startSelection = configuredStartSidebarSelection();
+    if (startSelection.kind === 'view' && route.name !== 'documents') await router.replace({ name: 'documents' });
+    await restoreSidebarSelection(startSelection, { isStartView: true });
   }
   sidebarSelectionPersistenceReady = true;
   persistSidebarSelection(currentSidebarSelection.value);

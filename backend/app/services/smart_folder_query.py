@@ -598,6 +598,7 @@ class SmartFolderQueryCompiler:
             select(Correspondent.id)
             .where(
                 Correspondent.id == Document.correspondent_id,
+                Correspondent.owner_id == Document.owner_id,
                 name_clause,
             )
             .exists()

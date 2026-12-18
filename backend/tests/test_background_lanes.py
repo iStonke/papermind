@@ -148,6 +148,7 @@ class LaneStorageTest(unittest.TestCase):
     def cleanup(self):
         self.db.rollback()
         self.db.execute(text("DELETE FROM background_lanes WHERE key LIKE 'test-%'"))
+        self.db.execute(text("DELETE FROM background_runs WHERE key LIKE 'test-%'"))
         self.db.commit()
         self.db.close()
 
@@ -177,6 +178,48 @@ class LaneStorageTest(unittest.TestCase):
         self.assertEqual(lanes.row(self.db, self.key)["last_summary"], {"updated": 2, "failed": 1})
         lanes.tally(self.db, self.key, ok=True, now=night + timedelta(days=1))
         self.assertEqual(lanes.row(self.db, self.key)["last_summary"], {"updated": 1, "failed": 0})
+
+    def test_every_finished_run_lands_in_the_history(self):
+        start = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+        lanes.start(self.db, self.key, now=start)
+        lanes.finish(self.db, self.key, summary={"queued": 2}, now=start + timedelta(minutes=3), trigger="manual")
+        lanes.finish(self.db, self.key, status="failed", error="Platte\nvoll", now=start + timedelta(hours=1))
+        history = lanes.runs(self.db, self.key)
+        self.assertEqual([(run["status"], run["trigger"], run["error"]) for run in history],
+                         [("failed", "schedule", "Platte voll"), ("ok", "manual", None)])
+        self.assertEqual((history[1]["started_at"], history[1]["summary"]), (start, {"queued": 2}))
+
+    def test_heartbeat_without_history(self):
+        lanes.finish(self.db, self.key, history=False)
+        self.assertEqual(lanes.runs(self.db, self.key), [])
+        self.assertEqual(lanes.row(self.db, self.key)["last_status"], "ok")
+
+    def test_tally_keeps_one_history_row_per_round(self):
+        night = datetime(2026, 12, 18, 1, 0, tzinfo=timezone.utc)
+        lanes.tally(self.db, self.key, ok=True, now=night)
+        lanes.tally(self.db, self.key, ok=False, error="Zeitüberschreitung", now=night + timedelta(minutes=5))
+        lanes.tally(self.db, self.key, ok=True, now=night + timedelta(minutes=9))
+        lanes.tally(self.db, self.key, ok=False, error="weg", now=night + timedelta(days=1))
+        history = lanes.runs(self.db, self.key)
+        self.assertEqual([(run["status"], run["summary"]) for run in history],
+                         [("failed", {"updated": 0, "failed": 1}), ("ok", {"updated": 2, "failed": 1})])
+        self.assertEqual((history[1]["finished_at"], history[1]["error"]), (night + timedelta(minutes=9), "Zeitüberschreitung"))
+
+    def test_history_is_capped_and_records_each_end_once(self):
+        base = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+        with mock.patch.object(lanes, "HISTORY_KEEP", 3):
+            for minute in range(5):
+                lanes.finish(self.db, self.key, now=base + timedelta(minutes=minute))
+            lanes.record(self.db, self.key, finished_at=base + timedelta(minutes=4), status="ok")
+            self.db.commit()
+        history = lanes.runs(self.db, self.key)
+        self.assertEqual([run["finished_at"].minute for run in history], [4, 3, 2])
+
+    def test_third_failure_in_a_row_raises_one_alert(self):
+        with mock.patch.object(lanes, "_alert") as alert:
+            for _ in range(4):
+                lanes.finish(self.db, self.key, status="failed", error="kaputt")
+        alert.assert_called_once_with(self.key, "kaputt", 3)
 
     def test_request_waits_for_the_worker_but_never_interrupts_a_run(self):
         self.assertEqual(lanes.request(self.db, self.key), "requested")
@@ -315,6 +358,40 @@ class OverviewTest(unittest.TestCase):
                 background_overview.request_run(mock.Mock(), "wiki_lint")
             self.assertEqual(background_overview.request_run(mock.Mock(), "ocr_backfill"), "requested")
         request.assert_called_once()
+
+    def test_run_texts_and_history_flags(self):
+        text_ = background_overview.run_text
+        self.assertEqual(text_("case_summary", {"updated": 3, "failed": 1}, "ok"), "3 Dossiers aktualisiert, 1 fehlgeschlagen")
+        self.assertEqual(text_("trash", {"documents": 0, "notes": 1}, "ok"), "1 Notiz endgültig gelöscht")
+        self.assertIsNone(text_("wiki_lint", {}, "failed"))
+        lanes_ = self.render([])
+        self.assertEqual({key for key, lane in lanes_.items() if lane["has_history"]}, set(background_overview.HISTORY_LANES))
+
+    def test_history_texts_and_unknown_lanes(self):
+        from app.core.errors import NotFoundError
+
+        stored = [{"started_at": None, "finished_at": self.now, "status": "ok", "summary": {"queued": 4},
+                   "error": None, "trigger": "manual"}]
+        with mock.patch.object(background_overview.background_lanes, "runs", return_value=stored):
+            result = background_overview.history(mock.Mock(), "ocr_backfill")
+        self.assertEqual((result["label"], result["runs"][0]["text"], result["runs"][0]["trigger"]),
+                         ("OCR nachholen", "4 Dokumente eingereiht", "manual"))
+        with self.assertRaises(NotFoundError):
+            background_overview.history(mock.Mock(), "maintenance")
+
+    def test_warnings_for_repeated_failures_and_a_silent_worker(self):
+        rows = {
+            "case_summary": _row("case_summary", failures_in_row=3, last_error="Ollama nicht erreichbar"),
+            "trash": _row("trash", failures_in_row=2),
+            "maintenance": _row("maintenance", last_finished_at=self.now - timedelta(minutes=12)),
+        }
+        with mock.patch.object(background_overview.background_lanes, "rows", return_value=rows):
+            result = background_overview.warnings(mock.Mock(), now=self.now)["warnings"]
+        self.assertEqual([(w["key"], w["text"]) for w in result], [
+            ("case_summary", "ist 3-mal in Folge fehlgeschlagen."),
+            ("maintenance", "meldet sich seit 12 Min. nicht – Hintergrundläufe stehen still."),
+        ])
+        self.assertEqual(result[0]["error"], "Ollama nicht erreichbar")
 
     def test_broken_lane_does_not_empty_the_tab(self):
         with mock.patch.dict(background_overview.BUILDERS, {"trash": mock.Mock(side_effect=KeyError("x"))}):

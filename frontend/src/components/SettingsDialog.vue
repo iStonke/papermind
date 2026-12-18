@@ -91,27 +91,24 @@
               <v-switch :model-value="lightSidebar" :disabled="settingsDraft.ui.theme_mode === 'dark'" aria-label="Helle Seitenleiste" color="primary" hide-details @update:model-value="setLightSidebar" />
             </div>
 
-            <div
-              class="pm-setting-row"
-              role="button"
-              tabindex="0"
-              @click="toggleStartViewFromRow"
-              @keydown="handleSettingRowShortcut($event, toggleStartViewFromRow)"
-            >
+            <div class="pm-setting-row pm-setting-row--column">
               <div class="pm-setting-content">
-                <div class="pm-setting-label">Startseite</div>
-                <div class="pm-setting-description">Nach dem Login die Übersicht statt „Dokumente“ anzeigen.</div>
+                <div id="settings-start-view-label" class="pm-setting-label">Startseite</div>
+                <div class="pm-setting-description">Diese Ansicht öffnet sich nach der Anmeldung.</div>
               </div>
-              <v-switch
-                :model-value="dashboardStartEnabled"
-                color="primary"
+              <v-select
+                :model-value="settingsDraft.ui.start_view"
+                :items="START_VIEW_OPTIONS"
+                item-title="label"
+                item-value="value"
                 density="comfortable"
                 hide-details
-                aria-label="Übersicht als Startseite verwenden"
+                variant="outlined"
+                class="pm-setting-select"
+                aria-labelledby="settings-start-view-label"
                 :loading="isSettingSaving.start_view"
                 :disabled="isSettingSaving.start_view"
-                @click.stop
-                @update:model-value="onStartViewToggle"
+                @update:model-value="onStartViewChange"
               />
             </div>
 
@@ -444,7 +441,7 @@
             <div class="settings-sidebar-group settings-sidebar-main">
               <div class="settings-sidebar-group-head">
                 <div class="pm-setting-label">Übersicht &amp; Arbeitsbereiche</div>
-                <div class="pm-setting-description">Die Übersicht steht als Startseite ganz oben; darunter die Arbeitsbereiche, die quer über Notizen und Dokumente arbeiten.</div>
+                <div class="pm-setting-description">Die Übersicht steht ganz oben. Darunter folgen die Arbeitsbereiche für Notizen und Dokumente.</div>
               </div>
               <div class="settings-sidebar-group-list">
                 <div class="pm-setting-row settings-sidebar-library-row">
@@ -2081,7 +2078,10 @@
                       Verschlüsselt
                     </span>
                   </div>
-                  <div class="backup-summary__meta">Letzte Sicherung: {{ backupLastLabel }}</div>
+                  <div class="backup-summary__meta">Letzte vollständige Sicherung · {{ backupLastLabel }}</div>
+                  <div v-if="backupStatus.last_target_check_at" class="backup-summary__meta">
+                    Archivprüfung auf allen Zielen · {{ backupRelativeTime(backupStatus.last_target_check_at) }}
+                  </div>
                 </div>
                 <v-btn
                   class="backup-summary__cta"
@@ -2141,6 +2141,9 @@
                   </div>
 
                   <template v-else>
+                    <div v-if="unreachableBackupTargets.length" class="backup-note" role="status">
+                      {{ unreachableBackupTargets.join(' und ') }} momentan nicht erreichbar.
+                    </div>
                     <div v-if="backupArchivesLoading" class="backup-manager__state">
                       <v-progress-circular indeterminate size="24" />
                     </div>
@@ -2158,7 +2161,12 @@
                         <div class="backup-archive__text">
                           <div class="backup-archive__title">{{ backupFormatArchiveDate(a) }}</div>
                           <div class="backup-archive__meta">
-                            {{ backupFormatSize(a.size_bytes) }}<span v-if="a.encrypted"> · verschlüsselt</span><span v-if="a.verified"> · geprüft</span><span v-if="!a.complete"> · unvollständig</span>
+                            {{ backupFormatSize(a.size_bytes) }}<span v-if="a.encrypted"> · verschlüsselt</span><span v-if="a.verified"> · Manifest geprüft</span><span v-if="!a.complete"> · unvollständig</span>
+                          </div>
+                          <div v-if="a.copies" class="backup-archive__meta">
+                            {{ Object.entries(a.copies).map(([target, copy]) =>
+                              `${backupTargetLabels[target] || target} · ${copy.complete ? 'vollständig' : 'unvollständig'}`
+                            ).join(' / ') }}
                           </div>
                         </div>
                         <div class="backup-archive__actions">
@@ -2466,6 +2474,7 @@ import {
   NOTE_WRITING_SYSTEM_PROMPT_DEFAULT,
 } from '../constants/promptDefaults.js';
 import {
+  START_VIEW_OPTIONS,
   buildAutoOpenImportInboxPatch,
   buildAutoOcrPatch,
   buildAutoTaggingPatch,
@@ -2762,6 +2771,11 @@ let backupPollTimer = 0;
 // Backups verwalten / Wiederherstellen
 const backupManagerOpen = ref(false);
 const backupArchives = ref([]);
+const backupTargetLabels = { primary: 'Primärziel', secondary: 'Zweitziel' };
+const backupTargets = ref({});
+const unreachableBackupTargets = computed(() => Object.entries(backupTargets.value)
+  .filter(([, state]) => state === 'unreachable')
+  .map(([target]) => backupTargetLabels[target] || target));
 const backupArchivesLoading = ref(false);
 const backupArchivesError = ref('');
 const restoreConfirmOpen = ref(false);
@@ -2814,13 +2828,6 @@ function backupFormatDate(value) {
   try { return new Date(value).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }); }
   catch { return String(value); }
 }
-function backupFormatBytes(n) {
-  let v = Number(n) || 0;
-  if (v < 1024) return `${v} B`;
-  const units = ['KB', 'MB', 'GB']; let i = 0; v /= 1024;
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
-  return `${v.toFixed(1).replace('.', ',')} ${units[i]}`;
-}
 function backupRelativeTime(value) {
   if (!value) return '';
   const ts = new Date(value).getTime();
@@ -2848,13 +2855,7 @@ const backupStatusKind = computed(() => {
 const backupBusy = computed(() => backupRunning.value || backupStatus.value.is_running);
 const backupLastLabel = computed(() => {
   const s = backupStatus.value;
-  if (backupBusy.value) return 'Sicherung gestartet …';
-  const r = s.last_run;
-  if (!r) return 'Noch nie gesichert';
-  const when = backupRelativeTime(r.finished_at || r.started_at);
-  if (r.status === 'success') return `${when}${r.size_bytes ? ' · ' + backupFormatBytes(r.size_bytes) : ''}`;
-  if (r.status === 'skipped') return `Keine Änderungen · ${when}`;
-  return when;
+  return s.last_success_at ? backupRelativeTime(s.last_success_at) : 'Noch nie gesichert';
 });
 const backupNextLabel = computed(() =>
   backup.value.enabled ? (backupFormatDate(backupStatus.value.next_run_at) || '—') : 'deaktiviert');
@@ -2922,6 +2923,7 @@ function applyBackupStatus(data) {
   backupStatus.value = {
     last_run: data?.last_run || null, next_run_at: data?.next_run_at || null,
     last_success_at: data?.last_success_at || null,
+    last_target_check_at: data?.last_target_check_at || null,
     last_restore_test_at: data?.last_restore_test_at || null,
     is_running: !!data?.is_running,
   };
@@ -3084,9 +3086,11 @@ async function loadBackupArchives() {
   try {
     const res = await listBackupArchives();
     backupArchives.value = res?.items || [];
+    backupTargets.value = res?.targets || {};
   } catch (error) {
     backupArchivesError.value = error?.message || 'Backups konnten nicht geladen werden.';
     backupArchives.value = [];
+    backupTargets.value = {};
   } finally {
     backupArchivesLoading.value = false;
   }
@@ -3322,17 +3326,10 @@ async function onThemeModeChange(nextValue) {
 
 // ── Startseite ───────────────────────────────────────────────────────────────
 
-const START_VIEW_VALUES = new Set(['dashboard', 'all']);
-const currentStartView = computed(() =>
-  START_VIEW_VALUES.has(settingsDraft.ui.start_view) ? settingsDraft.ui.start_view : 'all'
-);
-const dashboardStartEnabled = computed(() => currentStartView.value === 'dashboard');
-
-async function onStartViewChange(nextValue) {
+async function onStartViewChange(nextView) {
   if (isSettingSaving.start_view) return;
-  const nextView = START_VIEW_VALUES.has(String(nextValue)) ? String(nextValue) : 'all';
-  if (nextView === currentStartView.value) return;
-  const previousView = currentStartView.value;
+  const previousView = settingsDraft.ui.start_view;
+  if (nextView === previousView || !START_VIEW_OPTIONS.some(({ value }) => value === nextView)) return;
   settingsStore.setDraftPatch({ ui: { start_view: nextView } });
   await patchSettingsWithRevert({
     patch: buildStartViewPatch(nextView),
@@ -3341,15 +3338,6 @@ async function onStartViewChange(nextValue) {
       settingsStore.setDraftPatch({ ui: { start_view: previousView } });
     }
   });
-}
-
-function onStartViewToggle(nextValue) {
-  void onStartViewChange(Boolean(nextValue) ? 'dashboard' : 'all');
-}
-
-function toggleStartViewFromRow() {
-  if (isSettingSaving.start_view) return;
-  void onStartViewChange(dashboardStartEnabled.value ? 'all' : 'dashboard');
 }
 
 // ── Notizen ─────────────────────────────────────────────────────────────────

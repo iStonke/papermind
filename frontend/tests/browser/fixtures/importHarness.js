@@ -5,6 +5,8 @@ export async function mount(page, options = {}) {
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.includes('/color-preview')) return route.fulfill({ status: 404, body: '' });
+    // The Mail-Inbox entry only appears with a stored mail account.
+    if (path === '/api/import/mail/settings') return route.fulfill({ json: { login: options.mailLogin || '', managed: false } });
     if (path.endsWith('/suggest-title')) return route.fulfill({ json: { status: 'ready', suggestion: '', meta: {} } });
     if (path === '/api/import/commit') {
       const body = route.request().postDataJSON();

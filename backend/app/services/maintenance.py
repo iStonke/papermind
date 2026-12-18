@@ -91,6 +91,10 @@ def maintenance_marker_path() -> Path:
     return system_state_dir() / _MAINTENANCE_FILE_NAME
 
 
+def restore_recovery_marker_path() -> Path:
+    return system_state_dir() / "restore-recovery-required"
+
+
 def _lease_seconds() -> int:
     return max(30, int(os.environ.get("BACKUP_MAINTENANCE_LEASE_SECONDS") or 90))
 
@@ -111,6 +115,8 @@ def _read_marker() -> dict | None:
 
 
 def is_maintenance_active() -> bool:
+    if restore_recovery_marker_path().is_file():
+        return True
     path = maintenance_marker_path()
     if not path.is_file():
         return False

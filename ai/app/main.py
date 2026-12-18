@@ -548,6 +548,21 @@ async def health() -> dict:
     }
 
 
+@app.get("/health/ready")
+def readiness() -> dict:
+    if not OLLAMA_BASE_URL:
+        return {"status": "ok", "backend": "stub"}
+    try:
+        response = _HTTP.get(f"{OLLAMA_BASE_URL}/api/tags", timeout=2.0)
+        response.raise_for_status()
+        names = {model.get("name") for model in response.json()["models"] if isinstance(model, dict)}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(503, "Ollama model inventory unavailable") from exc
+    if EMBED_MODEL not in names and f"{EMBED_MODEL}:latest" not in names:
+        raise HTTPException(503, "Configured embedding model unavailable")
+    return {"status": "ok", "backend": "ollama"}
+
+
 # NOTE: sync `def` (not async) on purpose — these handlers make blocking HTTP
 # calls to Ollama. FastAPI runs sync handlers in a threadpool, so a slow chat/
 # embed request does NOT block the event loop (health checks stay responsive).

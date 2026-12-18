@@ -95,14 +95,15 @@ from app.db.session import SessionLocal
 from app.services.backup import BackupService
 db = SessionLocal()
 try:
-    archive = next((item for item in BackupService(db).list_archives() if item.get("complete")), None)
+    archives = BackupService(db).list_archives()
+    secondary = next((item for item in archives if item.get("copies", {}).get("secondary", {}).get("complete")), None)
+    archive = secondary or next((item for item in archives if item.get("complete")), None)
     assert archive is not None, "No complete archive found"
-    print("{}|{}".format(archive["name"], int(archive["size_bytes"])))
+    print("{}|{}|{}".format(archive["name"], int(archive["size_bytes"]), "secondary" if secondary else "primary"))
 finally:
     db.close()
 ')"
-archive_name="${archive_data%%|*}"
-archive_size="${archive_data##*|}"
+IFS='|' read -r archive_name archive_size preferred_target <<< "${archive_data}"
 [[ "${archive_name}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}$ ]] || fail "Invalid archive name returned."
 [[ "${archive_size}" =~ ^[0-9]+$ ]] || fail "Invalid archive size returned."
 
@@ -114,6 +115,7 @@ echo "[2/7] Downloading ${archive_name} into an isolated temporary directory ...
 "${compose[@]}" exec -T \
   -e PM_RESTORE_SOURCE_DIR="${source_dir}" \
   -e PM_RESTORE_ARCHIVE="${archive_name}" \
+  -e PM_RESTORE_PREFERRED_TARGET="${preferred_target}" \
   backend python -c '
 import os
 from pathlib import Path
@@ -126,9 +128,12 @@ db = SessionLocal()
 try:
     service = BackupService(db)
     errors = []
-    for label, target in service._targets(service.get_config()):
+    preferred = os.environ["PM_RESTORE_PREFERRED_TARGET"]
+    targets = sorted(service._targets(service.get_config()), key=lambda pair: pair[0] != preferred)
+    for label, target in targets:
         try:
             service._download_and_prepare_archive(target, os.environ["PM_RESTORE_ARCHIVE"], destination)
+            (destination / "backup-source-target").write_text(label, encoding="utf-8")
             break
         except Exception as exc:
             errors.append(f"{label}: {exc}")
@@ -140,6 +145,7 @@ finally:
 mkdir -p "${drill_dir}/input"
 docker cp "${backend_id}:${source_dir}/." "${drill_dir}/input"
 [[ -s "${drill_dir}/input/database.dump" && -s "${drill_dir}/input/storage.tar.gz" ]] || fail "Downloaded archive is incomplete."
+source_target="$(cat "${drill_dir}/input/backup-source-target")"
 
 echo "[3/7] Restoring the database into a disposable PostgreSQL container ..."
 network_name="$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' "${backend_id}")"
@@ -311,6 +317,7 @@ note_count="$(docker exec -e PGPASSWORD="${db_password}" "${db_container}" \
   -e PM_RESTORE_ARCHIVE="${archive_name}" \
   -e PM_RESTORE_DOCUMENTS="${document_count}" \
   -e PM_RESTORE_NOTES="${note_count}" \
+  -e PM_RESTORE_ACTUAL_TARGET="${source_target}" \
   backend python -c '
 import os
 from datetime import datetime, timezone
@@ -320,8 +327,9 @@ write_restore_drill_status({
     "archive": os.environ["PM_RESTORE_ARCHIVE"],
     "documents": int(os.environ["PM_RESTORE_DOCUMENTS"]),
     "notes": int(os.environ["PM_RESTORE_NOTES"]),
+    "source_target": os.environ["PM_RESTORE_ACTUAL_TARGET"],
     "verified_at": datetime.now(timezone.utc).isoformat(),
 })
 '
 
-echo "PASS: restore drill succeeded for ${archive_name} (revision ${revision}, documents ${document_count}, notes ${note_count})."
+echo "PASS: restore drill succeeded for ${archive_name} from ${source_target} (revision ${revision}, documents ${document_count}, notes ${note_count})."

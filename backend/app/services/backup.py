@@ -12,6 +12,7 @@ ohne NAS/DB testbar.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
@@ -52,7 +53,9 @@ from app.services.backup_crypto import (
     manifest_hmac,
     sha256_file,
 )
-from app.services.maintenance import is_maintenance_active, maintenance_mode, system_state_dir
+from app.services.maintenance import (
+    is_maintenance_active, maintenance_mode, restore_recovery_marker_path, system_state_dir,
+)
 
 logger = logging.getLogger("papermind.backup")
 settings = get_settings()
@@ -63,9 +66,9 @@ _DEFAULT_TIME = "03:00"
 _RESTORE_STATUS_PATH = system_state_dir() / "restore_status.json"
 _RESTORE_DRILL_STATUS_PATH = system_state_dir() / "restore_drill_status.json"
 # Ein Lauf, der länger als dies "running" ist, gilt als abgebrochen (Absturz/Neustart).
-_STALE_RUN_MINUTES = 120
 _BACKUP_FORMAT_VERSION = 2
-_OPERATION_LOCK_ID = 0x504D424B  # "PMBK"
+_MAX_FULL_BACKUP_AGE = timedelta(days=7)
+_BACKUP_RETRY_DELAYS = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=3))
 _SNAPSHOT_DIR_NAME = ".papermind-backup-snapshots"
 _RESERVED_STORAGE_NAMES = {
     ".papermind-system",
@@ -190,6 +193,14 @@ def is_backup_due(config: dict, *, now: datetime, last_run_at: datetime | None) 
     return last_run_at is None or last_run_at < slot
 
 
+def should_retry_backup(runs: list[BackupRun], now: datetime) -> bool:
+    return bool(
+        runs and len(runs) <= len(_BACKUP_RETRY_DELAYS)
+        and all(run.status == "failed" for run in runs)
+        and now >= (runs[0].finished_at or runs[0].started_at) + _BACKUP_RETRY_DELAYS[len(runs) - 1]
+    )
+
+
 def backup_source_is_dirty(generation: int, backed_up_generation: int) -> bool:
     """Ob sich seit dem letzten vollständigen Backup relevante Daten geändert haben."""
     return int(generation) > int(backed_up_generation)
@@ -276,9 +287,6 @@ def run_backup_in_background(*, kind: str = "manual") -> BackupActivityResult:
     db = SessionLocal()
     try:
         run = BackupService(db).run_backup(kind=kind)
-        # Das Freigeben der Backup-Sperre committet und kann die ORM-Attribute
-        # invalidieren. Noch in der offenen Session lesen, bevor tracked den
-        # Status nach dem Schließen der Session auswertet.
         return BackupActivityResult(status=run.status, error=run.error)
     finally:
         db.close()
@@ -290,7 +298,7 @@ def write_restore_status(data: dict) -> None:
     try:
         _RESTORE_STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
         temporary = _RESTORE_STATUS_PATH.with_name(f"{_RESTORE_STATUS_PATH.name}.{uuid.uuid4().hex}.tmp")
-        temporary.write_text(json.dumps(data), encoding="utf-8")
+        temporary.write_text(json.dumps(data, default=datetime.isoformat), encoding="utf-8")
         temporary.replace(_RESTORE_STATUS_PATH)
     except Exception:  # noqa: BLE001 - Status ist best effort
         logger.warning("restore status konnte nicht geschrieben werden", exc_info=True)
@@ -340,7 +348,11 @@ def run_restore_in_background(*, name: str) -> None:
     db = SessionLocal()
     try:
         BackupService(db).restore_archive(name)
-    except Exception:  # noqa: BLE001 - Fehler ist im Status-File protokolliert
+    except Exception as exc:
+        status = read_restore_status() or {}
+        if status.get("status") == "starting" and status.get("name") == name:
+            write_restore_status({"status": "failed", "name": name, "error": str(exc)[:2000],
+                                  "finished_at": datetime.now().astimezone()})
         logger.warning("restore im hintergrund fehlgeschlagen name=%s", name, exc_info=True)
     finally:
         db.close()
@@ -393,6 +405,7 @@ def _smb_session(target: "_SmbTarget"):
     """Serialisierter SMB-Zugriff mit Timeout; räumt den globalen Cache sauber auf."""
     import smbclient
 
+    target.validate()
     with _SMB_LOCK:
         smbclient.reset_connection_cache()
         smbclient.register_session(
@@ -409,6 +422,10 @@ def _smb_session(target: "_SmbTarget"):
                 smbclient.reset_connection_cache()
             except Exception:  # noqa: BLE001 - Aufräumen ist best effort
                 pass
+
+
+class BackupBusy(RuntimeError):
+    pass
 
 
 class BackupService:
@@ -497,28 +514,16 @@ class BackupService:
 
     @contextlib.contextmanager
     def _exclusive_operation(self):
-        acquired = bool(
-            self.db.execute(
-                text("SELECT pg_try_advisory_lock(:lock_id)"),
-                {"lock_id": _OPERATION_LOCK_ID},
-            ).scalar()
-        )
-        if not acquired:
-            raise RuntimeError("Ein Backup oder eine Wiederherstellung läuft bereits.")
-        try:
-            yield
-        finally:
+        directory = system_state_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        # Both services use the same local volume. The lock also survives
+        # database commits and connection termination during a restore.
+        with (directory / "backup-operation.lock").open("a") as handle:
             try:
-                self.db.execute(
-                    text("SELECT pg_advisory_unlock(:lock_id)"),
-                    {"lock_id": _OPERATION_LOCK_ID},
-                )
-                self.db.commit()
-            except Exception:  # noqa: BLE001 - Verbindung kann nach Restore beendet sein
-                try:
-                    self.db.rollback()
-                except Exception:
-                    pass
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise BackupBusy("Ein Backup oder eine Wiederherstellung läuft bereits.") from exc
+            yield
 
     def _wait_for_running_jobs(self) -> None:
         timeout_seconds = max(5, int(os.environ.get("BACKUP_QUIESCE_TIMEOUT_SECONDS") or 900))
@@ -540,8 +545,6 @@ class BackupService:
         targets = [("primary", _SmbTarget.from_config(config))]
         if config.get("secondary_enabled"):
             targets.append(("secondary", _SmbTarget.from_config(config, "secondary_")))
-        for _, target in targets:
-            target.validate()
         return targets
 
     @staticmethod
@@ -594,12 +597,10 @@ class BackupService:
             logger.warning("backup alert webhook failed", exc_info=True)
 
     # ── Status ───────────────────────────────────────────────────────────────
-    def reap_stale_runs(self) -> int:
-        """Läufe, die zu lange ``running`` sind (z.B. durch Absturz/Neustart), als
-        fehlgeschlagen markieren – sonst blockieren sie Backups und Restore dauerhaft."""
-        threshold = datetime.now().astimezone() - timedelta(minutes=_STALE_RUN_MINUTES)
+    def _reap_interrupted_runs(self) -> int:
+        """Only call while holding the operation lock."""
         stale = (
-            self.db.execute(select(BackupRun).where(BackupRun.status == "running", BackupRun.started_at < threshold))
+            self.db.execute(select(BackupRun).where(BackupRun.status == "running"))
             .scalars()
             .all()
         )
@@ -608,27 +609,30 @@ class BackupService:
         for run in stale:
             run.status = "failed"
             run.finished_at = datetime.now().astimezone()
-            run.error = (run.error + " " if run.error else "") + "Lauf wurde unterbrochen (Timeout)."
+            run.error = "Lauf wurde unterbrochen."
         self.db.commit()
         logger.warning("backup: %d hängende Läufe aufgeräumt", len(stale))
         return len(stale)
 
     def get_status(self) -> dict:
-        self.reap_stale_runs()
+        try:
+            with self._exclusive_operation():
+                self._reap_interrupted_runs()
+        except BackupBusy:
+            pass
         config = self.get_config()
         last = self.db.execute(select(BackupRun).order_by(BackupRun.started_at.desc()).limit(1)).scalar_one_or_none()
-        last_success = self.db.execute(
-            select(BackupRun)
-            .where(BackupRun.status.in_(("success", "skipped")))
-            .order_by(BackupRun.started_at.desc())
-            .limit(1)
-        ).scalar_one_or_none()
+        last_success = self._last_full_backup()
+        last_check = self.db.scalar(select(BackupRun.finished_at).where(
+            BackupRun.archive_name.is_not(None), BackupRun.status.in_(("success", "skipped"))
+        ).order_by(BackupRun.finished_at.desc()).limit(1))
         now = datetime.now().astimezone()
         next_run = next_scheduled_slot(config, now=now) if config.get("enabled") else None
         return {
             "config": mask_config(config),
             "last_run": self._run_to_dict(last),
             "last_success_at": last_success.finished_at if last_success else None,
+            "last_target_check_at": last_check,
             "next_run_at": next_run,
             "is_running": bool(last and last.status == "running"),
             "last_restore_test_at": (read_restore_drill_status() or {}).get("verified_at"),
@@ -638,13 +642,10 @@ class BackupService:
         config = self.get_config()
         if not config.get("enabled"):
             return False
-        last_success = self.db.execute(
-            select(BackupRun)
-            .where(BackupRun.status.in_(("success", "skipped")))
-            .order_by(BackupRun.started_at.desc())
-            .limit(1)
-        ).scalar_one_or_none()
+        last_success = self._last_full_backup()
         max_age_hours = max(1, int(os.environ.get("BACKUP_ALERT_MAX_AGE_HOURS") or 36))
+        if config.get("frequency") == "weekly":
+            max_age_hours = max(max_age_hours, 7 * 24 + 12)
         now = datetime.now(timezone.utc)
         last_at = last_success.finished_at if last_success else None
         if last_at is not None and last_at.tzinfo is None:
@@ -662,11 +663,17 @@ class BackupService:
                 return False
         except Exception:
             pass
-        message = f"Seit mehr als {max_age_hours} Stunden gab es kein erfolgreiches oder unverändert bestätigtes PaperMind-Backup."
+        message = f"Seit mehr als {max_age_hours} Stunden wurde kein vollständiges PaperMind-Backup geschrieben."
         self._send_alert("backup_stale", message)
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text(json.dumps({"stale_alert_at": now.isoformat()}), encoding="utf-8")
         return True
+
+    def _last_full_backup(self) -> BackupRun | None:
+        return self.db.scalar(
+            select(BackupRun).where(BackupRun.status == "success")
+            .order_by(BackupRun.finished_at.desc()).limit(1)
+        )
 
     @staticmethod
     def _run_to_dict(run: BackupRun | None) -> dict | None:
@@ -739,13 +746,34 @@ class BackupService:
               AND EXISTS (SELECT 1 FROM confirmed)
         """), {"generation": int(generation)})
 
-    def _record_skipped_backup(self, *, kind: str) -> BackupRun:
+    def _unchanged_archive(self, targets: list[tuple[str, _SmbTarget]]) -> str | None:
+        last = self._last_full_backup()
+        if not last or not last.archive_name or not last.finished_at:
+            return None
+        if datetime.now(timezone.utc) - last.finished_at >= _MAX_FULL_BACKUP_AGE:
+            return None
+        name = last.archive_name
+        expected = " | ".join(f"{label}:{self._archive_root(target)}\\{name}" for label, target in targets)
+        if last.location != expected:
+            return None
+        for label, target in targets:
+            try:
+                copies = self._list_archives_from_target(target, name=name)
+                if not any(item["complete"] and (item["verified"] or not item["encrypted"]) for item in copies):
+                    return None
+            except Exception:
+                logger.warning("Archivprüfung fehlgeschlagen: %s", label, exc_info=True)
+                return None
+        return name
+
+    def _record_skipped_backup(self, name: str) -> BackupRun:
         now = datetime.now().astimezone()
         run = BackupRun(
             status="skipped",
-            kind=kind if kind in ("scheduled", "manual") else "manual",
+            kind="scheduled",
             finished_at=now,
-            location="Keine Änderungen seit der letzten vollständigen Sicherung.",
+            location="Archiv auf allen konfigurierten Zielen geprüft.",
+            archive_name=name,
         )
         self.db.add(run)
         self.db.commit()
@@ -760,79 +788,103 @@ class BackupService:
         apply_retention: bool = True,
         preserve_to: Path | None = None,
     ) -> BackupRun:
+        try:
+            with self._exclusive_operation():
+                return self._run_backup_locked(kind, apply_retention, preserve_to)
+        except BackupBusy as exc:
+            return BackupRun(status="failed", kind=kind, error=str(exc))
+
+    def _run_backup_locked(self, kind: str, apply_retention: bool, preserve_to: Path | None) -> BackupRun:
         run: BackupRun | None = None
+        run_id: uuid.UUID | None = None
         tmp_dir = Path(tempfile.mkdtemp(prefix="pm-backup-"))
         try:
             if is_maintenance_active():
                 raise RuntimeError("Wartungsmodus aktiv; Backup kann jetzt nicht gestartet werden.")
-            with self._exclusive_operation():
-                config = self.get_config()
-                targets = self._targets(config)
-                if (
-                    str(os.environ.get("BACKUP_REQUIRE_ENCRYPTION") or "").lower() in {"1", "true", "yes"}
-                    and backup_encryption_key() is None
-                ):
-                    raise RuntimeError("Backup-Verschlüsselung ist vorgeschrieben, aber kein Schlüssel ist konfiguriert.")
+            self._reap_interrupted_runs()
+            config = self.get_config()
+            targets = self._targets(config)
+            if self._requires_encryption() and backup_encryption_key() is None:
+                raise RuntimeError("Backup-Verschlüsselung ist vorgeschrieben, aber kein Schlüssel ist konfiguriert.")
 
-                source_state = self._source_state()
-                if should_skip_unchanged_backup(
-                    kind=kind,
-                    preserve_to=preserve_to,
-                    generation=source_state.generation,
-                    backed_up_generation=source_state.backed_up_generation,
-                ):
-                    return self._record_skipped_backup(kind=kind)
+            source_state = self._source_state()
+            if should_skip_unchanged_backup(
+                kind=kind,
+                preserve_to=preserve_to,
+                generation=source_state.generation,
+                backed_up_generation=source_state.backed_up_generation,
+            ):
+                name = self._unchanged_archive(targets)
+                if name:
+                    return self._record_skipped_backup(name)
 
-                run = BackupRun(status="running", kind=kind if kind in ("scheduled", "manual") else "manual")
-                self.db.add(run)
-                self.db.commit()
-                self.db.refresh(run)
+            run = BackupRun(status="running", kind=kind if kind in ("scheduled", "manual") else "manual")
+            self.db.add(run)
+            self.db.commit()
+            self.db.refresh(run)
+            run_id = run.id
 
-                stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-                self._require_free_space(
-                    tmp_dir,
-                    self._storage_size_bytes() + 512 * 1024 * 1024,
-                    "das Backup",
-                )
-                checkpoint()
-                files, manifest = self._build_artifacts(tmp_dir, stamp)
-                checkpoint()
-                locations: list[str] = []
-                for label, target in targets:
+            stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+            self._require_free_space(
+                tmp_dir,
+                self._storage_size_bytes() + 512 * 1024 * 1024,
+                "das Backup",
+            )
+            checkpoint()
+            files, manifest = self._build_artifacts(tmp_dir, stamp)
+            checkpoint()
+            locations: list[str] = []
+            upload_errors: list[str] = []
+            for label, target in targets:
+                try:
                     locations.append(f"{label}:{self._upload_atomic(target, stamp, files)}")
-                    if apply_retention:
+                except Exception as exc:
+                    upload_errors.append(f"{label}: {exc}")
+            if upload_errors:
+                raise RuntimeError("Backup-Ziele fehlgeschlagen: " + " | ".join(upload_errors))
+            if apply_retention:
+                for label, target in targets:
+                    try:
                         self._apply_retention(target, config)
+                    except Exception:
+                        logger.warning("Backup-Aufbewahrung konnte nicht angewendet werden: %s", label, exc_info=True)
 
-                if preserve_to is not None:
-                    preserve_to.mkdir(parents=True, exist_ok=True)
-                    for file_path in files:
-                        shutil.copy2(file_path, preserve_to / file_path.name)
+            if preserve_to is not None:
+                preserve_to.mkdir(parents=True, exist_ok=True)
+                for file_path in files:
+                    shutil.copy2(file_path, preserve_to / file_path.name)
 
-                total_size = sum(file_path.stat().st_size for file_path in files)
-                checkpoint()
-                run.status = "success"
-                run.finished_at = datetime.now().astimezone()
-                run.size_bytes = int(total_size)
-                run.location = " | ".join(locations)
-                # Das lokale Sicherheitsbackup vor einem Restore darf den Zustand
-                # nicht als extern gesichert markieren.
-                if preserve_to is None:
-                    self._mark_source_backed_up(source_state.generation)
-                self.db.commit()
-                self.db.refresh(run)
+            total_size = sum(file_path.stat().st_size for file_path in files)
+            checkpoint()
+            run.status = "success"
+            run.finished_at = datetime.now().astimezone()
+            run.size_bytes = int(total_size)
+            run.location = " | ".join(locations)
+            run.archive_name = stamp
+            # Das lokale Sicherheitsbackup vor einem Restore darf den Zustand
+            # nicht als extern gesichert markieren.
+            if preserve_to is None:
+                self._mark_source_backed_up(source_state.generation)
+            self.db.commit()
+            self.db.refresh(run)
+            try:
                 (system_state_dir() / "backup_alert_state.json").unlink(missing_ok=True)
-                logger.info(
-                    "backup success run=%s size=%s encrypted=%s location=%s",
-                    run.id,
-                    total_size,
-                    manifest.get("encrypted"),
-                    run.location,
-                )
-                return run
+            except OSError:
+                logger.warning("Backup-Alarmstatus konnte nicht zurückgesetzt werden", exc_info=True)
+            logger.info(
+                "backup success run=%s size=%s encrypted=%s location=%s",
+                run.id,
+                total_size,
+                manifest.get("encrypted"),
+                run.location,
+            )
+            return run
         except (Exception, ActivityCancelled) as exc:  # Lauf sauber abschließen, auch bei Abbruch
-            logger.warning("backup failed run=%s: %s", getattr(run, "id", None), exc)
+            self.db.rollback()
+            logger.warning("backup failed run=%s: %s", run_id, exc)
             if not isinstance(exc, ActivityCancelled):
                 self._send_alert("backup_failed", str(exc))
+            run = self.db.get(BackupRun, run_id) if run_id is not None else None
             if run is None:
                 run = BackupRun(status="failed", kind=kind if kind in ("scheduled", "manual") else "manual")
                 self.db.add(run)
@@ -857,6 +909,10 @@ class BackupService:
         if not database_url:
             raise RuntimeError("DATABASE_URL ist nicht gesetzt")
         return database_url.replace("postgresql+psycopg://", "postgresql://", 1)
+
+    @staticmethod
+    def _requires_encryption() -> bool:
+        return str(os.environ.get("BACKUP_REQUIRE_ENCRYPTION") or "").lower() in {"1", "true", "yes"}
 
     @classmethod
     def _pg_dump(cls, target_path: Path, *, snapshot_id: str | None = None) -> None:
@@ -1013,7 +1069,7 @@ class BackupService:
         if missing:
             raise RuntimeError(f"Snapshot enthält nicht alle referenzierten Dateien: {missing}")
 
-    def _build_artifacts(self, tmp_dir: Path, stamp: str) -> tuple[list[Path], dict]:
+    def _build_artifacts(self, tmp_dir: Path, stamp: str, *, quiesced: bool = False) -> tuple[list[Path], dict]:
         storage_root = Path(settings.storage_path)
         snapshot_base = storage_root / _SNAPSHOT_DIR_NAME
         snapshot_root = snapshot_base / uuid.uuid4().hex
@@ -1021,11 +1077,12 @@ class BackupService:
         storage_archive = tmp_dir / "storage.tar.gz"
         metadata: dict = {}
         try:
-            with maintenance_mode("backup_snapshot"):
-                self._wait_for_running_jobs()
+            with contextlib.nullcontext() if quiesced else maintenance_mode("backup_snapshot"):
+                if not quiesced:
+                    self._wait_for_running_jobs()
                 self._copy_storage_snapshot(snapshot_root)
                 with psycopg.connect(self._database_url()) as connection:
-                    connection.execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                     snapshot_id = connection.execute("SELECT pg_export_snapshot()").fetchone()[0]
                     self._pg_dump(db_dump, snapshot_id=str(snapshot_id))
                     metadata = self._snapshot_database_metadata(connection)
@@ -1168,21 +1225,40 @@ class BackupService:
         except ValueError:
             return None
 
-    def list_archives(self) -> list[dict]:
-        """Vorhandene Backup-Ordner auf dem NAS samt Gesamtgröße auflisten."""
+    def archive_inventory(self) -> tuple[list[dict], dict[str, str]]:
+        """Alle erreichbaren Kopien samt Zielstatus auflisten."""
+        archives: dict[str, dict] = {}
         errors: list[str] = []
+        targets: dict[str, str] = {}
         for label, target in self._targets(self.get_config()):
             try:
-                return self._list_archives_from_target(target)
-            except Exception as exc:  # noqa: BLE001 - Zweitziel als Fallback
+                copies = self._list_archives_from_target(target)
+                targets[label] = "reachable"
+            except Exception as exc:
                 errors.append(f"{label}: {exc}")
-        raise RuntimeError("Kein Backup-Ziel erreichbar: " + " | ".join(errors))
+                targets[label] = "unreachable"
+                continue
+            for copy in copies:
+                name = copy["name"]
+                existing = archives.get(name)
+                copies_by_target = {} if existing is None else existing["copies"]
+                copies_by_target[label] = {"complete": copy["complete"], "verified": copy["verified"]}
+                if existing is None or (copy["complete"], copy["verified"]) > (existing["complete"], existing["verified"]):
+                    archives[name] = {**copy, "copies": copies_by_target}
+        if all(status == "unreachable" for status in targets.values()):
+            raise RuntimeError("Kein Backup-Ziel erreichbar: " + " | ".join(errors))
+        return sorted(archives.values(), key=lambda item: item["name"], reverse=True), targets
 
-    def _list_archives_from_target(self, target: _SmbTarget) -> list[dict]:
+    def list_archives(self) -> list[dict]:
+        return self.archive_inventory()[0]
+
+    def _list_archives_from_target(self, target: _SmbTarget, *, name: str | None = None) -> list[dict]:
         with _smb_session(target) as smbclient:
             root = self._archive_root(target)
             items: list[dict] = []
             for entry in smbclient.scandir(root):
+                if name is not None and entry.name != name:
+                    continue
                 if not (entry.is_dir() and _BACKUP_DIR_RE.match(entry.name)):
                     continue
                 size = 0
@@ -1201,7 +1277,7 @@ class BackupService:
                             manifest = json.loads(handle.read().decode("utf-8"))
                 except Exception:  # noqa: BLE001 - unvollständiger Ordner
                     pass
-                if manifest:
+                if isinstance(manifest, dict):
                     artifacts = manifest.get("artifacts") or []
                     complete = all(
                         str(item.get("filename") or "") in names
@@ -1216,7 +1292,10 @@ class BackupService:
                         unsigned.pop("hmac_sha256", None)
                         verified = hmac.compare_digest(expected_hmac, manifest_hmac(unsigned, key))
                         complete = complete and verified
+                    if manifest.get("encrypted") and not verified:
+                        complete = False
                 else:
+                    manifest = None
                     complete = {"database.dump", "storage.tar.gz"}.issubset(names)
                     verified = False
                 items.append(
@@ -1239,15 +1318,20 @@ class BackupService:
         targets = self._targets(self.get_config())
         errors: list[str] = []
         deleted = False
-        for label, target in targets:
-            try:
-                with _smb_session(target) as smbclient:
-                    self._smb_rmtree(smbclient, f"{self._archive_root(target)}\\{name}")
-                deleted = True
-            except Exception as exc:  # noqa: BLE001 - beide Ziele best effort
-                errors.append(f"{label}: {exc}")
+        with self._exclusive_operation():
+            for label, target in targets:
+                try:
+                    with _smb_session(target) as smbclient:
+                        path = f"{self._archive_root(target)}\\{name}"
+                        if smbclient.path.exists(path):
+                            self._smb_rmtree(smbclient, path)
+                            deleted = True
+                except Exception as exc:
+                    errors.append(f"{label}: {exc}")
+        if errors:
+            raise RuntimeError("Löschung konnte nicht auf allen Zielen bestätigt werden: " + " | ".join(errors))
         if not deleted:
-            raise RuntimeError("Backup konnte auf keinem Ziel gelöscht werden: " + " | ".join(errors))
+            raise ValueError("Backup wurde auf keinem Ziel gefunden.")
 
     @staticmethod
     def _archive_root(target: _SmbTarget) -> str:
@@ -1255,100 +1339,136 @@ class BackupService:
 
     # ── Restore ──────────────────────────────────────────────────────────────
     def restore_archive(self, name: str, *, do_exit: bool = True) -> None:
-        """Archiv vorprüfen, Sicherheitsbackup anlegen und erst dann einspielen."""
-        if not _BACKUP_DIR_RE.match(name):
+        """Validate a NAS copy before fencing writes and snapshotting the live state."""
+        if not _BACKUP_DIR_RE.fullmatch(name):
             raise ValueError("Ungültiger Backup-Name")
-
-        targets = self._targets(self.get_config())
         started = datetime.now().astimezone()
-        write_restore_status({"status": "running", "name": name, "started_at": started.isoformat()})
-
-        tmp_dir = Path(tempfile.mkdtemp(prefix="pm-restore-"))
-        production_changed = False
-        safety_name: str | None = None
-        try:
-            archive = next((item for item in self.list_archives() if item.get("name") == name), None)
-            if archive:
-                self._require_free_space(
-                    tmp_dir,
-                    int(archive.get("size_bytes") or 0) * 3 + 1024 * 1024 * 1024,
-                    "die Wiederherstellung",
-                )
-            download_errors: list[str] = []
-            for label, target in targets:
-                try:
-                    db_dump, storage_archive, manifest = self._download_and_prepare_archive(
-                        target,
-                        name,
-                        tmp_dir / f"source-{label}",
-                    )
-                    break
-                except Exception as download_error:  # noqa: BLE001 - Fallback aufs Zweitziel
-                    download_errors.append(f"{label}: {download_error}")
-            else:
-                raise RuntimeError("Archiv konnte von keinem Ziel geladen werden: " + " | ".join(download_errors))
-            self._validate_restore_candidate(db_dump, storage_archive, manifest, tmp_dir / "validation")
-
-            safety_dir = tmp_dir / "safety"
-            safety_run = self.run_backup(kind="manual", apply_retention=False, preserve_to=safety_dir)
-            if safety_run.status != "success":
-                raise RuntimeError(f"Sicherheitsbackup vor Restore fehlgeschlagen: {safety_run.error or 'unbekannt'}")
-            safety_manifest = json.loads((safety_dir / "manifest.json").read_text(encoding="utf-8"))
-            safety_name = str(safety_manifest.get("stamp") or "") or None
-            rollback_db, rollback_storage, _ = self._prepare_local_archive(safety_dir, tmp_dir / "rollback")
-
-            with self._exclusive_operation():
-                with maintenance_mode("restore"):
-                    self._wait_for_running_jobs()
-                    production_changed = True
-                    self._pg_restore(db_dump)
-                    self._restore_storage(storage_archive)
-                    self._finalize_restored_runtime_state()
-                    self._validate_live_database(manifest)
-
-            verified_at = datetime.now().astimezone()
-            write_restore_status(
-                {
-                    "status": "success",
-                    "name": name,
-                    "started_at": started.isoformat(),
-                    "finished_at": verified_at.isoformat(),
-                    "verified_at": verified_at.isoformat(),
-                    "safety_backup": safety_name,
-                }
-            )
-            logger.info("restore success name=%s safety_backup=%s", name, safety_name)
-        except Exception as exc:  # noqa: BLE001 - Fehler im Status protokollieren
-            if production_changed:
-                try:
-                    rollback_db = locals().get("rollback_db")
-                    rollback_storage = locals().get("rollback_storage")
-                    if rollback_db and rollback_storage:
-                        with maintenance_mode("restore_rollback"):
-                            self._pg_restore(rollback_db)
-                            self._restore_storage(rollback_storage)
-                        logger.warning("restore rollback completed safety_backup=%s", safety_name)
-                except Exception as rollback_exc:  # noqa: BLE001
-                    logger.exception("automatic restore rollback failed")
-                    exc = RuntimeError(f"{exc}; automatischer Rollback fehlgeschlagen: {rollback_exc}")
-            write_restore_status(
-                {
-                    "status": "failed",
-                    "name": name,
-                    "error": str(exc)[:2000],
-                    "started_at": started.isoformat(),
-                    "finished_at": datetime.now().astimezone().isoformat(),
-                    "safety_backup": safety_name,
-                }
-            )
-            self._send_alert("restore_failed", str(exc))
-            logger.warning("restore failed name=%s: %s", name, exc)
-            raise
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-
+        with self._exclusive_operation():
+            if is_maintenance_active():
+                raise RuntimeError("Wartungsmodus aktiv.")
+            write_restore_status({"status": "running", "name": name, "started_at": started})
+            try:
+                with tempfile.TemporaryDirectory(prefix="pm-restore-") as workdir:
+                    self._restore_with_rollback(name, Path(workdir))
+            except Exception as exc:
+                write_restore_status({
+                    "status": "failed", "name": name, "started_at": started,
+                    "finished_at": datetime.now().astimezone(), "error": str(exc)[:2000],
+                })
+                self._send_alert("restore_failed", str(exc))
+                raise
+            finished = datetime.now().astimezone()
+            write_restore_status({
+                "status": "success", "name": name, "started_at": started,
+                "finished_at": finished, "verified_at": finished,
+            })
         if do_exit:
             _schedule_process_exit()
+
+    def _restore_with_rollback(self, name: str, tmp_dir: Path) -> None:
+        targets = self._targets(self.get_config())
+        archive = next((item for item in self.list_archives() if item["name"] == name), None)
+        if archive:
+            self._require_free_space(tmp_dir, archive["size_bytes"] * 3 + 1024**3, "die Wiederherstellung")
+        errors = []
+        for label, target in targets:
+            try:
+                db_dump, storage_archive, manifest = self._download_and_prepare_archive(
+                    target, name, tmp_dir / f"source-{label}",
+                )
+                self._validate_restore_candidate(db_dump, storage_archive, manifest, tmp_dir / f"validation-{label}")
+                break
+            except Exception as exc:
+                errors.append(f"{label}: {exc}")
+        else:
+            raise RuntimeError("Kein Ziel lieferte ein wiederherstellbares Archiv: " + " | ".join(errors))
+
+        if self._requires_encryption() and backup_encryption_key() is None:
+            raise RuntimeError("Backup-Verschlüsselung ist vorgeschrieben, aber kein Schlüssel ist konfiguriert.")
+
+        marker = restore_recovery_marker_path()
+        safety_dir = Path(tempfile.mkdtemp(prefix="restore-safety-", dir=system_state_dir()))
+        try:
+            with maintenance_mode("restore"):
+                self._wait_for_running_jobs()
+                reserve = self._storage_size_bytes() * 2 + 1024**3
+                self._require_free_space(safety_dir, reserve, "das Rückfallarchiv")
+                self._require_free_space(tmp_dir, reserve, "die Wiederherstellung")
+                stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+                self._build_artifacts(safety_dir, stamp, quiesced=True)
+                rollback_db, rollback_storage, rollback_manifest = self._prepare_local_archive(
+                    safety_dir, tmp_dir / "rollback",
+                )
+                # The marker survives process exit. Until either version is
+                # verified, API requests and workers remain fenced.
+                for path in safety_dir.iterdir():
+                    with path.open("rb") as artifact:
+                        os.fsync(artifact.fileno())
+                self._record_restore_recovery(marker, safety_dir)
+                try:
+                    self._pg_restore(db_dump)
+                    self._restore_storage(storage_archive)
+                    self._validate_live_database(manifest)
+                    self._finalize_restored_runtime_state()
+                    self._upgrade_restored_schema()
+                except Exception:
+                    try:
+                        self._pg_restore(rollback_db)
+                        self._restore_storage(rollback_storage)
+                        self._validate_live_database(rollback_manifest)
+                    except Exception as rollback_exc:
+                        raise RuntimeError(f"Automatischer Rückfall fehlgeschlagen: {rollback_exc}") from rollback_exc
+                    marker.unlink()
+                    raise
+                marker.unlink()
+        finally:
+            if not marker.exists():
+                shutil.rmtree(safety_dir, ignore_errors=True)
+
+    @staticmethod
+    def _record_restore_recovery(marker: Path, safety_dir: Path) -> None:
+        fd = os.open(safety_dir, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        temporary = marker.with_suffix(".tmp")
+        with temporary.open("w", encoding="utf-8") as handle:
+            handle.write(safety_dir.name + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(marker)
+        fd = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def recover_interrupted_restore(self) -> None:
+        """Resume rollback before starting the API after an interrupted restore."""
+        marker = restore_recovery_marker_path()
+        if not marker.is_file():
+            return
+        with self._exclusive_operation(), maintenance_mode("restore_rollback"):
+            directory = marker.read_text(encoding="utf-8").strip()
+            if not re.fullmatch(r"restore-safety-[a-z0-9_]{8}", directory):
+                raise RuntimeError("Ungültiger Pfad für das Rückfallarchiv.")
+            safety_dir = system_state_dir() / directory
+            with tempfile.TemporaryDirectory(prefix="pm-rollback-") as workdir:
+                db_dump, storage, manifest = self._prepare_local_archive(safety_dir, Path(workdir))
+                self._pg_restore(db_dump)
+                self._restore_storage(storage)
+                self._validate_live_database(manifest)
+            marker.unlink()
+            shutil.rmtree(safety_dir, ignore_errors=True)
+            write_restore_status({
+                "status": "failed", "error": "Wiederherstellung unterbrochen. Der vorherige Stand ist wiederhergestellt.",
+                "finished_at": datetime.now().astimezone(),
+            })
+
+    @staticmethod
+    def _upgrade_restored_schema() -> None:
+        subprocess.run(["alembic", "upgrade", "head"], check=True, timeout=1800)
 
     @staticmethod
     def _download(target: _SmbTarget, name: str, filename: str, dest: Path) -> None:
@@ -1378,24 +1498,20 @@ class BackupService:
             except Exception as exc:
                 raise RuntimeError("Backupmanifest ist nicht lesbar.") from exc
 
+        if self._requires_encryption() and not (isinstance(manifest, dict) and manifest.get("encrypted")):
+            raise RuntimeError("Für dieses System ist ein signiertes, verschlüsseltes Archiv erforderlich.")
         if manifest is None:
             db_dump = destination / "database.dump"
             storage_archive = destination / "storage.tar.gz"
             self._download(target, name, db_dump.name, db_dump)
             self._download(target, name, storage_archive.name, storage_archive)
             return db_dump, storage_archive, None
+        if not isinstance(manifest, dict):
+            raise RuntimeError("Backupmanifest ist ungültig.")
         return self._download_manifest_artifacts(target, name, destination, manifest)
 
-    def _download_manifest_artifacts(
-        self,
-        target: _SmbTarget,
-        name: str,
-        destination: Path,
-        manifest: dict,
-    ) -> tuple[Path, Path, dict]:
-        if int(manifest.get("format_version") or 0) != _BACKUP_FORMAT_VERSION:
-            raise RuntimeError("Nicht unterstützte Backupformat-Version")
-        key = backup_encryption_key()
+    @staticmethod
+    def _verify_manifest_signature(manifest: dict, key: bytes | None) -> None:
         expected_hmac = str(manifest.get("hmac_sha256") or "")
         if manifest.get("encrypted") and not expected_hmac:
             raise RuntimeError("Verschlüsseltes Backup besitzt keine Manifest-Signatur.")
@@ -1407,6 +1523,17 @@ class BackupService:
             if not hmac.compare_digest(expected_hmac, manifest_hmac(unsigned, key)):
                 raise RuntimeError("Manifest-Signatur ist ungültig.")
 
+    def _download_manifest_artifacts(
+        self,
+        target: _SmbTarget,
+        name: str,
+        destination: Path,
+        manifest: dict,
+    ) -> tuple[Path, Path, dict]:
+        if int(manifest.get("format_version") or 0) != _BACKUP_FORMAT_VERSION:
+            raise RuntimeError("Nicht unterstützte Backupformat-Version")
+        key = backup_encryption_key()
+        self._verify_manifest_signature(manifest, key)
         logical_paths: dict[str, Path] = {}
         for artifact in manifest.get("artifacts") or []:
             filename = str(artifact.get("filename") or "")
@@ -1439,10 +1566,14 @@ class BackupService:
         destination.mkdir(parents=True, exist_ok=True)
         manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
         key = backup_encryption_key()
+        self._verify_manifest_signature(manifest, key)
         logical: dict[str, Path] = {}
         for artifact in manifest.get("artifacts") or []:
-            stored = source / str(artifact["filename"])
-            target = destination / str(artifact["logical_name"])
+            name = artifact["logical_name"]
+            if name not in {"database.dump", "storage.tar.gz"} or artifact["filename"] not in {name, f"{name}.enc"}:
+                raise RuntimeError("Lokales Sicherheitsbackup hat ein ungültiges Manifest.")
+            stored = source / artifact["filename"]
+            target = destination / name
             if manifest.get("encrypted"):
                 if key is None:
                     raise RuntimeError("Backup-Schlüssel für Sicherheitsbackup fehlt.")
@@ -1475,11 +1606,14 @@ class BackupService:
             logger.warning("Fremdverbindungen konnten nicht getrennt werden", exc_info=True)
 
     @classmethod
-    def _pg_restore_to_url(cls, dump_path: Path, database_url: str, *, clean: bool) -> None:
-        command = ["pg_restore", "--exit-on-error", "--dbname", database_url]
+    def _pg_restore_to_url(cls, dump_path: Path, database_url: str, *, clean: bool, restore_acl: bool = False) -> None:
+        command = ["pg_restore", "--exit-on-error", "--single-transaction", "--dbname", database_url]
         if clean:
             command.extend(["--clean", "--if-exists"])
-        command.extend(["--no-owner", "--no-acl", str(dump_path)])
+        command.append("--no-owner")
+        if not restore_acl:
+            command.append("--no-acl")
+        command.append(str(dump_path))
         result = subprocess.run(command, capture_output=True, text=True, timeout=1800)
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip() or f"Exit {result.returncode}"
@@ -1505,7 +1639,7 @@ class BackupService:
         if reset.returncode != 0:
             detail = reset.stderr.strip() or reset.stdout.strip() or f"Exit {reset.returncode}"
             raise RuntimeError(f"Datenbankschema konnte nicht vorbereitet werden: {detail[:1000]}")
-        cls._pg_restore_to_url(dump_path, database_url, clean=False)
+        cls._pg_restore_to_url(dump_path, database_url, clean=False, restore_acl=True)
 
     @classmethod
     def _create_shadow_database(cls, database_name: str) -> str:

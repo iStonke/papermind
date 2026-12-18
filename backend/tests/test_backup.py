@@ -11,6 +11,7 @@ from app.schemas.backup import BackupRestoreRequest
 from app.services.backup import (
     _DATABASE_COUNT_TABLES,
     _NOTE_FINGERPRINT_QUERIES,
+    BackupBusy,
     BackupService,
     backup_source_is_dirty,
     is_backup_due,
@@ -20,6 +21,7 @@ from app.services.backup import (
     select_gfs_backup_dirs,
     select_old_backup_dirs,
     should_skip_unchanged_backup,
+    should_retry_backup,
 )
 from app.services.backup_crypto import (
     backup_encryption_key,
@@ -53,6 +55,37 @@ class BackupSourceStateTest(unittest.TestCase):
                 kind="scheduled", preserve_to=Path("/tmp/safety"), generation=7, backed_up_generation=7
             )
         )
+
+
+class BackupOperationTest(unittest.TestCase):
+    def test_operation_lock_excludes_a_second_service_until_released(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"BACKUP_STATE_PATH": directory}):
+            with BackupService(None)._exclusive_operation():
+                with self.assertRaises(BackupBusy), BackupService(None)._exclusive_operation():
+                    self.fail("Both operations acquired the lock")
+            with BackupService(None)._exclusive_operation():
+                pass
+
+    def test_failed_slots_have_bounded_retries(self):
+        now = datetime.now(timezone.utc)
+        failure = SimpleNamespace(status="failed", finished_at=now - timedelta(minutes=16))
+        self.assertTrue(should_retry_backup([failure], now))
+        self.assertFalse(should_retry_backup([failure, failure], now))
+        self.assertFalse(should_retry_backup([failure] * 4, now + timedelta(days=1)))
+
+    def test_inventory_includes_archive_present_only_on_secondary_target(self):
+        service = BackupService(None)
+        primary = {"name": "2026-12-01_030000", "complete": False, "verified": False}
+        secondary = {**primary, "complete": True, "verified": True}
+        with (
+            patch.object(service, "get_config", return_value={}),
+            patch.object(service, "_targets", return_value=[("primary", object()), ("secondary", object())]),
+            patch.object(service, "_list_archives_from_target", side_effect=[[primary], [secondary]]),
+        ):
+            items, targets = service.archive_inventory()
+        self.assertEqual(targets, {"primary": "reachable", "secondary": "reachable"})
+        self.assertTrue(items[0]["complete"])
+        self.assertFalse(items[0]["copies"]["primary"]["complete"])
 
 TZ = timezone(timedelta(hours=2))  # feste Zone für deterministische Tests
 
@@ -197,6 +230,7 @@ class RestoreCommandTest(unittest.TestCase):
             Path("/tmp/database.dump"),
             "postgresql://db/papermind",
             clean=False,
+            restore_acl=True,
         )
 
     def test_encrypted_manifest_requires_signature(self) -> None:

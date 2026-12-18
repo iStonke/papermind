@@ -34,7 +34,7 @@ test('local frontend restarts from live Vite sources instead of a static build',
   assert.doesNotMatch(service, /Dockerfile\.prod/);
   assert.match(service, /npm ci --no-audit --no-fund/);
   assert.match(service, /npm run dev -- --host 0\.0\.0\.0 --port 5173/);
-  assert.match(service, /- "\$\{FRONTEND_PORT\}:5173"/);
+  assert.match(service, /- "127\.0\.0\.1:\$\{FRONTEND_PORT\}:5173"/);
   assert.match(service, /- \.\/frontend:\/app/);
   assert.match(service, /- frontend_node_modules:\/app\/node_modules/);
   assert.match(service, /API_PROXY_TARGET: http:\/\/backend:\$\{BACKEND_PORT\}/);

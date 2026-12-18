@@ -68,6 +68,7 @@ class BackupStatusResponse(BaseModel):
     config: dict[str, Any]
     last_run: dict[str, Any] | None = None
     last_success_at: datetime | None = None
+    last_target_check_at: datetime | None = None
     next_run_at: datetime | None = None
     is_running: bool = False
     last_restore_test_at: datetime | None = None
@@ -91,10 +92,12 @@ class BackupArchiveItem(BaseModel):
     verified: bool = False
     encrypted: bool = False
     format_version: int | None = None
+    copies: dict[str, dict[str, bool]] = Field(default_factory=dict)
 
 
 class BackupArchiveListResponse(BaseModel):
     items: list[BackupArchiveItem] = Field(default_factory=list)
+    targets: dict[str, str] = Field(default_factory=dict)
 
 
 class BackupRestoreRequest(BaseModel):

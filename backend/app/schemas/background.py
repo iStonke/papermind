@@ -40,6 +40,7 @@ class BackgroundLane(BaseModel):
     schedule_value: str | None = None
     schedule_options: list[BackgroundScheduleOption] = []
     can_run_now: bool = False
+    has_history: bool = False
 
 
 class BackgroundOverview(BaseModel):
@@ -49,3 +50,29 @@ class BackgroundOverview(BaseModel):
     night_end_hour: int
     wiki_lint_fix: bool = True
     generated_at: datetime
+
+
+class BackgroundRun(BaseModel):
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    status: str  # ok | failed | skipped
+    text: str | None = None
+    error: str | None = None
+    trigger: str = "schedule"  # schedule | manual
+
+
+class BackgroundHistory(BaseModel):
+    key: str
+    label: str
+    runs: list[BackgroundRun]
+
+
+class BackgroundWarning(BaseModel):
+    key: str
+    label: str
+    text: str
+    error: str | None = None
+
+
+class BackgroundWarnings(BaseModel):
+    warnings: list[BackgroundWarning]

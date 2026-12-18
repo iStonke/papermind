@@ -17,24 +17,25 @@ def _check_db_sync() -> tuple[bool, str]:
         with AppSessionLocal() as session:
             session.execute(text("SELECT 1"))
         return True, "ok"
-    except Exception as exc:  # pragma: no cover - infra check
-        return False, str(exc)
+    except Exception:  # pragma: no cover - infra check
+        return False, "Datenbank nicht erreichbar"
 
 
 async def _check_db() -> tuple[bool, str]:
     return await asyncio.to_thread(_check_db_sync)
 
 
-async def _check_ai() -> tuple[bool, str]:
-    url = f"{settings.ai_base_url.rstrip('/')}/health"
+async def _check_ai(*, check_model: bool = False) -> tuple[bool, str]:
+    path = "/health/ready" if check_model else "/health"
+    url = f"{settings.ai_base_url.rstrip('/')}{path}"
     try:
-        async with httpx.AsyncClient(timeout=2.0) as client:
+        async with httpx.AsyncClient(timeout=3.0 if check_model else 2.0) as client:
             response = await client.get(url)
         if response.status_code == 200:
             return True, "ok"
         return False, f"HTTP {response.status_code}"
-    except Exception as exc:  # pragma: no cover - infra check
-        return False, str(exc)
+    except httpx.HTTPError:  # pragma: no cover - infra check
+        return False, "KI-Dienst nicht erreichbar"
 
 
 @router.get("/health/live", summary="Process liveness")
@@ -71,3 +72,17 @@ async def readiness() -> JSONResponse:
 async def health() -> JSONResponse:
     payload, status_code = await _readiness_payload()
     return JSONResponse(content=payload, status_code=status_code)
+
+
+@router.get("/api/health", summary="Database readiness through the public proxy")
+async def proxy_readiness() -> JSONResponse:
+    db_ok, _ = await _check_db()
+    return JSONResponse({"database": db_ok}, status_code=200 if db_ok else 503,
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/health/ai", summary="Local model readiness through the public proxy")
+async def model_readiness() -> JSONResponse:
+    ai_ok, _ = await _check_ai(check_model=True)
+    return JSONResponse({"ai": ai_ok}, status_code=200 if ai_ok else 503,
+                        headers={"Cache-Control": "no-store"})

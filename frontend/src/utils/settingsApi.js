@@ -2,6 +2,13 @@ export function buildThemeModePatch(themeMode) {
   return { ui: { theme_mode: themeMode } };
 }
 
+export const START_VIEW_OPTIONS = [
+  { value: 'dashboard', label: 'Übersicht' },
+  { value: 'case-files', label: 'Dossiers' },
+  { value: 'all', label: 'Alle Dokumente' },
+  { value: 'notes', label: 'Alle Notizen' },
+];
+
 export function buildStartViewPatch(startView) {
   return { ui: { start_view: startView } };
 }

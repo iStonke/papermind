@@ -81,3 +81,22 @@ export function overviewLabel(lanes = []) {
 export function hourOptions() {
   return Array.from({ length: 24 }, (_, hour) => ({ value: hour, label: `${pad(hour)}:00` }));
 }
+
+/** Dauer eines Laufs: „unter 1 Min.“, „4 Min.“, „1 Std. 12 Min.“ – leer ohne Start. */
+export function durationText(startedAt, finishedAt) {
+  const start = new Date(startedAt);
+  const end = new Date(finishedAt);
+  if (!startedAt || !finishedAt || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return '';
+  const minutes = Math.round((end.getTime() - start.getTime()) / 60_000);
+  if (minutes < 1) return 'unter 1 Min.';
+  if (minutes < 60) return `${minutes} Min.`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} Std.${rest ? ` ${rest} Min.` : ''}`;
+}
+
+/** Ergebniszeile eines Verlaufseintrags (ohne Zeitpunkt). */
+export function runResult(run) {
+  if (run?.status === 'failed') return run.error ? `Fehlgeschlagen: ${run.error}` : 'Fehlgeschlagen';
+  if (run?.status === 'skipped') return run.text || 'Übersprungen';
+  return run?.text || 'Erledigt';
+}

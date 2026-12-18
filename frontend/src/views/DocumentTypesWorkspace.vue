@@ -1,5 +1,5 @@
 <template>
-  <section class="document-types panel" :class="{ 'document-types--selected': requestedType || review }" aria-label="Dokumenttypen">
+  <section class="document-types panel" :class="{ 'document-types--selected': requestedType || review || unusedOpen }" aria-label="Dokumenttypen">
     <div ref="directoryRef" class="document-types__directory">
       <PmListHeader
         ref="listHeaderRef"
@@ -36,6 +36,26 @@
         <div v-if="reviewError" class="document-types__review-error" role="alert">
           Zuordnungen konnten nicht geladen werden.
           <button type="button" class="document-types__link" @click="loadReviewGroups">Erneut versuchen</button>
+        </div>
+        <div v-if="unusedTypes.length && !selecting" class="document-types__review-entry">
+          <button
+            ref="unusedTileRef"
+            type="button"
+            class="corr-inbox__row document-types__review-button"
+            :class="{ 'is-selected': unusedOpen }"
+            aria-label="Ungenutzte Dokumenttypen"
+            :aria-description="`${unusedTypes.length} Dokumenttypen ohne Dokumente`"
+            :aria-pressed="unusedOpen"
+            @click="openUnusedTypes"
+          >
+            <span class="corr-inbox__icon" aria-hidden="true"><v-icon size="20">mdi-alert-circle-outline</v-icon></span>
+            <span class="corr-inbox__text">
+              <span class="corr-inbox__title">Ungenutzte Dokumenttypen</span>
+              <span class="corr-inbox__subtitle">Dokumenttypen ohne Dokumente</span>
+            </span>
+            <span class="corr-inbox__count" aria-hidden="true">{{ unusedTypes.length }}</span>
+            <v-icon class="corr-inbox__chevron" size="18" aria-hidden="true">mdi-chevron-right</v-icon>
+          </button>
         </div>
         <div v-if="unassignedGroup && !selecting" class="document-types__review-entry">
           <button
@@ -143,7 +163,25 @@
     </div>
 
     <div class="document-types__profile">
-      <div v-if="review" :key="review.key" class="document-types__review-profile">
+      <div v-if="unusedOpen" key="unused-types" class="document-types__review-profile">
+        <UnusedDocumentTypes
+          ref="unusedRef"
+          :types="unusedTypes"
+          :area-label="documentTypeAreaLabel"
+          :is-protected="categoryStore.isProtectedCategory"
+          :delete-type="deleteUnusedType"
+          :busy="categoryStore.isCategoryMutationRunning"
+          @open="activateType"
+        >
+          <template #back>
+            <button ref="reviewBackRef" type="button" class="document-types__link document-types__back document-types__review-back" @click="backToDirectory">
+              <v-icon size="16" aria-hidden="true">mdi-arrow-left</v-icon>
+              Dokumenttypen
+            </button>
+          </template>
+        </UnusedDocumentTypes>
+      </div>
+      <div v-else-if="review" :key="`review-${review.key}`" class="document-types__review-profile">
         <DocumentTypeAssignment
           ref="reviewRef"
           :label="review.label"
@@ -166,7 +204,7 @@
           </template>
         </DocumentTypeAssignment>
       </div>
-      <div v-else class="document-types__profile-view" :aria-busy="isProfileSwitching">
+      <div v-else key="type-profile" class="document-types__profile-view" :aria-busy="isProfileSwitching">
         <div v-if="!selected && isProfileSwitching" class="document-types__status document-types__profile-loading" role="status" aria-label="Dokumenttyp wird geladen">
           <v-progress-circular indeterminate size="22" width="2" color="primary" />
         </div>
@@ -351,6 +389,7 @@ import BaseDialog from '../components/BaseDialog.vue';
 import CategoryDialogs from '../components/CategoryDialogs.vue';
 import CorrespondentDocumentGrid from '../components/CorrespondentDocumentGrid.vue';
 import DocumentTypeAssignment from '../components/DocumentTypeAssignment.vue';
+import UnusedDocumentTypes from '../components/UnusedDocumentTypes.vue';
 import DocumentTypeProperties from '../components/DocumentTypeProperties.vue';
 import DocumentTypeRetention from '../components/DocumentTypeRetention.vue';
 import ListActionToolbar from '../components/ListActionToolbar.vue';
@@ -410,6 +449,9 @@ const collapsedAreas = ref(new Set());
 const selecting = ref(false);
 const selection = ref(new Set());
 const review = ref(null);
+const unusedOpen = ref(false);
+const unusedTileRef = ref(null);
+const unusedRef = ref(null);
 const groups = ref([]);
 const reviewLoaded = ref(false);
 const reviewError = ref(false);
@@ -421,6 +463,9 @@ function usageCount(type) {
   const groupCount = reviewLoaded.value ? groupCounts.value.get(documentTypeGroupKey(type.name)) : undefined;
   return groupCount ?? type.usage_count ?? 0;
 }
+const unusedTypes = computed(() => categoryStore.sortedCategories.filter(type => (
+  (reviewLoaded.value || type.usage_count != null) && usageCount(type) === 0
+)));
 const missingTypes = computed(() => {
   const query = search.value.trim().toLocaleLowerCase('de-DE');
   return groups.value.filter(group => !group.unassigned && !categoryKeys.value.has(group.key)
@@ -536,6 +581,33 @@ function setListOption({ action, value }) {
   if (action === 'area') area.value = value;
 }
 
+async function openUnusedTypes() {
+  review.value = null;
+  emit('update:selectedId', null);
+  await nextTick();
+  unusedOpen.value = true;
+  await nextTick();
+  unusedRef.value?.focusTitle();
+}
+
+async function deleteUnusedType(id) {
+  const type = categoryStore.findById(id);
+  if (!type || usageCount(type) > 0 || categoryStore.isProtectedCategory(type)) {
+    throw new Error('Dieser Dokumenttyp kann nicht gelöscht werden.');
+  }
+  props.editor.cancelScheduled(id);
+  try {
+    await props.editor.waitForSave(id);
+    await categoryStore.deleteCategory(id, { reportError: false });
+    props.editor.forget(id);
+    onCategoryMutated({ action: 'deleted', id });
+  } catch (error) {
+    props.editor.schedule(id);
+    if (error?.status === 409) await Promise.all([categoryStore.fetchCategories(), loadReviewGroups()]);
+    throw error;
+  }
+}
+
 function documentCountLabel(count) {
   return `${count} ${count === 1 ? 'Dokument' : 'Dokumente'}`;
 }
@@ -555,11 +627,13 @@ function activateType(id) {
     else selection.value.add(id);
     return;
   }
+  unusedOpen.value = false;
   review.value = null;
   emit('update:selectedId', id);
 }
 
 async function openReview(group) {
+  unusedOpen.value = false;
   emit('update:selectedId', null);
   review.value = group;
   await nextTick();
@@ -570,7 +644,8 @@ async function openReview(group) {
 async function backToDirectory() {
   const key = review.value?.key ?? props.selectedId;
   revealTypeArea(props.selectedId);
-  const row = directoryRef.value?.querySelector(`[data-type-id="${CSS.escape(key)}"]`);
+  const row = unusedOpen.value ? unusedTileRef.value : key && directoryRef.value?.querySelector(`[data-type-id="${CSS.escape(key)}"]`);
+  unusedOpen.value = false;
   review.value = null;
   emit('update:selectedId', null);
   await nextTick();
@@ -714,7 +789,8 @@ async function applyProfileAction() {
   }
 }
 
-watch(() => props.selectedId, () => {
+watch(() => props.selectedId, id => {
+  if (id) unusedOpen.value = false;
   areaMenuOpen.value = false;
   areaFocusId = null;
   cancelRename();
@@ -861,6 +937,7 @@ onBeforeUnmount(() => {
 }
 .document-types__empty { flex: 1; min-height: 0; height: auto; }
 .document-types__review-entry { padding-block: 12px 6px; }
+.document-types__review-entry + .document-types__review-entry { padding-top: 0; }
 .document-types__review-button { width: 100%; text-align: start; }
 .document-types__legacy-entry + .document-types__legacy-entry { margin-top: 6px; }
 .document-types__review-error { padding: 8px 12px; color: var(--pm-muted); font-size: 0.83rem; }

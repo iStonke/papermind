@@ -22,7 +22,7 @@ services:
       # exportiert, wo der interne Docker-Hostname "backend" nicht auflösbar ist.
       API_PROXY_TARGET: http://backend:${BACKEND_PORT}
     ports:
-      - "${FRONTEND_PORT}:5173"
+      - "127.0.0.1:${FRONTEND_PORT}:5173"
     volumes:
       - ./frontend:/app
       # Linux-Abhängigkeiten bleiben vom macOS-node_modules-Verzeichnis

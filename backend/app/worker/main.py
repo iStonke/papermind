@@ -1910,7 +1910,7 @@ def _run_backup_scheduler() -> None:
     from sqlalchemy import select
 
     from app.models.backup_run import BackupRun
-    from app.services.backup import BackupService, is_backup_due
+    from app.services.backup import BackupBusy, BackupService, previous_scheduled_slot, should_retry_backup
 
     with SessionLocal() as db:
         try:
@@ -1919,15 +1919,19 @@ def _run_backup_scheduler() -> None:
             if not config.get("enabled"):
                 return
             service.maybe_alert_stale()
-            running = db.execute(select(BackupRun).where(BackupRun.status == "running").limit(1)).scalar_one_or_none()
-            if running is not None:
-                return
-            last_scheduled = db.execute(
-                select(BackupRun).where(BackupRun.kind == "scheduled").order_by(BackupRun.started_at.desc()).limit(1)
-            ).scalar_one_or_none()
-            last_at = last_scheduled.started_at if last_scheduled else None
-            if not is_backup_due(config, now=datetime.now().astimezone(), last_run_at=last_at):
-                return
+            with service._exclusive_operation():
+                service._reap_interrupted_runs()
+                now = datetime.now().astimezone()
+                runs = list(db.scalars(
+                    select(BackupRun).where(
+                        BackupRun.kind == "scheduled",
+                        BackupRun.started_at >= previous_scheduled_slot(config, now=now),
+                    ).order_by(BackupRun.started_at.desc()).limit(4)
+                ))
+                if runs and not should_retry_backup(runs, now):
+                    return
+        except BackupBusy:
+            return
         except Exception as exc:  # noqa: BLE001 - Scheduler darf den Worker nie abbrechen
             logger.warning("backup scheduler check failed: %s", exc)
             return
@@ -1973,12 +1977,13 @@ def _report_lane(function, *args, **kwargs) -> None:
     background_lanes.report(SessionLocal, function, *args, **kwargs)
 
 
-def _run_lane(key: str, function, *, next_due=lambda: None) -> None:
+def _run_lane(key: str, function, *, next_due=lambda: None, trigger: str = "schedule") -> None:
     """Geplanten Lauf ausführen und im Reiter „Hintergrund“ melden.
 
     ``function(begin)`` ruft ``begin()``, sobald feststeht, dass es etwas tut, und liefert
     Zählwerte – oder None, wenn eine Voraussetzung fehlt (z. B. Wissen ausgeschaltet).
-    ``next_due()`` liefert danach den nächsten Termin. Fehler werden gemeldet und
+    ``next_due()`` liefert danach den nächsten Termin; ``trigger`` („schedule“ oder
+    „manual“ für „Jetzt ausführen“) steht im Verlauf. Fehler werden gemeldet und
     geloggt, nie weitergereicht.
     """
     from app.services import background_lanes
@@ -1993,12 +1998,13 @@ def _run_lane(key: str, function, *, next_due=lambda: None) -> None:
         summary = function(begin)
     except Exception as exc:  # noqa: BLE001 - Wartung darf den Worker nie anhalten
         logger.exception("background lane failed key=%s err=%s", key, exc)
-        _report_lane(background_lanes.finish, key, status="failed", error=exc, next_due_at=_lane_next_due(next_due))
+        _report_lane(background_lanes.finish, key, status="failed", error=exc, next_due_at=_lane_next_due(next_due),
+                     trigger=trigger)
         return
     if not begun and summary is None:
         _report_lane(background_lanes.plan, key, state="off", next_due_at=None)
         return
-    _report_lane(background_lanes.finish, key, summary=summary, next_due_at=_lane_next_due(next_due))
+    _report_lane(background_lanes.finish, key, summary=summary, next_due_at=_lane_next_due(next_due), trigger=trigger)
 
 
 def _lane_next_due(next_due):
@@ -2067,7 +2073,8 @@ def _scheduled_next_due(key, app_settings):
 
 def _run_due_lanes(check: "_LaneCheck") -> None:
     for key in check.due:
-        _run_lane(key, LANE_FUNCTIONS[key], next_due=_scheduled_next_due(key, check.settings))
+        _run_lane(key, LANE_FUNCTIONS[key], next_due=_scheduled_next_due(key, check.settings),
+                  trigger="manual" if key in check.requested else "schedule")
 
 
 def _snapshot_event_lanes() -> None:
@@ -2099,20 +2106,23 @@ def _snapshot_event_lanes() -> None:
             background_lanes.snapshot(db, "wiki_backfill", state="off", summary={})
             return
         run = db.execute(sql("""
-            SELECT status, processed_documents, total_documents, updated_documents, failed_documents, finished_at
+            SELECT status, processed_documents, total_documents, updated_documents, failed_documents, finished_at,
+                   started_at, error_message
             FROM wiki_backfill_runs ORDER BY created_at DESC LIMIT 1
         """)).mappings().first()
         if run is None:
             background_lanes.snapshot(db, "wiki_backfill", state="idle", summary={})
             return
         state = {"running": "running", "queued": "waiting", "paused": "paused"}.get(run["status"], "idle")
-        background_lanes.snapshot(
-            db, "wiki_backfill", state=state,
-            summary={"status": run["status"], "processed": run["processed_documents"], "total": run["total_documents"],
-                     "updated": run["updated_documents"], "failed": run["failed_documents"]},
-            last_finished_at=run["finished_at"],
-            last_status={"done": "ok", "completed": "ok", "failed": "failed", "cancelled": "skipped"}.get(run["status"]),
-        )
+        summary = {"status": run["status"], "processed": run["processed_documents"], "total": run["total_documents"],
+                   "updated": run["updated_documents"], "failed": run["failed_documents"]}
+        status = {"done": "ok", "completed": "ok", "failed": "failed", "cancelled": "skipped"}.get(run["status"])
+        background_lanes.snapshot(db, "wiki_backfill", state=state, summary=summary,
+                                  last_finished_at=run["finished_at"], last_status=status)
+        if status and run["finished_at"]:
+            # Wissensaufbau startet man selbst; beendete Läufe einmal in den Verlauf.
+            background_lanes.record(db, "wiki_backfill", started_at=run["started_at"], finished_at=run["finished_at"],
+                                    status=status, summary=summary, error=run["error_message"], trigger="manual")
 
     _report_lane(documents)
     _report_lane(wiki)
@@ -2455,6 +2465,10 @@ def _dispatch_wiki_backfill(loop: "_MainLoopState") -> bool:
         raise
 
 
+def _summary_trigger(loop) -> str:
+    return "manual" if getattr(loop, "summary_forced", False) else "schedule"
+
+
 def _wiki_backfill_allowed(check: "_LaneCheck | None") -> bool:
     """„Nachts“ (Reiter „Hintergrund“): gestartete Wissensaufbau-Läufe warten aufs Nachtfenster."""
     if check is None or check.settings.background.wiki_backfill != "night":
@@ -2490,12 +2504,12 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
         try:
             future.result()
             logger.info("case summary refreshed file_id=%s", file_id)
-            _report_lane(background_lanes.tally, "case_summary", ok=True)
+            _report_lane(background_lanes.tally, "case_summary", ok=True, trigger=_summary_trigger(loop))
             # Rückstand (z. B. nach dem ersten Start) zügig abarbeiten – weiterhin einzeln.
             loop.last_case_summary_check_at = 0.0
         except Exception as exc:  # noqa: BLE001 - KI-Ausfall darf den Worker nicht stören
             logger.warning("case summary refresh failed file_id=%s err=%s", file_id, exc)
-            _report_lane(background_lanes.tally, "case_summary", ok=False, error=exc)
+            _report_lane(background_lanes.tally, "case_summary", ok=False, error=exc, trigger=_summary_trigger(loop))
             loop.summary_backoff[file_id] = time.monotonic() + CASE_SUMMARY_RETRY_SECONDS
         loop.summary_future = None
         loop.summary_file_id = None
@@ -2667,7 +2681,7 @@ def _main_loop_iteration(loop: _MainLoopState) -> None:
             _snapshot_event_lanes()
             from app.services import background_lanes
             # Sammeleintrag der Aufräumarbeiten: zeigt, dass die Wartungsschleife lebt.
-            _report_lane(background_lanes.finish, "maintenance", next_due_at=None)
+            _report_lane(background_lanes.finish, "maintenance", next_due_at=None, history=False)
 
         # Inbox-Ordner-Import (SMB-Scanordner): eingeworfene PDFs landen als
         # Posteingang-Einträge (Eigentümer = erster Admin, Ein-Benutzer-Betrieb).

@@ -33,6 +33,9 @@ services:
           memory: 256M
     expose:
       - "80"
+    environment:
+      UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-104857600}
+      UPLOAD_REQUEST_MAX_BYTES: ${UPLOAD_REQUEST_MAX_BYTES:-104857600}
     volumes:
       # Gehashte Assets deploymentübergreifend behalten. So funktionieren auch
       # bereits offene/gecachte Browser-Tabs nach einem Update weiter.
@@ -75,6 +78,11 @@ services:
     depends_on:
       frontend:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2016/healthz"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
     networks:
       - papermind_net
 
@@ -89,7 +97,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8040 --no-access-log"
+    command: sh -c "python -m app.cli.recover_backup_restore && alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8040 --no-access-log"
     restart: unless-stopped
     init: true
     logging: *default-logging

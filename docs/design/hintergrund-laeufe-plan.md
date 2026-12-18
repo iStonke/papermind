@@ -1,6 +1,6 @@
 # Hintergrundläufe sichtbar und steuerbar – Plan
 
-Stand: 18.12.2026 · Status: **Etappe 1 umgesetzt (8a605a2), Etappe 2 umgesetzt (18.12.2026)**, Etappe 3 offen
+Stand: 18.12.2026 · Status: **Etappe 1 umgesetzt (8a605a2), Etappe 2 umgesetzt (03604e1), Etappe 3 umgesetzt (18.12.2026)**
 Ziel: Ich sehe als Nutzer jederzeit, **was PaperMind im Hintergrund tut, wann es
 zuletzt lief, mit welchem Ergebnis und wann es wieder läuft** – und kann die
 schweren Läufe zeitlich steuern, ohne mich durch technische Schalter zu kämpfen.
@@ -242,6 +242,33 @@ Nachtfenster  [01:00] – [06:00]   Schwere KI- und OCR-Arbeit läuft bevorzugt 
 - „Verlauf anzeigen“ je Lauf (letzte 20).
 - Hinweis auf der Übersichtsseite bei wiederholtem Fehlschlag (an `maybe_alert_stale`
   des Backups anlehnen).
+
+**Umgesetzt (18.12.2026) – Abweichungen vom Plan:**
+- Migration `131_background_runs` (ohne RLS, Rechte für App und Worker). Je Lauf
+  bleiben die letzten 50 Einträge; aufgeräumt wird direkt beim Schreiben, keine
+  zeitliche Grenze nötig.
+- `background_lanes.finish` schreibt jeden Abschluss in den Verlauf, mit `trigger`
+  `schedule` oder `manual` (aus „Jetzt ausführen“). „Stand der Dinge“ (`tally`)
+  führt **eine Zeile je Runde** und aktualisiert sie, solange die Runde läuft.
+  Die Runde gilt nur als fehlgeschlagen, wenn gar kein Dossier gelang.
+- Der Herzschlag der Wartung schreibt keinen Verlauf (`history=False`), sonst entstünde
+  jede Minute ein Eintrag.
+- Den Wissensaufbau überträgt der Worker beim Abgleich aus `wiki_backfill_runs`.
+  Ein bereits eingetragenes Lauf-Ende wird übersprungen.
+- Die Datensicherung liest ihren Verlauf direkt aus `backup_runs`, ohne Kopie.
+- Endpunkte: `GET /api/system/background/{key}/runs` (letzte 20) und
+  `GET /api/system/background/warnings`. Beide sind wie der Reiter admin-only.
+- Die Ergebnistexte entstehen in einer gemeinsamen `run_text`-Funktion, damit
+  „Zuletzt …“ und der Verlauf gleich lauten.
+- Warnschwelle **3 Fehlschläge in Folge** (statt 2). Ein einzelner Ollama-Aussetzer
+  soll nicht gleich ein Banner erzeugen. Zusätzlich warnt die Übersicht, wenn die
+  Wartung länger als die Stillstandsgrenze schweigt. Das Banner steht über dem Board
+  und springt mit „Ansehen“ direkt in den Reiter „Hintergrund“.
+- Beim dritten Fehlschlag geht einmalig ein Alarm über den vorhandenen
+  Backup-Webhook (`BACKUP_ALERT_WEBHOOK_URL`, falls gesetzt). Der Versand läuft in
+  einem Daemon-Thread, damit der Worker nicht wartet.
+- Kein ⋯-Menü: Ein Textknopf „Verlauf“ neben „Jetzt ausführen“ klappt die Liste
+  unter dem Lauf auf. Es ist immer nur ein Verlauf offen.
 
 ## 8. Risiken und Gegenmaßnahmen
 

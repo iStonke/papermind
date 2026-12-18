@@ -1,9 +1,11 @@
 FROM python:3.12.15-slim-trixie@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client-17 \
+    && rm -rf /var/lib/apt/lists/*
 COPY backend/requirements.txt backend/requirements-dev.txt ./
 RUN python -m pip install --no-cache-dir --upgrade pip==26.2.1 \
     && python -m pip install --no-cache-dir -r requirements-dev.txt
 COPY backend/ ./
 COPY deploy/scan-button/papermind-live-preview.py /deploy/scan-button/papermind-live-preview.py
-CMD ["sh", "-c", "alembic upgrade head && python -m pytest -p no:cacheprovider tests -q"]
+CMD ["sh", "-c", "alembic upgrade head && python -m tests.backup_restore_smoke && python -m pytest -p no:cacheprovider tests -q"]

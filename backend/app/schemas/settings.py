@@ -147,7 +147,9 @@ class StartView(str, Enum):
     """Startseite nach dem Login."""
 
     dashboard = "dashboard"
+    case_files = "case-files"
     all = "all"
+    notes = "notes"
 
 
 class SearchScopeDefault(str, Enum):

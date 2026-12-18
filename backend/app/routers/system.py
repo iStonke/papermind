@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import require_admin
 from app.db import get_db
-from app.schemas.background import BackgroundOverview
+from app.schemas.background import BackgroundHistory, BackgroundOverview, BackgroundWarnings
 from app.schemas.common import ErrorResponse
 from app.schemas.system import (
     PowerActionRequest,
@@ -55,6 +55,29 @@ def get_background(db: Session = Depends(get_db, scope="function")) -> Backgroun
     from app.services.background_overview import overview
 
     return BackgroundOverview.model_validate(overview(db))
+
+
+@router.get(
+    "/background/warnings",
+    response_model=BackgroundWarnings,
+    summary="Hinweise für die Übersicht: wiederholt fehlgeschlagene Hintergrundläufe",
+)
+def get_background_warnings(db: Session = Depends(get_db, scope="function")) -> BackgroundWarnings:
+    from app.services.background_overview import warnings
+
+    return BackgroundWarnings.model_validate(warnings(db))
+
+
+@router.get(
+    "/background/{key}/runs",
+    response_model=BackgroundHistory,
+    summary="Verlauf eines Hintergrundlaufs (die letzten 20)",
+    responses={404: {"model": ErrorResponse}},
+)
+def get_background_history(key: str, db: Session = Depends(get_db, scope="function")) -> BackgroundHistory:
+    from app.services.background_overview import history
+
+    return BackgroundHistory.model_validate(history(db, key))
 
 
 @router.post(

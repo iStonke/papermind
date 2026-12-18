@@ -25,21 +25,29 @@ Generationen (GFS). Optional kann dort ein zweites SMB-Ziel aktiviert werden.
 Ein Lauf gilt erst als erfolgreich, wenn Upload und Prüfsumme auf allen
 aktivierten Zielen erfolgreich waren.
 
+Ein geplanter Lauf mit unveränderten Daten kann eine erneute Vollsicherung
+überspringen, wenn das letzte Archiv jünger als sieben Tage ist und auf allen
+konfigurierten Zielen geprüft werden kann. Die Einstellungen zeigen getrennt
+den letzten vollständigen Lauf, die letzte Archivprüfung und den Restore-Drill.
+Fehlgeschlagene Planläufe werden bis zu dreimal erneut versucht.
+
 Fehler und ein zu altes letztes Backup können über
 `BACKUP_ALERT_WEBHOOK_URL` an einen externen HTTP-Webhook gemeldet werden.
 
 ## Wiederherstellung
 
-Vor einer produktiven Wiederherstellung werden Manifest, Prüfsummen,
-Entschlüsselung, Storage-Referenzen und ein Restore in eine temporäre Datenbank
-geprüft. Danach erzeugt PaperMind ein zusätzliches Sicherheitsbackup. Scheitert
-das Einspielen oder die abschließende Metadatenprüfung, wird dieses automatisch
-zurückgespielt.
+Vor einer produktiven Wiederherstellung prüft PaperMind Manifest, Prüfsummen,
+Entschlüsselung, Dateireferenzen und den Dump in einer temporären Datenbank.
+Unter derselben Schreibsperre entstehen danach die lokale Rückfallsicherung und
+der neue Datenstand. Bei einem Fehler spielt PaperMind die Rückfallsicherung ein.
+Wird der Prozess unterbrochen, bleibt der Schreibzugriff gesperrt, bis der
+Backend-Start den Rückfall abgeschlossen und geprüft hat.
 
 ## Automatischer Restore-Drill
 
-Der Timer stellt am ersten Sonntag jedes Monats das neueste vollständige Backup
-in isolierten Docker-Ressourcen wieder her. Dabei werden Dokumente und Notizen
+Der Timer stellt am ersten Sonntag jedes Monats ein vollständiges Backup
+in isolierten Docker-Ressourcen wieder her. Bei erreichbarem Zweitziel bevorzugt
+der Drill dessen neuestes vollständiges Archiv. Dabei werden Dokumente und Notizen
 über die API gelesen, Notizrevisionen und Bausteinvorlagen geprüft sowie
 referenzierte Dokument- und Notizbilddateien geöffnet. Produktive Daten werden
 nur gelesen.

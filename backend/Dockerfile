@@ -52,15 +52,12 @@ ARG PIPER_EMOTIONAL_CONFIG_SHA256=92895b9e99f7cfc13f4a9879da615c3d6e0baa4d660e26
 ARG PIPER_ENGLISH_VOICE=en_US-ryan-high
 ARG PIPER_ENGLISH_VOICE_SHA256=b3990d7606e183ec8dbfba70a4607074f162de1a0c412e0180d1ff60bb154eca
 ARG PIPER_ENGLISH_CONFIG_SHA256=c6d3b98f08315cb4bebf0d49d50fc4ff491b503c64b940cd3d5ca28543b48011
-RUN install -d /opt/piper-voices \
-    && python -m piper.download_voices --download-dir /opt/piper-voices \
-        "${PIPER_VOICE}" "${PIPER_EMOTIONAL_VOICE}" "${PIPER_ENGLISH_VOICE}" \
-    && echo "${PIPER_VOICE_SHA256}  /opt/piper-voices/${PIPER_VOICE}.onnx" | sha256sum -c - \
-    && echo "${PIPER_CONFIG_SHA256}  /opt/piper-voices/${PIPER_VOICE}.onnx.json" | sha256sum -c - \
-    && echo "${PIPER_EMOTIONAL_VOICE_SHA256}  /opt/piper-voices/${PIPER_EMOTIONAL_VOICE}.onnx" | sha256sum -c - \
-    && echo "${PIPER_EMOTIONAL_CONFIG_SHA256}  /opt/piper-voices/${PIPER_EMOTIONAL_VOICE}.onnx.json" | sha256sum -c - \
-    && echo "${PIPER_ENGLISH_VOICE_SHA256}  /opt/piper-voices/${PIPER_ENGLISH_VOICE}.onnx" | sha256sum -c - \
-    && echo "${PIPER_ENGLISH_CONFIG_SHA256}  /opt/piper-voices/${PIPER_ENGLISH_VOICE}.onnx.json" | sha256sum -c -
+COPY scripts/install-piper-voices.sh /tmp/install-piper-voices.sh
+RUN --mount=type=cache,id=papermind-piper-voices,target=/tmp/papermind-piper-voices,sharing=locked \
+    sh /tmp/install-piper-voices.sh \
+        "${PIPER_VOICE}" "${PIPER_VOICE_SHA256}" "${PIPER_CONFIG_SHA256}" \
+        "${PIPER_EMOTIONAL_VOICE}" "${PIPER_EMOTIONAL_VOICE_SHA256}" "${PIPER_EMOTIONAL_CONFIG_SHA256}" \
+        "${PIPER_ENGLISH_VOICE}" "${PIPER_ENGLISH_VOICE_SHA256}" "${PIPER_ENGLISH_CONFIG_SHA256}"
 
 ENV TTS_MODEL_PATH=/opt/piper-voices/${PIPER_VOICE}.onnx
 ENV TTS_EMOTIONAL_MODEL_PATH=/opt/piper-voices/${PIPER_EMOTIONAL_VOICE}.onnx

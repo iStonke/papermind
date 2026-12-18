@@ -15,6 +15,15 @@ class SettingsValidationTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             AppSettingsPatch.model_validate({"ui": {"theme_mode": "blue"}})
 
+    def test_start_view_round_trips_supported_values(self) -> None:
+        for value in ("dashboard", "case-files", "all", "notes"):
+            with self.subTest(value=value):
+                patch = AppSettingsPatch.model_validate({"ui": {"start_view": value}})
+                persisted = patch.model_dump(exclude_unset=True, mode="json")
+                self.assertEqual(persisted, {"ui": {"start_view": value}})
+                settings = AppSettingsRead.model_validate(_merge_defaults(persisted))
+                self.assertEqual(settings.ui.start_view.value, value)
+
     def test_obsolete_ui_preferences_are_removed(self) -> None:
         payload = _merge_defaults({"ui": {"color_variant": "rose", "autoHideDetailsDrawer": True}})
         self.assertNotIn("color_variant", payload["ui"])

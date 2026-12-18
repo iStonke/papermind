@@ -59,7 +59,8 @@ def run_backup_now(db: Session = Depends(get_db, scope="function")) -> BackupRun
 @router.get("/archives", response_model=BackupArchiveListResponse, summary="Vorhandene Backups auflisten")
 def list_backup_archives(db: Session = Depends(get_db, scope="function")) -> BackupArchiveListResponse:
     try:
-        return BackupArchiveListResponse(items=BackupService(db).list_archives())
+        items, targets = BackupService(db).archive_inventory()
+        return BackupArchiveListResponse(items=items, targets=targets)
     except Exception as exc:  # noqa: BLE001 - NAS nicht erreichbar o.ä.
         raise HTTPException(status_code=502, detail=f"Backups konnten nicht gelesen werden: {exc}") from exc
 

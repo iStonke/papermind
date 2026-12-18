@@ -47,6 +47,16 @@ VALID_ACTIONS = {
     "import_release_apply",
     "import_release_status",
     "import_release_verify",
+    "dossier_release_inspect",
+    "dossier_release_prepare",
+    "dossier_release_apply",
+    "dossier_release_status",
+    "dossier_release_verify",
+    "start_view_release_inspect",
+    "start_view_release_prepare",
+    "start_view_release_apply",
+    "start_view_release_status",
+    "start_view_release_verify",
 }
 
 

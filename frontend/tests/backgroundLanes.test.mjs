@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
-  formatWhen, hourOptions, lastLine, nextLine, overviewLabel, stateLabel, stateTone
+  durationText, formatWhen, hourOptions, lastLine, nextLine, overviewLabel, runResult, stateLabel, stateTone
 } from '../src/utils/backgroundLanes.js';
 
 const now = new Date(2026, 11, 18, 14, 0);
@@ -72,4 +72,22 @@ test('Zeitpläne stehen nur noch im Reiter „Hintergrund“, alte Schalter sind
   const panel = await readFile(new URL('../src/components/BackgroundRunsPanel.vue', import.meta.url), 'utf8');
   assert.match(panel, /patchSettings\(getBaseUrl\(\), \{ background: \{ \[key\]: value \} \}\)/);
   assert.match(panel, /runBackgroundLane\(lane\.key\)/);
+});
+
+test('Verlaufseinträge: Dauer und Ergebnis in Alltagssprache', () => {
+  assert.equal(durationText('2026-12-18T01:00:00Z', '2026-12-18T01:00:20Z'), 'unter 1 Min.');
+  assert.equal(durationText('2026-12-18T01:00:00Z', '2026-12-18T01:43:00Z'), '43 Min.');
+  assert.equal(durationText('2026-12-18T01:00:00Z', '2026-12-18T02:12:00Z'), '1 Std. 12 Min.');
+  assert.equal(durationText(null, '2026-12-18T02:12:00Z'), '');
+  assert.equal(runResult({ status: 'failed', error: 'Ollama nicht erreichbar' }), 'Fehlgeschlagen: Ollama nicht erreichbar');
+  assert.equal(runResult({ status: 'ok', text: '14 Dossiers aktualisiert' }), '14 Dossiers aktualisiert');
+  assert.equal(runResult({ status: 'skipped' }), 'Übersprungen');
+});
+
+test('Übersicht zeigt Admins wiederholt fehlgeschlagene Hintergrundläufe mit Sprung in den Reiter', async () => {
+  const view = await readFile(new URL('../src/views/DashboardView.vue', import.meta.url), 'utf8');
+  assert.match(view, /if \(!auth\.isAdmin\) return;[\s\S]*getBackgroundWarnings\(\)/);
+  assert.match(view, /ui\.openSettings\('background'\)/);
+  const panel = await readFile(new URL('../src/components/BackgroundRunsPanel.vue', import.meta.url), 'utf8');
+  assert.match(panel, /v-if="lane\.has_history"[\s\S]*toggleHistory\(lane\.key\)/);
 });

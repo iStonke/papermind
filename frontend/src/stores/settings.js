@@ -10,6 +10,7 @@ import {
   SYSTEM_PROMPT_DEFAULT
 } from '../constants/promptDefaults.js';
 import {
+  START_VIEW_OPTIONS,
   normalizeDashboardLayout,
   normalizeNoteTextReplacements,
   normalizeSidebarPrimaryOrder,
@@ -17,7 +18,6 @@ import {
 } from '../utils/settingsApi.js';
 
 const THEME_MODE_VALUES = new Set(['light', 'dark', 'system']);
-const START_VIEW_VALUES = new Set(['dashboard', 'all']);
 const SEARCH_SCOPE_DEFAULT_VALUES = new Set(['current', 'all']);
 const NOTES_DEFAULT_VIEW_VALUES = new Set(['list', 'focus', 'remember']);
 const NOTES_SORT_ORDER_VALUES = new Set(['updated', 'created', 'opened', 'title']);
@@ -591,7 +591,7 @@ export const useSettingsStore = defineStore('settings', {
         ui: {
           related_documents: normalizeRelatedPreferences(payload?.ui?.related_documents),
           theme_mode: THEME_MODE_VALUES.has(rawThemeMode) ? rawThemeMode : defaults.ui.theme_mode,
-          start_view: START_VIEW_VALUES.has(rawStartView) ? rawStartView : defaults.ui.start_view,
+          start_view: START_VIEW_OPTIONS.some(({ value }) => value === rawStartView) ? rawStartView : defaults.ui.start_view,
           search_scope_default: SEARCH_SCOPE_DEFAULT_VALUES.has(rawSearchScopeDefault)
             ? rawSearchScopeDefault
             : defaults.ui.search_scope_default,

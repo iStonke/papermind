@@ -60,6 +60,9 @@ test('document type updates use the acknowledgement and ignore an older reload',
   let releaseList;
   globalThis.fetch = async (url, options) => {
     if (options.method === 'PATCH') return json({ id: 'a', name: 'Beleg', usage_count: null });
+    if (new URL(url, 'http://localhost').pathname === '/api/document-types/areas') {
+      return json({ items: [{ key: 'other', name: 'Sonstiges' }] });
+    }
     return new Promise(resolve => releaseList = () => resolve(json({ items: [{ id: 'a', name: 'Rechnung', usage_count: 4 }] })));
   };
   try {

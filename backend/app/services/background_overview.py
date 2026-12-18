@@ -62,6 +62,41 @@ def _with_failed(text, failed):
     return f"{text}, {failed} fehlgeschlagen" if failed else text
 
 
+def run_text(key, summary, status):
+    """Ergebnis eines Laufs in Alltagssprache – für „Zuletzt …“ und den Verlauf."""
+    summary = summary or {}
+    number = lambda name: int(summary.get(name) or 0)  # noqa: E731
+    counted = {
+        "import_prep": ("updated", "Datei vorbereitet", "Dateien vorbereitet"),
+        "case_summary": ("updated", "Dossier aktualisiert", "Dossiers aktualisiert"),
+        "wiki_backfill": ("processed", "Dokument ausgewertet", "Dokumente ausgewertet"),
+    }
+    if key in counted:
+        name, one, many = counted[key]
+        return _with_failed(_count(number(name), one, many), number("failed"))
+    if status != "ok":
+        return None
+    if key == "ocr_backfill":
+        queued = number("queued")
+        return _count(queued, "Dokument eingereiht", "Dokumente eingereiht") if queued else "nichts zu tun"
+    if key == "wiki_lint":
+        issues, fixed = number("issues"), number("fixed")
+        if not issues:
+            return "keine Auffälligkeiten"
+        return _count(issues, "Auffälligkeit", "Auffälligkeiten") + (
+            f", {_count(fixed, 'Fakt', 'Fakten')} als veraltet markiert" if fixed else "")
+    if key == "trash":
+        documents, notes = number("documents"), number("notes")
+        parts = [part for part in (documents and _count(documents, "Dokument", "Dokumente"),
+                                   notes and _count(notes, "Notiz", "Notizen")) if part]
+        return " und ".join(parts) + " endgültig gelöscht" if parts else "nichts abgelaufen"
+    return None
+
+
+def _row_text(key, row):
+    return run_text(key, row["last_summary"], row["last_status"]) if row and row["last_finished_at"] else None
+
+
 def _last(row, text=None):
     if row is None:
         return {}
@@ -79,18 +114,12 @@ def _documents(row, settings, now):
 
 
 def _import_prep(row, settings, now):
-    summary = row["last_summary"] if row else {}
-    text = _with_failed(_count(summary.get("updated"), "Datei vorbereitet", "Dateien vorbereitet"),
-                        summary.get("failed")) if row and row["last_finished_at"] else None
-    return {"schedule": "bei jedem Import", "last": _last(row, text), "next": {"text": "beim nächsten Import"}}
+    return {"schedule": "bei jedem Import", "last": _last(row, _row_text("import_prep", row)), "next": {"text": "beim nächsten Import"}}
 
 
 def _case_summary(row, settings, now):
-    summary = row["last_summary"] if row else {}
-    text = _with_failed(_count(summary.get("updated"), "Dossier aktualisiert", "Dossiers aktualisiert"),
-                        summary.get("failed")) if row and row["last_finished_at"] else None
     mode = settings.background.case_summary
-    result = {"last": _last(row, text), "can_run_now": bool(settings.ollama.enabled)}
+    result = {"last": _last(row, _row_text("case_summary", row)), "can_run_now": bool(settings.ollama.enabled)}
     if not settings.ollama.enabled:
         return {**result, "state": "off", "next": {"text": "lokale KI ist ausgeschaltet"}}
     if row and row["state"] == "running":
@@ -111,8 +140,7 @@ def _wiki_backfill(row, settings, now):
     if not settings.wiki.enabled:
         return {"state": "off", "last": _last(row), "next": {"text": "Wissen ist ausgeschaltet"}}
     processed, total = int(summary.get("processed") or 0), int(summary.get("total") or 0)
-    text = _with_failed(_count(processed, "Dokument ausgewertet", "Dokumente ausgewertet"),
-                        summary.get("failed")) if row and row["last_finished_at"] else None
+    text = _row_text("wiki_backfill", row)
     state = row["state"] if row else "idle"
     local = background_schedule.local_now()
     window = background_schedule.window_of(settings)
@@ -144,11 +172,7 @@ def _planned_next(key, row, settings):
 
 
 def _ocr_backfill(row, settings, now):
-    summary = row["last_summary"] if row else {}
-    queued = int(summary.get("queued") or 0)
-    text = (_count(queued, "Dokument eingereiht", "Dokumente eingereiht") if queued else "nichts zu tun") \
-        if row and row["last_status"] == "ok" else None
-    result = {"last": _last(row, text), "next": _planned_next("ocr_backfill", row, settings), "can_run_now": True}
+    result = {"last": _last(row, _row_text("ocr_backfill", row)), "next": _planned_next("ocr_backfill", row, settings), "can_run_now": True}
     if settings.background.ocr_backfill == "off":
         result["state"] = "off"
     return result
@@ -157,14 +181,7 @@ def _ocr_backfill(row, settings, now):
 def _wiki_lint(row, settings, now):
     if not settings.wiki.enabled:
         return {"state": "off", "last": _last(row), "next": {"text": "Wissen ist ausgeschaltet"}}
-    summary = row["last_summary"] if row else {}
-    issues, fixed = int(summary.get("issues") or 0), int(summary.get("fixed") or 0)
-    text = None
-    if row and row["last_status"] == "ok":
-        text = "keine Auffälligkeiten" if not issues else (
-            _count(issues, "Auffälligkeit", "Auffälligkeiten")
-            + (f", {_count(fixed, 'Fakt', 'Fakten')} als veraltet markiert" if fixed else ""))
-    result = {"last": _last(row, text), "next": _planned_next("wiki_lint", row, settings), "can_run_now": True}
+    result = {"last": _last(row, _row_text("wiki_lint", row)), "next": _planned_next("wiki_lint", row, settings), "can_run_now": True}
     if settings.background.wiki_lint == "off":
         result["state"] = "off"
     return result
@@ -175,14 +192,7 @@ def _trash(row, settings, now):
     if days <= 0:
         return {"state": "off", "schedule": "nie", "last": _last(row),
                 "next": {"text": "Papierkorb wird nie automatisch geleert"}}
-    summary = row["last_summary"] if row else {}
-    documents, notes = int(summary.get("documents") or 0), int(summary.get("notes") or 0)
-    text = None
-    if row and row["last_status"] == "ok":
-        parts = [part for part in (documents and _count(documents, "Dokument", "Dokumente"),
-                                   notes and _count(notes, "Notiz", "Notizen")) if part]
-        text = " und ".join(parts) + " endgültig gelöscht" if parts else "nichts abgelaufen"
-    return {"schedule": f"stündlich · nach {days} Tagen", "last": _last(row, text),
+    return {"schedule": f"stündlich · nach {days} Tagen", "last": _last(row, _row_text("trash", row)),
             "next": _planned_next("trash", row, settings), "can_run_now": True}
 
 
@@ -255,6 +265,7 @@ def overview(db, *, now=None):
             "key": key, "label": label, "description": description, "group": group,
             "state": state, "failures_in_row": row["failures_in_row"] if row else 0,
             "settings_category": category, "settings_label": category_label,
+            "has_history": key in HISTORY_LANES,
             **built,
         })
     window = background_schedule.window_of(settings)
@@ -276,3 +287,69 @@ def request_run(db, key):
     if missing:
         raise BadRequestError(missing)
     return background_lanes.request(db, key)
+
+
+# Läufe mit Verlauf: Dokumentverarbeitung zählt nur 24 Std., Aufräumarbeiten laufen ständig.
+HISTORY_LANES = ("import_prep", "backup", "case_summary", "wiki_backfill", "ocr_backfill", "wiki_lint", "trash")
+HISTORY_LIMIT = 20
+
+
+def label_of(key):
+    return next((label for lane_key, label, *_ in LANES if lane_key == key), key)
+
+
+def _backup_history(db, limit):
+    from sqlalchemy import text as sql
+
+    rows = db.execute(sql("""
+        SELECT started_at, finished_at, status, error, kind, size_bytes FROM backup_runs
+        WHERE status <> 'running' ORDER BY started_at DESC LIMIT :limit
+    """), {"limit": limit}).mappings().all()
+    result = []
+    for row in rows:
+        status = {"success": "ok", "skipped": "skipped"}.get(row["status"], "failed")
+        size = row["size_bytes"]
+        text = {"ok": "erfolgreich" + (f" · {size / 1024 ** 2:.0f} MB".replace(".", ",") if size else ""),
+                "skipped": "übersprungen – nichts geändert"}.get(status)
+        result.append({"started_at": row["started_at"], "finished_at": row["finished_at"] or row["started_at"],
+                       "status": status, "text": text,
+                       "error": background_lanes._error(row["error"]) if status == "failed" else None,
+                       "trigger": "schedule" if row["kind"] == "scheduled" else "manual"})
+    return result
+
+
+def history(db, key, *, limit=HISTORY_LIMIT):
+    """Die letzten Läufe eines Hintergrundlaufs, neueste zuerst."""
+    if key not in HISTORY_LANES:
+        raise NotFoundError("Für diesen Hintergrundlauf gibt es keinen Verlauf.")
+    if key == "backup":
+        runs = _backup_history(db, limit)
+    else:
+        runs = [{"started_at": row["started_at"], "finished_at": row["finished_at"], "status": row["status"],
+                 "text": run_text(key, row["summary"], row["status"]), "error": row["error"],
+                 "trigger": row["trigger"]}
+                for row in background_lanes.runs(db, key, limit=limit)]
+    return {"key": key, "label": label_of(key), "runs": runs}
+
+
+def warnings(db, *, now=None):
+    """Hinweise für die Übersicht: wiederholt fehlgeschlagene Läufe und ein stummer Worker."""
+    now = now or datetime.now(timezone.utc)
+    result = []
+    stored = background_lanes.rows(db)
+    for key, label, *_ in LANES:
+        row = stored.get(key)
+        if row is None:
+            continue
+        if key == "maintenance":
+            if row["last_finished_at"] and now - row["last_finished_at"] > MAINTENANCE_STALE_AFTER:
+                minutes = int((now - row["last_finished_at"]).total_seconds() // 60)
+                result.append({"key": key, "label": "Hintergrunddienst",
+                               "text": f"meldet sich seit {minutes} Min. nicht – Hintergrundläufe stehen still.",
+                               "error": None})
+            continue
+        failures = int(row["failures_in_row"] or 0)
+        if failures >= background_lanes.WARN_AFTER_FAILURES:
+            result.append({"key": key, "label": label, "text": f"ist {failures}-mal in Folge fehlgeschlagen.",
+                           "error": row["last_error"]})
+    return {"warnings": result}

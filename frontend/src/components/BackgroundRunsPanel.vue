@@ -117,7 +117,7 @@
               <span v-if="nextLine(lane, now)">{{ nextLine(lane, now) }}</span>
             </div>
             <div
-              v-if="lane.schedule_options?.length || lane.can_run_now || lane.state === 'requested'"
+              v-if="lane.schedule_options?.length || lane.can_run_now || lane.state === 'requested' || lane.has_history"
               class="lane-row__controls"
             >
               <v-select
@@ -147,6 +147,44 @@
                 <v-icon size="16" start>mdi-play</v-icon>
                 {{ lane.state === 'requested' ? 'Angefordert' : 'Jetzt ausführen' }}
               </v-btn>
+              <v-btn
+                v-if="lane.has_history"
+                class="lane-row__history-toggle"
+                variant="text"
+                size="small"
+                :aria-expanded="String(openHistory === lane.key)"
+                :aria-controls="`lane-history-${lane.key}`"
+                @click="toggleHistory(lane.key)"
+              >
+                Verlauf
+                <v-icon size="16" end>{{ openHistory === lane.key ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+              </v-btn>
+            </div>
+            <div
+              v-if="openHistory === lane.key"
+              :id="`lane-history-${lane.key}`"
+              class="lane-history"
+              :data-history="lane.key"
+            >
+              <div v-if="historyLoading && !history.length" class="lane-history__empty">Verlauf wird geladen …</div>
+              <div v-else-if="historyError" class="lane-history__empty lane-row__error">{{ historyError }}</div>
+              <div v-else-if="!history.length" class="lane-history__empty">Noch keine Läufe aufgezeichnet.</div>
+              <ol v-else class="lane-history__list">
+                <li
+                  v-for="(run, index) in history"
+                  :key="`${run.finished_at}-${index}`"
+                  class="lane-history__item"
+                  :class="`lane-history__item--${run.status}`"
+                >
+                  <span class="lane-history__dot" aria-hidden="true" />
+                  <span class="lane-history__when">{{ formatWhen(run.finished_at, now) }}</span>
+                  <span class="lane-history__result">{{ runResult(run) }}</span>
+                  <span class="lane-history__meta">
+                    {{ [durationText(run.started_at, run.finished_at), run.trigger === 'manual' ? 'von Hand' : '']
+                      .filter(Boolean).join(' · ') }}
+                  </span>
+                </li>
+              </ol>
             </div>
           </div>
           <v-btn
@@ -180,10 +218,10 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import SettingsInfoCard from './SettingsInfoCard.vue';
 import { getBaseUrl } from '../api/client';
 import { runBackupNow } from '../api/backup';
-import { getBackgroundOverview, runBackgroundLane } from '../api/system';
+import { getBackgroundHistory, getBackgroundOverview, runBackgroundLane } from '../api/system';
 import { useSettingsStore } from '../stores/settings';
 import {
-  formatWhen, hourOptions, lastLine, nextLine, overviewLabel, stateLabel, stateTone as tone
+  durationText, formatWhen, hourOptions, lastLine, nextLine, overviewLabel, runResult, stateLabel, stateTone as tone
 } from '../utils/backgroundLanes';
 
 const props = defineProps({
@@ -203,6 +241,10 @@ const actionError = ref('');
 const saving = reactive({});
 const running = reactive({});
 const hourItems = hourOptions();
+const openHistory = ref('');
+const history = ref([]);
+const historyLoading = ref(false);
+const historyError = ref('');
 const generatedAt = ref('');
 const loading = ref(false);
 const error = ref('');
@@ -239,6 +281,32 @@ async function saveSetting(key, value) {
   }
 }
 
+// Verlauf eines Laufs aufklappen; beim Pollen wird er mit aktualisiert.
+async function loadHistory(key) {
+  historyLoading.value = true;
+  try {
+    const data = await getBackgroundHistory(key);
+    if (openHistory.value !== key) return;
+    history.value = Array.isArray(data?.runs) ? data.runs : [];
+    historyError.value = '';
+  } catch (err) {
+    if (openHistory.value === key) historyError.value = err?.message || 'Verlauf konnte nicht geladen werden.';
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+function toggleHistory(key) {
+  if (openHistory.value === key) {
+    openHistory.value = '';
+    return;
+  }
+  openHistory.value = key;
+  history.value = [];
+  historyError.value = '';
+  loadHistory(key);
+}
+
 async function runNow(lane) {
   if (running[lane.key]) return;
   running[lane.key] = true;
@@ -264,6 +332,7 @@ async function refresh({ force = false } = {}) {
   try {
     applyOverview(await getBackgroundOverview());
     error.value = '';
+    if (openHistory.value) loadHistory(openHistory.value);
   } catch (err) {
     error.value = err?.message || 'Hintergrundläufe konnten nicht geladen werden.';
   } finally {
@@ -391,6 +460,79 @@ onBeforeUnmount(stopPolling);
   min-height: 34px;
   padding-top: 4px;
   padding-bottom: 4px;
+}
+
+.lane-row__history-toggle {
+  text-transform: none;
+  letter-spacing: 0;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+
+.lane-history {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(var(--v-theme-on-surface), 0.035);
+}
+
+.lane-history__empty {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.lane-history__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.lane-history__item {
+  display: grid;
+  grid-template-columns: 9px 112px minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 8px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.lane-history__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  align-self: center;
+  background: #3fae6a;
+}
+
+.lane-history__item--failed .lane-history__dot {
+  background: rgb(var(--v-theme-error));
+}
+
+.lane-history__item--skipped .lane-history__dot {
+  background: rgba(var(--v-theme-on-surface), 0.35);
+}
+
+.lane-history__when {
+  opacity: 0.72;
+  white-space: nowrap;
+}
+
+.lane-history__result {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.lane-history__item--failed .lane-history__result {
+  color: rgb(var(--v-theme-error));
+}
+
+.lane-history__meta {
+  opacity: 0.6;
+  white-space: nowrap;
 }
 
 .lane-row__run {
