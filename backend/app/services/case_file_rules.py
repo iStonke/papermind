@@ -157,8 +157,12 @@ def attach_statistics(db: Session, owner_id: UUID, rows: list[dict], *, previews
         row["document_count"] = int(stat.get("document_count") or 0)
         row["automatic_count"] = int(stat.get("automatic_count") or 0)
         row["participant_count"] = int(people.get(row["id"]) or 0)
-        row["period_start"] = row["starts_on"] or _least(stat.get("first_date"), row.pop("event_first", None))
-        row["period_end"] = row["ends_on"] or _greatest(stat.get("last_date"), row.pop("event_last", None))
+        # Der Zeitraum ergibt sich nur noch aus Dokumenten und Ereignissen. Die alten
+        # Spalten starts_on/ends_on bleiben bis zu ihrer Entfernung unbeachtet stehen.
+        row["period_start"] = _least(stat.get("first_date"), row.pop("event_first", None))
+        row["period_end"] = _greatest(stat.get("last_date"), row.pop("event_last", None))
+        row.pop("starts_on", None)
+        row.pop("ends_on", None)
         if previews:
             row["previews"] = newest.get(row["id"], [])
     return rows
@@ -181,17 +185,19 @@ def member_ids(db: Session, owner_id: UUID, file_row: dict) -> list[UUID]:
 
 
 
-def preview(db: Session, owner_id: UUID, file_id: UUID, rules_json, *, limit: int):
+def preview(db: Session, owner_id: UUID, file_id: UUID | None, rules_json, *, limit: int):
     """Live rule preview: matches outside exclusions, plus excluded/manual counts."""
     matches = rule_matches(owner_id, file_id, rules_json, honour_exclusions=False)
     if matches is None:
         return None
     m = matches.subquery()
-    excluded = select(exclusions.c.document_id).where(
-        exclusions.c.owner_id == owner_id, exclusions.c.file_id == file_id,
-        exclusions.c.document_id == m.c.document_id).exists()
-    manual = select(links.c.id).where(
-        links.c.owner_id == owner_id, links.c.file_id == file_id, links.c.document_id == m.c.document_id).exists()
+    excluded = manual = false()
+    if file_id is not None:
+        excluded = select(exclusions.c.document_id).where(
+            exclusions.c.owner_id == owner_id, exclusions.c.file_id == file_id,
+            exclusions.c.document_id == m.c.document_id).exists()
+        manual = select(links.c.id).where(
+            links.c.owner_id == owner_id, links.c.file_id == file_id, links.c.document_id == m.c.document_id).exists()
     totals = db.execute(select(
         func.count().filter(not_(excluded)).label("total"),
         func.count().filter(excluded).label("excluded"),

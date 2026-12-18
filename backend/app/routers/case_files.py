@@ -13,6 +13,7 @@ from app.core.deps import get_current_user
 from app.db import get_db
 from app.core.errors import BadRequestError
 from app.services import smart_folder_adoption
+from app.services.case_file_discovery import discover
 from app.services.case_file_rules import (
     attach_statistics, member_documents, member_ids, normalize_rules, origin, preview,
 )
@@ -33,7 +34,7 @@ EXCLUSIONS = """
     WHERE x.file_id=:id AND x.owner_id=:owner
     ORDER BY x.created_at DESC, x.document_id
 """
-View = Literal["overview", "timeline", "docs", "people", "notes"]
+View = Literal["overview", "timeline", "docs", "people", "notes", "last"]
 
 router = APIRouter(prefix="/api/case-files", tags=["Dossiers"])
 
@@ -48,8 +49,6 @@ class FileInput(Input):
     category: str = "general"
     icon: str | None = None
     color: str | None = Field(default=None, pattern=r"^#[a-fA-F0-9]{6}$")
-    starts_on: date | None = None
-    ends_on: date | None = None
     # None keeps the stored value, so older clients do not reset automation.
     rules_enabled: bool | None = None
     rules_json: dict | None = None
@@ -147,19 +146,17 @@ class Files:
         values["color"] = data.color or color
         if values["icon"] not in {entry[1] for entry in CATEGORIES.values()}:
             raise HTTPException(422, "Ungültiges Symbol.")
-        if data.starts_on and data.ends_on and data.starts_on > data.ends_on:
-            raise HTTPException(422, "Das Ende liegt vor dem Beginn.")
         if file_id is None:
             file_id = uuid4()
             self.query("""INSERT INTO case_files
-                (id,owner_id,title,description,category,icon,color,starts_on,ends_on,
+                (id,owner_id,title,description,category,icon,color,
                  rules_enabled,rules_json,default_view)
-                VALUES (:id,:owner,:title,:description,:category,:icon,:color,:starts_on,:ends_on,
+                VALUES (:id,:owner,:title,:description,:category,:icon,:color,
                         :rules_enabled,CAST(:rules_json AS jsonb),:default_view)
             """, id=file_id, **values)
         else:
             self.one("""UPDATE case_files SET title=:title, description=:description, category=:category,
-                icon=:icon, color=:color, starts_on=:starts_on, ends_on=:ends_on,
+                icon=:icon, color=:color,
                 rules_enabled=:rules_enabled, rules_json=CAST(:rules_json AS jsonb),
                 default_view=:default_view, updated_at=now() WHERE owner_id=:owner AND id=:id RETURNING id
             """, id=file_id, **values)
@@ -184,6 +181,16 @@ def overview(files: Files = Depends()):
 @router.post("", status_code=201)
 def create(body: FileInput, files: Files = Depends()):
     return files.save(body)
+
+
+@router.get("/suggestions")
+def suggest_dossiers(files: Files = Depends()):
+    return {"items": discover(files.db, files.owner)}
+
+
+@router.post("/rules/preview")
+def preview_draft_rules(body: RulePreviewInput, files: Files = Depends()):
+    return _rules_preview(body, files, None)
 
 
 @router.post("/order", status_code=204)
@@ -410,6 +417,10 @@ def edit_event(file_id: UUID, event_id: UUID, body: EventInput, files: Files = D
 def preview_rules(file_id: UUID, body: RulePreviewInput, files: Files = Depends()):
     """Live preview of rule matches; exclusions and manual links are reported separately."""
     files.one("SELECT id FROM case_files WHERE id=:id AND owner_id=:owner", id=file_id)
+    return _rules_preview(body, files, file_id)
+
+
+def _rules_preview(body: RulePreviewInput, files: Files, file_id: UUID | None):
     try:
         rules = normalize_rules(body.rules_json)
     except BadRequestError as exc:

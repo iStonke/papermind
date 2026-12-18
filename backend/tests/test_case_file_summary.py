@@ -116,6 +116,15 @@ class SettledTest(unittest.TestCase):
             result = summary.resolve(summary.Answer.model_validate(item), summary.build_entries(documents, events, []))
             self.assertEqual(len(result["open_items"]), expected)
 
+    def test_negated_partial_and_ambiguous_payments_leave_items_open(self):
+        documents = [doc(date(2025, 3, 1), id="doc-1", amount=Decimal("212.50"), currency="EUR")]
+        answer = summary.Answer(summary="Stand.", open_items=[summary.OpenItem(text="Rechnung bezahlen", refs=["D1"])])
+        for event_title in ("212,50 € noch nicht bezahlt", "212,50 € teilweise bezahlt", "212,50 € bezahlt?"):
+            events = [dict(id="e1", title=event_title, occurred_on=date(2025, 3, 5), body="")]
+            self.assertEqual(len(summary.resolve(answer, summary.build_entries(documents, events, []))["open_items"]), 1)
+        documents.append(doc(date(2025, 3, 2), id="doc-2", amount=Decimal("212.50"), currency="EUR"))
+        events = [dict(id="e1", title="212,50 € bezahlt", occurred_on=date(2025, 3, 5), body="")]
+        self.assertEqual(len(summary.resolve(answer, summary.build_entries(documents, events, []))["open_items"]), 1)
 
 class LeadSentenceTest(unittest.TestCase):
     def test_first_sentence_skips_dates_ordinals_and_abbreviations(self):
@@ -135,7 +144,7 @@ class ResolveTest(unittest.TestCase):
             "summary": "Es gab zwei Verwarnungen (D1, D2) und einen Widerspruch E1.",
             "open_items": [{"text": "Zahlung offen (D2)", "refs": ["D2", "d1", "D99", "E1", "Dokument D2"]},
                            {"text": "Zahlung offen", "refs": []},
-                           {"text": "Gleiche Belege", "refs": ["D1", "D2"]},
+                           {"text": "Zahlung offen", "refs": ["D1", "D2"]},
                            {"text": "Frist: Verwarnungsgeld D1", "refs": []},
                            {"text": "Zweiter", "refs": []}, {"text": "Dritter fällt weg", "refs": []}],
         }), entries)

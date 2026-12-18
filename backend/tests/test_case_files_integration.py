@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete
 
 from app.db.session import SessionLocal
+from app.models.correspondent import Correspondent
 from app.models.document import Document
 from app.models.user import User
 from app.routers import case_files as api
@@ -28,6 +29,45 @@ class CaseFileIntegrationTest(unittest.TestCase):
         self.db.execute(delete(User).where(User.id.in_(self.ids)))
         self.db.commit()
         self.db.close()
+
+    def test_discovery_previews_and_creates_only_after_confirmation(self):
+        a, b = [api.Files(self.db, user) for user in self.users]
+        utility = Correspondent(owner_id=a.owner, name="Stadtwerke GmbH", short_name="Stadtwerke")
+        self.db.add(utility)
+        self.db.flush()
+        for index, kind in enumerate(["Rechnung", "Vertrag", "Mitteilung", "Rechnung", "Rechnung"]):
+            self.db.add(Document(owner_id=a.owner, original_filename=f"Versorgung {index}.pdf",
+                                 document_type=kind, correspondent_id=utility.id))
+        for index in range(6):
+            self.db.add(Document(owner_id=a.owner, original_filename=f"Kauf {index}.pdf", document_type="Rechnung"))
+            self.db.add(Document(owner_id=b.owner, original_filename=f"Fremd {index}.pdf", document_type="Rechnung"))
+        self.db.add(Document(owner_id=a.owner, original_filename="Papierkorb.pdf", document_type="Rechnung",
+                             correspondent_id=utility.id, is_deleted=True))
+        self.db.commit()
+
+        proposals = api.suggest_dossiers(a)["items"]
+        self.assertLessEqual(len(proposals), 4)
+        self.assertEqual(api.overview(a)["items"], [])
+        utility_proposal = next(item for item in proposals if item["title"] == "Unterlagen zu Stadtwerke")
+        self.assertEqual(utility_proposal["document_count"], 5)
+        self.assertIn("3 verschiedene Dokumenttypen", utility_proposal["reason"])
+        self.assertEqual(len(utility_proposal["examples"]), 3)
+        invoices = next(item for item in proposals if item["title"] == "Rechnung")
+        self.assertEqual(invoices["document_count"], 9)
+        self.assertEqual(api.suggest_dossiers(b)["items"][0]["document_count"], 6)
+
+        draft_rules = utility_proposal["rules_json"]
+        body = api.RulePreviewInput(rules_json=draft_rules)
+        self.assertEqual(api.preview_draft_rules(body, a)["total"], 5)
+        self.assertEqual(api.preview_draft_rules(body, b)["total"], 0)
+        file = api.create(api.FileInput(title="Energieversorgung", rules_enabled=True, rules_json=draft_rules), a)
+        self.assertEqual(file["document_count"], 5)
+        self.assertNotIn(utility_proposal["title"], [item["title"] for item in api.suggest_dossiers(a)["items"]])
+
+        self.db.add(Document(owner_id=a.owner, original_filename="Neue Abrechnung.pdf",
+                             document_type="Rechnung", correspondent_id=utility.id))
+        self.db.commit()
+        self.assertEqual(api.detail(file["id"], a)["document_count"], 6)
 
     def test_scope_and_non_destructive_delete(self):
         a, b = [api.Files(self.db, user) for user in self.users]
@@ -100,6 +140,15 @@ class CaseFileIntegrationTest(unittest.TestCase):
         self.assertEqual(info["rules_json"]["group"]["rules"][0]["value"], "strom")
         self.assertEqual((info["document_count"], info["automatic_count"]), (3, 1))
         self.assertEqual((info["period_start"], info["period_end"]), (date(2023, 1, 1), date(2025, 3, 1)))
+        # Old manual start/end values no longer override the derived period.
+        a.one("""UPDATE case_files SET starts_on='2020-01-01', ends_on='2030-01-01'
+                 WHERE owner_id=:owner AND id=:id RETURNING id""", id=file_id)
+        a.db.commit()
+        info = api.detail(file_id, a)
+        self.assertEqual((info["period_start"], info["period_end"]), (date(2023, 1, 1), date(2025, 3, 1)))
+        self.assertNotIn("starts_on", info)
+        with self.assertRaises(ValidationError):
+            api.FileInput(title="Strom", starts_on=date(2024, 1, 1))
 
         info = api.detail(file_id, a)
         origins = {row["document_id"]: row["origin"] for row in info["links"] if row["document_id"]}
@@ -142,6 +191,9 @@ class CaseFileIntegrationTest(unittest.TestCase):
         # Switching rules off keeps them stored and leaves only manual links.
         info = api.replace(file_id, api.FileInput(title="Strom", rules_enabled=False, default_view="docs"), a)
         self.assertEqual((info["document_count"], info["default_view"]), (2, "docs"))
+        # "Zuletzt" is stored as-is; the browser resolves the remembered tab.
+        info = api.replace(file_id, api.FileInput(title="Strom", default_view="last"), a)
+        self.assertEqual(info["default_view"], "last")
         self.assertIsNotNone(info["rules_json"])
         with self.assertRaises(HTTPException):
             api.create(api.FileInput(title="Leer", rules_enabled=True), a)

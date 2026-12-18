@@ -15,17 +15,29 @@
           <small>{{ categoryNames.get(file.category) }}</small>
           <div class="hero-title">
             <h1 :title="file.title">{{ file.title }}</h1>
-            <v-btn :icon="file.is_favorite ? 'mdi-star' : 'mdi-star-outline'" variant="text" size="small" density="comfortable"
-              class="hero-star" :class="{ favorite: file.is_favorite }" :aria-pressed="!!file.is_favorite"
-              :aria-label="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'"
-              :title="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'" @click="toggleFavorite" />
           </div>
-          <small>{{ period(file) }}</small>
+          <!-- Die Beschreibung steht an Stelle des Zeitraums; ohne Beschreibung bleibt der Zeitraum. -->
+          <div v-if="file.description" class="hero-description">
+            <p :id="'case-description-' + fileId" ref="descriptionEl" :class="{ clamped: !descriptionOpen }">{{ file.description }}</p>
+            <button v-if="descriptionLong" type="button" class="hero-more" :aria-expanded="descriptionOpen"
+              :aria-controls="'case-description-' + fileId" @click="descriptionOpen = !descriptionOpen">
+              {{ descriptionOpen ? 'Weniger' : 'Mehr' }}
+            </button>
+          </div>
+          <small v-else>{{ period(file) }}</small>
         </div>
-        <v-btn v-if="categoryNames.size" class="hero-edit" variant="flat" size="small" prepend-icon="mdi-pencil-outline"
-          aria-label="Dossier bearbeiten" title="Dossier bearbeiten" :disabled="saving" @click="emit('edit', file)">
-          <span class="hero-edit-label">Bearbeiten</span>
-        </v-btn>
+        <div class="hero-actions">
+          <v-btn variant="flat" size="small" class="hero-action hero-star" :class="{ favorite: file.is_favorite }"
+            :aria-pressed="!!file.is_favorite"
+            :aria-label="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'"
+            :title="file.is_favorite ? 'Aus Favoriten entfernen' : 'Als Favorit markieren'" @click="toggleFavorite">
+            <v-icon :icon="file.is_favorite ? 'mdi-star' : 'mdi-star-outline'" size="18" />
+          </v-btn>
+          <v-btn v-if="categoryNames.size" class="hero-action hero-edit" variant="flat" size="small"
+            aria-label="Dossier bearbeiten" title="Dossier bearbeiten" :disabled="saving" @click="emit('edit', file)">
+            <v-icon icon="mdi-pencil-outline" size="18" />
+          </v-btn>
+        </div>
       </header>
       <!-- Die Tab-Zeile trägt zugleich Filter und Aktionen des aktiven Tabs. -->
       <div class="tabbar">
@@ -76,7 +88,6 @@
       <div :key="active" class="scroll">
         <section v-if="showStart" class="welcome">
           <h2>{{ startPage.title }}</h2>
-          <p v-if="active === 'overview' && file.description" class="description">{{ file.description }}</p>
           <div class="starters" :style="{ '--columns': startPage.actions.length }">
             <button v-for="item in startPage.actions" :key="item.title" @click="item.run()">
               <span class="art"><v-icon :icon="item.icon" size="32" /></span>
@@ -88,7 +99,6 @@
         </section>
         <div v-else-if="active === 'overview'" class="overview">
           <div class="main">
-            <p v-if="file.description" class="description">{{ file.description }}</p>
             <CaseFileStatus :file-id="fileId" :documents="documents" :revision="revision" @open="inspect" />
             <template v-if="gallery.length">
               <div class="bar">
@@ -466,7 +476,9 @@ function excludeRow(row) {
 }
 async function toggleFavorite() {
   const value = !file.value.is_favorite;
-  file.value = { ...file.value, is_favorite: value };
+  // Nur das Feld ändern, nicht das Objekt ersetzen: sonst laden Vorschläge
+  // u. a., die auf das Dossier-Objekt hören, sichtbar neu.
+  file.value.is_favorite = value;
   emit('favorite', { id: file.value.id, value });
 }
 function initials(title) {
@@ -526,10 +538,45 @@ const tabs = computed(() => [
   { key: 'notes', title: 'Notizen', kind: 'note', count: notes.value.length, icon: 'mdi-note-outline',
     action: 'Notiz zuordnen' },
 ]);
+// Der zuletzt gezeigte Tab wird je Dossier im Browser gemerkt; die
+// Standardansicht „Zuletzt“ (default_view 'last') öffnet ihn wieder.
+const LAST_TAB_KEY = 'pm.caseFiles.lastTab';
+function readLastTabs() {
+  try { return JSON.parse(localStorage.getItem(LAST_TAB_KEY) || '{}') || {}; } catch { return {}; }
+}
+const lastTab = readLastTabs()[props.fileId] || null;
 // Ohne ausdrücklichen Tab öffnet das Dossier in seiner Standardansicht.
-const current = computed(() => tabs.value.find(tab => tab.key === (route.query.tab || file.value?.default_view))
-  || tabs.value[0]);
+const current = computed(() => {
+  const preferred = file.value?.default_view === 'last' ? lastTab : file.value?.default_view;
+  return tabs.value.find(tab => tab.key === (route.query.tab || preferred)) || tabs.value[0];
+});
 const active = computed(() => current.value.key);
+// Die Beschreibung steht im Kopf, gekürzt auf zwei Zeilen; „Mehr“ nur bei Überlänge.
+const descriptionEl = ref(null);
+const descriptionOpen = ref(false);
+const descriptionLong = ref(false);
+let descriptionObserver;
+function measureDescription() {
+  const el = descriptionEl.value;
+  if (!el || descriptionOpen.value) return;
+  descriptionLong.value = el.scrollHeight > el.clientHeight + 1;
+}
+watch(descriptionEl, el => {
+  descriptionObserver?.disconnect();
+  if (!el) { descriptionLong.value = false; return; }
+  descriptionObserver ??= new ResizeObserver(measureDescription);
+  descriptionObserver.observe(el);
+  measureDescription();
+});
+watch(() => file.value?.description, async () => { await nextTick(); measureDescription(); });
+onBeforeUnmount(() => descriptionObserver?.disconnect());
+watch(() => file.value && active.value, key => {
+  if (!key) return;
+  const stored = readLastTabs();
+  if (stored[props.fileId] === key) return;
+  stored[props.fileId] = key;
+  try { localStorage.setItem(LAST_TAB_KEY, JSON.stringify(stored)); } catch { /* privater Modus */ }
+});
 const startPage = computed(() => {
   // Mit aktiven Regeln ohne Treffer zeigt die Dokumentseite, wie es weitergeht.
   if (active.value === 'docs' && file.value?.rules_enabled) {
@@ -827,6 +874,19 @@ async function submit() {
 .head { justify-content: space-between; padding: 10px 16px 0; }
 .hero { gap: 18px; }
 .hero-text { flex: 1; min-width: 0; }
+/* Beschreibung als Unterzeile unter dem Titel, schlicht ohne Box. */
+.hero-description { max-width: 72ch; }
+.hero-description p {
+  margin: 0; font-size: .9rem; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  color: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 78%, transparent);
+}
+.hero-description p.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.hero-more {
+  margin-top: 2px; padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: .85rem; font-weight: 600; color: color-mix(in srgb, var(--accent) 75%, rgb(var(--v-theme-on-surface)));
+}
+.hero-more:hover { text-decoration: underline; }
 .symbol, .marker { display: grid; place-items: center; color: var(--ink); background: var(--wash); flex: none; }
 .symbol { width: 62px; height: 62px; border-radius: 18px; }
 h1 { font-size: clamp(1.2rem, 3cqw, 1.65rem); line-height: 1.3; font-weight: 650; margin: 3px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -942,8 +1002,7 @@ nav span { font-size: .76rem; margin-left: 4px; }
 .facts-related button:is(:hover, :focus-visible) { background: var(--wash); }
 .overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(235px, 1fr); gap: 32px; }
 aside { border-left: 1px solid var(--line); padding-left: 24px; min-width: 0; }
-.description, .body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
-.description { font-size: .95rem; margin-bottom: 20px; }
+.body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .bar { margin-bottom: 14px; flex-wrap: wrap; gap: 6px; }
 .bar:not(:first-child) { margin-top: 24px; }
 h2 { font-size: 1rem; font-weight: 620; overflow-wrap: anywhere; min-width: 0; flex: 1; }
@@ -993,17 +1052,18 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
   border-radius: 20px; background: var(--wash);
 }
 .watermark { position: absolute; z-index: -1; right: 5%; font-size: 190px; color: var(--accent); opacity: .13; transform: rotate(-12deg); }
-/* Stern direkt am Titel; „Bearbeiten“ rechts im Banner. */
-.hero-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* Aktionen aufs ganze Dossier (Favorit, Bearbeiten) rechts im Banner. */
+.hero-title { display: flex; align-items: center; min-width: 0; }
 .hero-title h1 { min-width: 0; }
-.hero-star { flex: none; color: var(--muted); }
-.hero-star.favorite { color: #d49a1f; }
-.hero-edit {
-  flex: none; align-self: center;
+.hero-actions { display: flex; flex: none; align-items: center; align-self: center; gap: 8px; margin-left: auto; }
+.hero-action {
   background: rgb(var(--v-theme-surface)) !important; color: rgb(var(--v-theme-on-surface)) !important;
   box-shadow: 0 0 0 1px rgba(var(--v-theme-on-surface), .10);
 }
-.hero-edit:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.hero-action:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.hero-action { min-width: 0; padding: 0 8px; }
+.hero-star :deep(.v-icon) { color: var(--muted); }
+.hero-star.favorite :deep(.v-icon) { color: #d49a1f; }
 .hero h1 { font-size: clamp(1.38rem, 3cqw, 2rem); letter-spacing: -.025em; }
 .hero .symbol { background: rgb(var(--v-theme-surface)); box-shadow: 0 4px 16px #13263710; }
 .origin-mark { margin-right: 5px; vertical-align: -1px; color: color-mix(in srgb, var(--accent) 70%, rgb(var(--v-theme-on-surface))); opacity: .8; }
@@ -1021,9 +1081,6 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 @keyframes reveal-detail { from { opacity: 0; transform: translateY(5px); } }
 @container (max-width: 510px) {
   .hero { padding: 14px; gap: 12px; }
-  .hero-edit-label { display: none; }
-  .hero-edit { min-width: 0; padding: 0 8px; }
-  .hero-edit :deep(.v-btn__prepend) { margin-inline: 0; }
   .watermark { display: none; }
   .point { padding: 8px; }
   .entry .paper { float: none; margin-bottom: 6px; }

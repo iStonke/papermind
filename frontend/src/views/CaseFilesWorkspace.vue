@@ -7,12 +7,12 @@
     <template v-else>
     <PmListHeader v-model:search="filters.search" v-model:view-mode="mode" title="Dossiers"
       :search-disabled="!items.length" :view-modes="modes" search-label="Dossiers durchsuchen" search-placeholder="Dossiers durchsuchen …">
-      <template v-if="items.length" #actions>
+      <template #actions>
         <div v-if="favoriteCount" class="case-quick" role="group" aria-label="Schnellfilter">
           <button v-if="favoriteCount" type="button" :aria-pressed="filters.favorites" title="Nur Favoriten"
             @click="filters.favorites = !filters.favorites"><v-icon size="15">mdi-star-outline</v-icon> {{ favoriteCount }}</button>
         </div>
-        <v-menu location="bottom end" :offset="8" :close-on-content-click="false">
+        <v-menu v-if="items.length" location="bottom end" :offset="8" :close-on-content-click="false">
           <template #activator="{ props }">
             <v-btn v-bind="props" class="pm-header-icon-btn" icon color="primary"
               :variant="customized ? 'flat' : 'tonal'" :title="menuLabel" :aria-label="menuLabel">
@@ -41,7 +41,7 @@
       </template>
       <template v-if="categories.length" #create>
         <CaseFileCreate ref="creator" :categories="categories" :initial-category="filters.category"
-          @created="created" @closed="focusCreated" />
+          :suggestions="suggestions" @created="created" @closed="focusCreated" @suggest="reviewSuggestion" />
       </template>
     </PmListHeader>
     <div ref="directory" class="directory">
@@ -62,8 +62,7 @@
             :style="{ '--accent': item.color }" @contextmenu="openMenu(item, $event)">
             <button type="button" class="open" :data-file-id="item.id" @click="openFile(item.id)"
               :aria-label="item.title + ' öffnen' + (item.rules_enabled ? ', automatische Zuordnung aktiv' : '') + (dueHint(item) ? ', ' + dueHint(item).label : '')">
-              <span class="badge" :class="{ 'badge--auto': item.rules_enabled }"
-                :title="item.rules_enabled ? 'Automatische Zuordnung aktiv' : undefined"><v-icon :icon="item.icon" :size="mode === 'compact' ? 17 : 23" /></span>
+              <span class="badge"><v-icon :icon="item.icon" :size="mode === 'compact' ? 17 : 23" /></span>
               <span class="identity">
                 <small>{{ categoryNames.get(item.category) }}</small>
                 <span class="title-row">
@@ -114,9 +113,11 @@
     </v-menu>
 
     </template>
-    <BaseDialog v-model="editor" title="Dossier bearbeiten"
+    <BaseDialog v-model="editor" :title="editingId ? 'Dossier bearbeiten' : 'Dossier aus Vorschlag anlegen'"
       side-panel width="min(480px, 100vw)" max-width="100%" :icon="draft.icon" :loading="saving" :persistent="saving"
-      primary-text="Speichern" :primary-disabled="!draft.title.trim() || invalidPeriod" @primary="save">
+      :primary-text="editingId ? 'Speichern' : 'Dossier anlegen'"
+      :secondary-text="editingId ? 'Abbrechen' : 'Zurück zu Vorschlägen'"
+      :primary-disabled="!draft.title.trim()" @primary="save" @secondary="returnToSuggestions">
       <div class="fields">
         <nav class="edit-tabs" role="tablist" aria-label="Bereiche">
           <button v-for="tab in editTabs" :id="'case-edit-tab-' + tab.value" :key="tab.value" type="button" role="tab"
@@ -124,9 +125,11 @@
             {{ tab.title }}
           </button>
         </nav>
+        <v-text-field v-if="!editingId" v-model="draft.title" label="Bezeichnung" maxlength="160"
+          variant="outlined" density="comfortable" hide-details />
         <div v-if="editTab === 'general'" id="case-edit-general" class="edit-panel" role="tabpanel"
           aria-labelledby="case-edit-tab-general">
-        <v-text-field v-model="draft.title" label="Bezeichnung" placeholder="z. B. Wohnung Auberg" maxlength="160"
+        <v-text-field v-if="editingId" v-model="draft.title" label="Bezeichnung" placeholder="z. B. Wohnung Auberg" maxlength="160"
           variant="outlined" density="comfortable" hide-details @keydown.enter.prevent="save" />
         <div class="pair pair--category">
           <v-select :model-value="draft.category" :items="categories" label="Kategorie" variant="outlined"
@@ -135,11 +138,6 @@
             variant="outlined" density="comfortable" hide-details />
         </div>
         <v-textarea v-model="draft.description" label="Beschreibung" rows="3" maxlength="10000" variant="outlined" hide-details />
-        <div class="pair">
-          <v-text-field v-model="draft.starts_on" type="date" label="Beginn" clearable density="comfortable" variant="outlined" hide-details />
-          <v-text-field v-model="draft.ends_on" type="date" label="Ende" clearable density="comfortable" variant="outlined" hide-details />
-        </div>
-        <small v-if="invalidPeriod" class="warning">Das Ende liegt vor dem Beginn.</small>
         <fieldset><legend>Symbol</legend>
           <button v-for="c in categories" :key="c.value" type="button" :aria-label="c.title" :title="c.title"
             :aria-pressed="draft.icon === c.icon" @click="draft.icon = c.icon"><v-icon size="20" :icon="c.icon" /></button>
@@ -150,14 +148,14 @@
         </fieldset>
         </div>
         <!-- Schalter = auf/zu; eingeschaltet stehen die Bedingungen direkt darunter. -->
-        <section v-else id="case-automation" class="automation edit-panel" role="tabpanel" aria-labelledby="case-edit-tab-rules"
+        <section v-else id="case-edit-rules" class="automation edit-panel" role="tabpanel" aria-labelledby="case-edit-tab-rules"
           :class="{ expanded: auto.enabled }">
-          <label class="automation-head">
+          <component :is="editingId ? 'label' : 'div'" class="automation-head">
             <v-icon size="19">mdi-auto-fix</v-icon>
             <span><b>Automatische Zuordnung</b><small>Passende Dokumente landen automatisch hier.</small></span>
-            <v-switch v-model="auto.enabled" color="primary" density="compact" hide-details inset
+            <v-switch v-if="editingId" v-model="auto.enabled" color="primary" density="compact" hide-details inset
               aria-label="Automatische Zuordnung" />
-          </label>
+          </component>
           <div v-if="auto.enabled" class="automation-body">
               <p v-if="auto.rules.length > 1" class="match">Dokumente, die
                 <v-menu location="bottom start" :offset="4">
@@ -194,7 +192,7 @@
                 <div v-for="doc in rulePreview.items" :key="doc.document_id" class="match-row">
                   <v-icon size="17">mdi-file-document-outline</v-icon>
                   <span><b>{{ formatFilename(doc.title) }}</b><small>{{ [dateLabel(doc.document_date), doc.sender, doc.manual ? 'auch manuell zugeordnet' : ''].filter(Boolean).join(' · ') }}</small></span>
-                  <v-btn icon="mdi-eye-off-outline" size="small" variant="text" :disabled="excluding"
+                  <v-btn v-if="editingId" icon="mdi-eye-off-outline" size="small" variant="text" :disabled="excluding"
                     :aria-label="'„' + formatFilename(doc.title) + '“ ausschließen'" :title="'Ausschließen'" @click="exclude(doc)" />
                 </div>
                 <small v-if="rulePreview.total > rulePreview.items.length" class="more">
@@ -277,6 +275,30 @@ const saving = ref(false);
 const error = ref('');
 const editor = ref(false);
 const creator = ref(null);
+// Dossier-Vorschläge aus dem Archiv: still vorab geladen und im „Neues Dossier“-
+// Fenster angezeigt, nur wenn es welche gibt. Fehler blenden sie einfach aus.
+const suggestions = ref([]);
+let suggestionRequest;
+let suggestionTimer;
+async function refreshSuggestions() {
+  suggestionRequest?.abort();
+  const controller = new AbortController();
+  suggestionRequest = controller;
+  try {
+    const data = await apiGet('/api/case-files/suggestions', { signal: controller.signal });
+    if (!controller.signal.aborted) suggestions.value = data.items || [];
+  } catch { if (!controller.signal.aborted) suggestions.value = []; }
+}
+function scheduleSuggestions() {
+  clearTimeout(suggestionTimer);
+  suggestionTimer = setTimeout(refreshSuggestions, 800);
+}
+// Neue, gelöschte oder geänderte Dossiers können Vorschläge erledigen oder neue ermöglichen.
+watch(() => store.items.map(item => item.id + (item.rules_enabled ? JSON.stringify(item.rules_json) : '')).join('|'),
+  scheduleSuggestions);
+watch(fileId, id => { if (!id) scheduleSuggestions(); });
+onMounted(refreshSuggestions);
+onBeforeUnmount(() => { clearTimeout(suggestionTimer); suggestionRequest?.abort(); });
 const directory = ref(null);
 let createdId;
 function created(row) {
@@ -301,7 +323,6 @@ const { formatFilename } = useDocumentTitles();
 // Bearbeiten-Dialog: Stammdaten und automatische Zuordnung getrennt.
 const editTabs = [{ value: 'general', title: 'Allgemein' }, { value: 'rules', title: 'Regeln' }];
 const editTab = ref('general');
-const invalidPeriod = computed(() => !!(draft.value.starts_on && draft.value.ends_on && draft.value.starts_on > draft.value.ends_on));
 const modes = [{ value: 'cards', label: 'Karten', icon: 'mdi-view-grid-outline' },
   { value: 'list', label: 'Liste', icon: 'mdi-view-list-outline' },
   { value: 'compact', label: 'Kompakt', icon: 'mdi-view-headline' }];
@@ -364,10 +385,14 @@ function openMenu(item, event) {
   const target = event.type === 'contextmenu' ? [event.clientX, event.clientY] : event.currentTarget;
   menu.value = { open: true, target, item };
 }
+// Die Detailansicht schaltet den Stern selbst sofort um; neu geladen wird sie
+// nur nach einem Fehler, damit der gespeicherte Stand zurückkommt (kein Ladebalken).
 async function setFavorite(id, value) {
   try { await store.setFavorite(id, value); }
-  catch (e) { notify({ type: 'error', message: e.message || 'Favorit konnte nicht gespeichert werden.' }); }
-  if (fileId.value === id) revision.value++;
+  catch (e) {
+    notify({ type: 'error', message: e.message || 'Favorit konnte nicht gespeichert werden.' });
+    if (fileId.value === id) revision.value++;
+  }
 }
 const groups = computed(() => groupFiles(items.value, categories.value, filters));
 function resetFilters() { Object.assign(filters, { search: '', category: null, kind: 'all', favorites: false }); }
@@ -382,13 +407,13 @@ async function load() {
 }
 function edit(row, { automation = false, addRule = false } = {}) {
   editingId.value = row.id;
-  const { title, description, category, icon, color, starts_on, ends_on, default_view } = row;
-  draft.value = { title, description, category, icon, color, starts_on, ends_on,
+  const { title, description, category, icon, color, default_view } = row;
+  draft.value = { title, description, category, icon, color,
     default_view: default_view || 'overview' };
   const hydrated = rulesFromQuery(row.rules_json);
   Object.assign(auto, { open: automation || !!row.rules_enabled, enabled: !!row.rules_enabled, matchOp: hydrated.matchOp,
     rules: hydrated.rules, stored: row.rules_json || null, nested: hasNestedGroups(row.rules_json), dirty: false,
-    showMatches: false });
+    showMatches: !row.id });
   if (addRule) {
     // Ohne Regeln startet die Automatik mit ihrer leeren Startregel; sonst kommt eine weitere dazu.
     // Verschachtelte Regeln bleiben unangetastet, bis man sie hier selbst ändert.
@@ -403,7 +428,17 @@ function edit(row, { automation = false, addRule = false } = {}) {
   editTab.value = automation ? 'rules' : 'general';
   editor.value = true;
   loadRuleSources();
-  loadExclusions(row.id);
+  if (row.id) loadExclusions(row.id);
+}
+
+function reviewSuggestion(suggestion) {
+  const { icon, color } = categories.value.find(category => category.value === 'general');
+  edit({ ...suggestion, id: null, category: 'general', description: '', icon, color, rules_enabled: true },
+    { automation: true });
+}
+
+function returnToSuggestions() {
+  if (!editingId.value) nextTick(() => creator.value?.openFromHeader());
 }
 
 // Automatische Zuordnung: Regeln im Format der intelligenten Ordner.
@@ -411,7 +446,8 @@ const tagStore = useTagStore();
 const categoryStore = useCategoryStore();
 const correspondentStore = useCorrespondentStore();
 const views = [{ value: 'overview', title: 'Überblick' }, { value: 'timeline', title: 'Chronologie' },
-  { value: 'docs', title: 'Dokumente' }, { value: 'people', title: 'Beteiligte' }, { value: 'notes', title: 'Notizen' }];
+  { value: 'docs', title: 'Dokumente' }, { value: 'people', title: 'Beteiligte' }, { value: 'notes', title: 'Notizen' },
+  { value: 'last', title: 'Zuletzt' }];
 const matchChoices = [{ value: 'AND', title: 'Alle Bedingungen' }, { value: 'OR', title: 'Mindestens eine Bedingung' }];
 const auto = reactive({ open: false, enabled: false, matchOp: 'AND', rules: [], stored: null, nested: false, dirty: false,
   showMatches: false });
@@ -463,7 +499,8 @@ async function runPreview() {
   previewController = controller;
   rulePreview.loading = true;
   try {
-    const data = await apiPost(base + '/' + editingId.value + '/rules/preview', { rules_json: query, limit: 6 },
+    const path = editingId.value ? base + '/' + editingId.value : base;
+    const data = await apiPost(path + '/rules/preview', { rules_json: query, limit: 6 },
       { signal: controller.signal });
     if (controller.signal.aborted) return;
     Object.assign(rulePreview, { total: data.total, excluded: data.excluded, manual: data.manual, items: data.items, error: '' });
@@ -474,7 +511,12 @@ async function runPreview() {
   }
 }
 watch(() => [editor.value, auto.enabled, ruleQuery.value], () => {
+  previewController?.abort();
   clearTimeout(previewTimer);
+  if (!editingId.value) {
+    const pending = editor.value && auto.enabled && !!ruleQuery.value.query;
+    Object.assign(rulePreview, { loading: pending, total: null, items: [], error: '' });
+  }
   previewTimer = setTimeout(runPreview, 300);
 });
 async function loadExclusions(id) {
@@ -529,12 +571,18 @@ async function mutate(action) {
   finally { saving.value = false; }
 }
 function save() {
-  if (!draft.value.title.trim() || invalidPeriod.value) return;
+  if (!draft.value.title.trim()) return;
   if (rulesProblem.value) { showRuleProblem.value = true; editTab.value = 'rules'; return; }
   return mutate(async () => {
-    const body = { ...draft.value, starts_on: draft.value.starts_on || null, ends_on: draft.value.ends_on || null,
-      rules_enabled: auto.enabled };
-    if (auto.dirty && ruleQuery.value.query) body.rules_json = ruleQuery.value.query;
+    const body = { ...draft.value, rules_enabled: auto.enabled };
+    if ((!editingId.value || auto.dirty) && ruleQuery.value.query) body.rules_json = ruleQuery.value.query;
+    if (!editingId.value) {
+      created(await apiPost(base, body));
+      store.scheduleRefresh(0);
+      editor.value = false;
+      focusCreated();
+      return;
+    }
     const row = await apiPut(base + '/' + editingId.value, body);
     store.upsert(row);
     // Regeländerungen verschieben Vorschaubilder; die Antwort enthält sie nicht.
@@ -605,9 +653,8 @@ onMounted(load);
   position: relative; width: 44px; height: 44px; border-radius: 13px;
   background: color-mix(in srgb, var(--accent) 13%, transparent);
   color: color-mix(in srgb, var(--accent) 80%, rgb(var(--v-theme-on-surface)));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 72%, transparent);
 }
-/* Automatische Zuordnung: Akzent-Kontur um die Symbolkachel. */
-.badge--auto { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 72%, transparent); }
 .identity { min-width: 0; grid-column: 2 / -1; padding-right: 64px; }
 .identity small, .identity strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .identity small, .dates, .metrics { color: var(--muted); font-size: .76rem; }
@@ -738,7 +785,8 @@ fieldset button[aria-pressed=true] { box-shadow: inset 0 0 0 2px rgb(var(--v-the
 .edit-tabs button[aria-selected=true] { color: rgb(var(--v-theme-on-surface)); border-bottom-color: rgb(var(--v-theme-primary)); }
 .edit-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .automation { display: grid; gap: 0; }
-.automation-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 2px 0 14px; cursor: pointer; }
+.automation-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 2px 0 14px; }
+label.automation-head { cursor: pointer; }
 .automation.expanded .automation-head { border-bottom: 1px solid rgba(var(--v-theme-on-surface), .08); }
 .automation-head > .v-icon { color: rgba(var(--v-theme-on-surface), .7); }
 .automation-head span { display: grid; flex: 1; min-width: 0; }

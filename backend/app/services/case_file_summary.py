@@ -139,7 +139,13 @@ class Entry:
     marks: tuple = ()
 
 
-SETTLED = re.compile(r"\b(bezahlt|überwiesen|beglichen|erledigt|beantwortet|eingestellt|zurückgenommen)\b", re.IGNORECASE)
+SETTLED_PAYMENT = re.compile(r"\b(bezahlt|überwiesen|beglichen)\b", re.IGNORECASE)
+AMBIGUOUS_PAYMENT = re.compile(
+    r"\b(nicht|kein\w*|teil\w*|offen|ausstehend|falls|wenn|sobald|noch|soll\w*|"
+    r"muss|müssen|wird|werden|geplant|vielleicht|storniert)\b",
+    re.IGNORECASE,
+)
+PAYMENT_TASK = re.compile(r"\b(zahlen|zahlbar|bezahlen|überweisen|begleichen|zahlung|nachzahlung)\b", re.IGNORECASE)
 
 
 def _marks(doc):
@@ -152,12 +158,19 @@ def _marks(doc):
 
 
 def _settled(entry, entries):
-    """Belegt ein späterer Eintrag die Erledigung (Wort + Datum oder Betrag dieses Schreibens)?"""
+    """Bestätigte Zahlungen müssen sich eindeutig einem Schreiben zuordnen lassen."""
+    documents = [source for source in entries if source.document_id]
     for other in entries:
-        if other.document_id or not other.day or not entry.day or other.day < entry.day:
+        if other.document_id or not other.day or not entry.day or other.day <= entry.day:
             continue
-        if SETTLED.search(other.line) and any(re.search(rf"(?<![\d.,]){re.escape(mark)}(?![\d,])", other.line)
-                                              for mark in entry.marks):
+        body = other.line.split(" · ", 2)[-1]
+        if not SETTLED_PAYMENT.search(body) or AMBIGUOUS_PAYMENT.search(body) or "?" in body:
+            continue
+        matching = [
+            source for source in documents
+            if any(re.search(rf"(?<![\d.,]){re.escape(mark)}(?![\d,])", body) for mark in source.marks)
+        ]
+        if matching == [entry]:
             return True
     return False
 
@@ -226,9 +239,14 @@ def chunk(lines, limit=CONTEXT_LIMIT):
 def fingerprint(file, documents, events, notes):
     """Ändert sich, sobald sich eine Quelle der Zusammenfassung ändert."""
     data = {
-        "file": [file.get("title"), file.get("description")],
-        "documents": sorted([str(d["id"]), str(d.get("updated_at"))] for d in documents),
-        "events": sorted([str(e["id"]), str(e["occurred_on"]), e["title"], e.get("body") or ""] for e in events),
+        # starts_on/ends_on sind nicht mehr bearbeitbar und damit konstant; sie bleiben im
+        # Fingerabdruck, damit vorhandene Zusammenfassungen nicht alle als veraltet gelten.
+        "file": [file.get("title"), file.get("description"), str(file.get("starts_on")), str(file.get("ends_on"))],
+        "documents": sorted([str(d["id"]), str(d.get("updated_at")), d.get("sender") or ""] for d in documents),
+        "events": sorted([
+            str(e["id"]), str(e["occurred_on"]), e["title"],
+            e.get("body_hash") or hashlib.md5((e.get("body") or "").encode(), usedforsecurity=False).hexdigest(),
+        ] for e in events),
         "notes": sorted([str(n["id"]), str(n.get("updated_at"))] for n in notes),
     }
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
@@ -253,18 +271,17 @@ def resolve(answer, entries):
         refs = list(dict.fromkeys(documents[code] for code in codes if code in documents))[:MAX_REFS]
         cited_entries = [entry for entry in entries if entry.code in codes and entry.document_id]
         # Kleine Modelle übersehen gelegentlich eine dokumentierte Zahlung: dann ist der Punkt erledigt.
-        if cited_entries and all(_settled(entry, entries) for entry in cited_entries):
+        if PAYMENT_TASK.search(item.text) and len(cited_entries) == 1 and _settled(cited_entries[0], entries):
             continue
         # Fristdatum nur, wenn es wörtlich in einem belegten Eintrag steht – nie ein errechnetes.
         cited = _days_in(entry.line for entry in entries if entry.code in codes) or known
         candidates = [_parse_day(item.due)] + [_parse_day(m.group(1)) for m in DEADLINE.finditer(item.text)]
         due = next((day for day in candidates if day in cited), None)
         cleaned = _clean(_strip_deadlines(item.text, known - {due}))
-        # Kleine Modelle wiederholen denselben Punkt: gleicher Text oder gleiche Belege nur einmal.
-        keys = {cleaned.casefold()} | ({tuple(sorted(refs))} if refs else set())
-        if not cleaned or keys & seen:
+        key = (cleaned.casefold(), due)
+        if not cleaned or key in seen:
             continue
-        seen |= keys
+        seen.add(key)
         items.append({"text": cleaned, "documents": refs, "due": due.isoformat() if due else None})
     return {"summary": _clean(_strip_deadlines(answer.summary, known)), "open_items": items[:MAX_OPEN_ITEMS]}
 
@@ -291,23 +308,27 @@ class CaseFileSummaryService:
             raise NotFoundError("Dossier nicht gefunden.")
         return dict(row)
 
-    def sources(self, file_id):
+    def sources(self, file_id, *, include_content=True):
         file = self._file(file_id)
         ids = [str(row["document_id"]) for row in member_documents(self.db, self.owner, file, limit=MAX_DOCUMENTS)]
-        documents = [dict(row) for row in self._query("""
-            SELECT d.id, coalesce(nullif(d.display_name,''), d.original_filename) AS title, d.document_date,
-                   d.document_type, coalesce(nullif(c.short_name,''), c.name) AS sender,
-                   coalesce(d.amount, d.ai_amount) AS amount,
+        document_content = """, d.document_date, d.document_type, coalesce(d.amount, d.ai_amount) AS amount,
                    CASE WHEN d.amount IS NOT NULL THEN d.currency ELSE d.ai_currency END AS currency,
-                   d.ai_summary, left(d.text_content, :excerpt) AS excerpt, d.updated_at
+                   d.ai_summary, CASE WHEN nullif(btrim(d.ai_summary), '') IS NULL
+                       THEN left(d.text_content, :excerpt) END AS excerpt""" if include_content else ""
+        documents = [dict(row) for row in self._query(f"""
+            SELECT d.id, coalesce(nullif(d.display_name,''), d.original_filename) AS title,
+                   coalesce(nullif(c.short_name,''), c.name) AS sender,
+                   d.updated_at {document_content}
             FROM documents d
             LEFT JOIN correspondents c ON c.id=d.correspondent_id AND c.owner_id=:owner
             WHERE d.owner_id=:owner AND NOT d.is_deleted AND d.id = ANY(CAST(:docs AS uuid[]))
         """, docs=ids, excerpt=EXCERPT_CHARS * 2)] if ids else []
+        event_body = "body" if include_content else "md5(coalesce(body, '')) AS body_hash"
         events = [dict(row) for row in self._query(
-            "SELECT id, title, occurred_on, body FROM case_file_events WHERE file_id=:id AND owner_id=:owner", id=file_id)]
-        notes = [dict(row) for row in self._query("""
-            SELECT n.id, n.title, left(n.body_text, :chars) AS text, n.created_at, n.updated_at
+            f"SELECT id, title, occurred_on, {event_body} FROM case_file_events WHERE file_id=:id AND owner_id=:owner", id=file_id)]
+        note_content = ", n.title, left(n.body_text, :chars) AS text, n.created_at" if include_content else ""
+        notes = [dict(row) for row in self._query(f"""
+            SELECT n.id, n.updated_at {note_content}
             FROM case_file_links l
             JOIN note n ON n.id=l.note_id AND n.owner_id=:owner AND NOT n.is_deleted AND NOT n.is_template
             WHERE l.file_id=:id AND l.owner_id=:owner
@@ -315,7 +336,7 @@ class CaseFileSummaryService:
         return file, documents, events, notes
 
     def read(self, file_id):
-        file, documents, events, notes = self.sources(file_id)
+        file, documents, events, notes = self.sources(file_id, include_content=False)
         stored = self._query("""SELECT content, source_ids, source_fingerprint, model, created_at
                                 FROM case_file_summaries WHERE file_id=:id AND owner_id=:owner""", id=file_id).first()
         sources = len(documents) + len(events) + len(notes)
@@ -352,18 +373,21 @@ class CaseFileSummaryService:
     def refresh_reason(self, file_id, now=None, chat_model=None, settle=REFRESH_AFTER_CHANGE):
         """Grund für eine Hintergrund-Aktualisierung oder None, wenn die Fassung aktuell ist."""
         now = now or datetime.now(timezone.utc)
-        file, documents, events, notes = self.sources(file_id)
-        if not (documents or events or notes):
-            return None
         stored = self._query("""SELECT source_fingerprint, created_at, model FROM case_file_summaries
                                 WHERE file_id=:id AND owner_id=:owner""", id=file_id).first()
+        current = self.chat_model() if chat_model is None else chat_model
+        model_changed = stored is not None and current and stored["model"] != current[:160]
+        age = now - stored["created_at"] if stored else None
+        if age is not None and not model_changed and age < min(settle, REFRESH_MAX_AGE):
+            return None
+        file, documents, events, notes = self.sources(file_id, include_content=False)
+        if not (documents or events or notes):
+            return None
         if stored is None:
             return "missing"
         # Nach einem Modellwechsel (z. B. auf ein größeres Modell) sofort neu, nicht erst nach einer Woche.
-        current = self.chat_model() if chat_model is None else chat_model
-        if current and stored["model"] != current[:160]:
+        if model_changed:
             return "model"
-        age = now - stored["created_at"]
         if stored["source_fingerprint"] != fingerprint(file, documents, events, notes) and age >= settle:
             return "changed"
         if age >= REFRESH_MAX_AGE:
@@ -388,8 +412,8 @@ class CaseFileSummaryService:
                        timeout_seconds=max(plan.timeout_seconds, MIN_TIMEOUT_SECONDS))
         # Der KI-Aufruf dauert lokal Minuten; keine Transaktion darf so lange offen bleiben.
         self.db.commit()
-        header = {"dossier": file["title"], "beschreibung": file["description"] or "",
-                  "zeitraum": [_day(file["starts_on"]), _day(file["ends_on"])]}
+        # Kein eigener Zeitraum mehr: die Einträge tragen ihre Daten selbst.
+        header = {"dossier": file["title"], "beschreibung": file["description"] or ""}
         answer = self._summarize(plan, header, [entry.line for entry in entries])
         content = resolve(answer, entries)
         self._query("""
