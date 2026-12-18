@@ -93,6 +93,10 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 # Ab diesem Anteil nicht zurückgebbaren Speichers am Container-Limit warnen.
 MEMORY_PRESSURE_WARN_RATIO = 0.85
 WIKI_LINT_INTERVAL_SECONDS = 24 * 3600
+# „Stand der Dinge“ der Dossiers: Prüfung auf fällige Aktualisierungen; nach einem Fehler
+# (z. B. Ollama nicht erreichbar) wird dasselbe Dossier erst später erneut versucht.
+CASE_SUMMARY_CHECK_INTERVAL_SECONDS = 300
+CASE_SUMMARY_RETRY_SECONDS = 6 * 3600
 # Nach einem fehlgeschlagenen Haupt-Loop-Durchlauf (z. B. DB kurz weg) höchstens
 # so lange warten, bevor der nächste Versuch startet.
 MAIN_LOOP_ERROR_BACKOFF_MAX_SECONDS = 30.0
@@ -2297,11 +2301,80 @@ def _dispatch_wiki_backfill(loop: "_MainLoopState") -> bool:
         raise
 
 
+def _run_case_summary(owner_id: uuid.UUID, file_id: uuid.UUID, admission) -> None:
+    from app.services.case_file_summary import CaseFileSummaryService
+
+    with write_activity(admission=admission):
+        with SessionLocal() as db:
+            CaseFileSummaryService(db, owner_id).generate(file_id)
+
+
+def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
+    """Aktualisiert höchstens einen „Stand der Dinge“ in eigener Spur.
+
+    Läuft nur, wenn Dokument-, Import- und Wiki-Spuren frei sind: Das lokale Modell
+    braucht auf dem Pi Minuten und soll Importe nicht ausbremsen.
+    """
+    from app.services.case_file_summary import next_due
+    from app.services.maintenance import MaintenanceActive, acquire_write_activity
+
+    future = loop.summary_future
+    if future is not None:
+        if not future.done():
+            return False
+        file_id = loop.summary_file_id
+        try:
+            future.result()
+            logger.info("case summary refreshed file_id=%s", file_id)
+            # Rückstand (z. B. nach dem ersten Start) zügig abarbeiten – weiterhin einzeln.
+            loop.last_case_summary_check_at = 0.0
+        except Exception as exc:  # noqa: BLE001 - KI-Ausfall darf den Worker nicht stören
+            logger.warning("case summary refresh failed file_id=%s err=%s", file_id, exc)
+            loop.summary_backoff[file_id] = time.monotonic() + CASE_SUMMARY_RETRY_SECONDS
+        loop.summary_future = None
+        loop.summary_file_id = None
+    now = time.monotonic()
+    if now - loop.last_case_summary_check_at < CASE_SUMMARY_CHECK_INTERVAL_SECONDS:
+        return False
+    if loop.document_dispatch.busy or (loop.wiki_future is not None and not loop.wiki_future.done()) \
+            or any(not future.done() for future in loop.controlled_futures.values()):
+        return False
+    loop.last_case_summary_check_at = now
+    loop.summary_backoff = {key: until for key, until in loop.summary_backoff.items() if until > now}
+    try:
+        with SessionLocal() as db:
+            due = next_due(db, skip=frozenset(loop.summary_backoff))
+    except Exception:  # noqa: BLE001
+        logger.exception("case summary check failed")
+        return False
+    if due is None:
+        return False
+    owner_id, file_id, reason = due
+    try:
+        admission = acquire_write_activity()
+    except MaintenanceActive:
+        return False
+    try:
+        loop.summary_future = loop.summary_executor.submit(_run_case_summary, owner_id, file_id, admission)
+        loop.summary_file_id = file_id
+        logger.info("case summary refresh started file_id=%s reason=%s", file_id, reason)
+        return True
+    except BaseException:
+        admission.close()
+        raise
+
+
 class _MainLoopState:
     def __init__(self, document_dispatch: DocumentJobDispatcher) -> None:
         self.document_dispatch = document_dispatch
         self.audio_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="note-audio")
         self.wiki_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wiki-backfill")
+        self.summary_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="case-summary")
+        self.summary_future: Future | None = None
+        self.summary_file_id: uuid.UUID | None = None
+        self.summary_backoff: dict[uuid.UUID, float] = {}
+        # Erste Prüfung erst nach einem Intervall: der Worker startet zuerst die Dokumentarbeit.
+        self.last_case_summary_check_at = time.monotonic()
         self.controlled_futures: dict[str, Future] = {}
         self.audio_future: Future | None = None
         self.wiki_future: Future | None = None
@@ -2421,6 +2494,7 @@ def _main_loop_iteration(loop: _MainLoopState) -> None:
             return
 
         _dispatch_wiki_backfill(loop)
+        _dispatch_case_summary(loop)
         time.sleep(settings.worker_poll_interval_seconds)
 
 

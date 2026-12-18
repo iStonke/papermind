@@ -1737,7 +1737,8 @@
                 <div class="pm-setting-content">
                   <div class="pm-setting-label">Lokales Wissensmodell (Frage &amp; Antwort)</div>
                   <div class="pm-setting-description">
-                    Festes lokales Modell für die Dokumenten-Wissensdatenbank. Kleine Modelle (z.&thinsp;B. llama3.2:3b)
+                    Festes lokales Modell für die Dokumenten-Wissensdatenbank und den „Stand der Dinge“
+                    der Dossiers. Kleine Modelle (z.&thinsp;B. llama3.2:3b)
                     antworten schneller; größere (z.&thinsp;B. qwen2.5:7b, llama3.1:8b) liefern
                     bessere Qualität, sind auf dem Pi aber deutlich langsamer.
                   </div>

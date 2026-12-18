@@ -193,3 +193,78 @@ class MainLoopWatchdogTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CaseSummaryLaneTest(unittest.TestCase):
+    """„Stand der Dinge“ läuft in eigener Spur und nur, wenn alles andere ruht."""
+
+    def setUp(self) -> None:
+        self.release = threading.Event()
+        self.started = threading.Event()
+        self.loop = SimpleNamespace(
+            document_dispatch=SimpleNamespace(busy=False), wiki_future=None, controlled_futures={},
+            summary_executor=worker_main.ThreadPoolExecutor(max_workers=1), summary_future=None,
+            summary_file_id=None, summary_backoff={}, last_case_summary_check_at=0.0,
+        )
+        self.admission = mock.Mock()
+        self.file_id = uuid.uuid4()
+
+    def tearDown(self) -> None:
+        self.release.set()
+        self.loop.summary_executor.shutdown(wait=True)
+
+    def _patches(self, due, run=None):
+        def slow(_owner, _file, _admission):
+            self.started.set()
+            self.release.wait(5)
+
+        return (
+            mock.patch("app.services.maintenance.acquire_write_activity", return_value=self.admission),
+            mock.patch("app.services.case_file_summary.next_due", side_effect=due),
+            mock.patch.object(worker_main, "SessionLocal"),
+            mock.patch.object(worker_main, "_run_case_summary", side_effect=run or slow),
+        )
+
+    def test_one_refresh_at_a_time_without_blocking_the_loop(self) -> None:
+        due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "missing"))
+        p = self._patches(due)
+        with p[0], p[1], p[2], p[3]:
+            started_at = time.monotonic()
+            self.assertTrue(worker_main._dispatch_case_summary(self.loop))
+            self.assertLess(time.monotonic() - started_at, 1.0)
+            self.assertTrue(self.started.wait(2))
+            self.loop.last_case_summary_check_at = 0.0
+            self.assertFalse(worker_main._dispatch_case_summary(self.loop), "kein zweiter Lauf parallel")
+            self.assertEqual(due.call_count, 1)
+            self.release.set()
+            self.loop.summary_future.result(timeout=5)
+            self.loop.last_case_summary_check_at = time.monotonic()
+            due.return_value = None
+            worker_main._dispatch_case_summary(self.loop)
+            self.assertEqual(due.call_count, 2, "nach Erfolg sofort das nächste fällige Dossier prüfen")
+
+    def test_waits_for_interval_and_idle_lanes(self) -> None:
+        due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "missing"))
+        p = self._patches(due)
+        with p[0], p[1], p[2], p[3]:
+            self.loop.last_case_summary_check_at = time.monotonic()
+            self.assertFalse(worker_main._dispatch_case_summary(self.loop))
+            self.loop.last_case_summary_check_at = 0.0
+            self.loop.document_dispatch.busy = True
+            self.assertFalse(worker_main._dispatch_case_summary(self.loop))
+            self.loop.document_dispatch.busy = False
+            self.loop.controlled_futures = {"preanalysis": mock.Mock(done=mock.Mock(return_value=False))}
+            self.assertFalse(worker_main._dispatch_case_summary(self.loop))
+        due.assert_not_called()
+
+    def test_failed_refresh_backs_off_for_that_file(self) -> None:
+        due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "changed"))
+        p = self._patches(due, run=mock.Mock(side_effect=RuntimeError("Ollama nicht erreichbar")))
+        with p[0], p[1], p[2], p[3]:
+            self.assertTrue(worker_main._dispatch_case_summary(self.loop))
+            self.loop.summary_future.exception(timeout=5)
+            self.loop.last_case_summary_check_at = 0.0
+            due.return_value = None
+            self.assertFalse(worker_main._dispatch_case_summary(self.loop))
+        self.assertIn(self.file_id, self.loop.summary_backoff)
+        self.assertEqual(due.call_args.kwargs["skip"], frozenset({self.file_id}))

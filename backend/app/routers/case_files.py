@@ -172,8 +172,13 @@ class Files:
 def overview(files: Files = Depends()):
     if files.db.scalar(text("SELECT to_regclass('public.case_files')")) is None:
         raise HTTPException(503, "Dossiers benötigen die Datenbankmigration 123.")
-    return dict(categories=categories(), items=files.summaries(
-        " ORDER BY f.sort_order NULLS LAST, f.updated_at DESC, f.id", previews=PREVIEWS))
+    from app.services.case_file_summary import overview_status
+
+    items = files.summaries(" ORDER BY f.sort_order NULLS LAST, f.updated_at DESC, f.id", previews=PREVIEWS)
+    status = overview_status(files.db, files.owner)
+    for item in items:
+        item["status"] = status.get(str(item["id"]))
+    return dict(categories=categories(), items=items)
 
 
 @router.post("", status_code=201)
@@ -284,6 +289,26 @@ def detail(file_id: UUID, files: Files = Depends()):
         SELECT * FROM case_file_events WHERE file_id=:id AND owner_id=:owner ORDER BY occurred_on DESC, id
     """, id=file_id)]
     return item
+
+
+@router.get("/{file_id}/summary")
+def read_summary(file_id: UUID, files: Files = Depends()):
+    """Gespeicherter „Stand der Dinge“ samt Hinweis, ob er veraltet ist."""
+    from app.services.case_file_summary import CaseFileSummaryService
+    return CaseFileSummaryService(files.db, files.owner).read(file_id)
+
+
+@router.post("/{file_id}/summary")
+def create_summary(file_id: UUID, files: Files = Depends()):
+    """Erstellt den „Stand der Dinge“ neu – ausschließlich mit dem lokalen Modell."""
+    from app.services.case_file_summary import CaseFileSummaryService
+    from app.services.note_ai import NoteAIProviderError
+    try:
+        return CaseFileSummaryService(files.db, files.owner).generate(file_id)
+    except ValueError as exc:  # KI in den Einstellungen deaktiviert
+        raise HTTPException(400, str(exc)) from exc
+    except NoteAIProviderError as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @router.get("/{file_id}/suggestions")

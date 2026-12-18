@@ -56,6 +56,8 @@ class GenerationPlan:
     # der Schreibpfad erzeugt weiterhin freies Notiz-Markdown.
     json_output: bool = False
     json_schema: dict | None = None
+    # Kontextfenster für Ollama; None = Modellstandard (oft nur 2048–4096 Tokens).
+    num_ctx: int | None = None
 
 
 def _ndjson(payload: dict) -> str:
@@ -317,7 +319,8 @@ class NoteAIService:
                 {"role": "system", "content": plan.system_prompt},
                 {"role": "user", "content": plan.user_prompt},
             ],
-            "options": {"temperature": plan.temperature, "num_predict": plan.max_output_tokens},
+            "options": {"temperature": plan.temperature, "num_predict": plan.max_output_tokens,
+                        **({"num_ctx": plan.num_ctx} if plan.num_ctx else {})},
         }
         # Erzwingt beim lokalen Modell strukturell valides JSON (Review-Pfad).
         if plan.json_output:

@@ -89,6 +89,7 @@
         <div v-else-if="active === 'overview'" class="overview">
           <div class="main">
             <p v-if="file.description" class="description">{{ file.description }}</p>
+            <CaseFileStatus :file-id="fileId" :documents="documents" :revision="revision" @open="inspect" />
             <template v-if="gallery.length">
               <div class="bar">
                 <h2>{{ gallery.length === 1 ? 'Dokument' : 'Neueste Dokumente' }}</h2>
@@ -392,6 +393,7 @@ import { dateLabel, filterByOrigin, participants, period, timeline } from '../ut
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
+import CaseFileStatus from './CaseFileStatus.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
 import BaseDialog from './BaseDialog.vue';
 import DocumentPreviewOverlay from './DocumentPreviewOverlay.vue';
