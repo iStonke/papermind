@@ -101,6 +101,9 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
         model = patch.object(CaseFileSummaryService, "chat_model", return_value="lokal-test")
         current_model = model.start()
         self.addCleanup(model.stop)
+        schedule = patch.object(CaseFileSummaryService, "schedule", return_value="immediate")
+        schedule.start()
+        self.addCleanup(schedule.stop)
         empty = api.create(api.FileInput(title="Leer"), a)["id"]
         file_id = api.create(api.FileInput(title="Steuer"), a)["id"]
         api.link(file_id, api.LinkInput(kind="document", target_id=self.document(a.owner, "a.pdf", date(2024, 1, 1))), a)
@@ -137,6 +140,44 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
         self.assertEqual(due(now), (a.owner, file_id, "model"))
         current_model.return_value = ""  # Anbieterstandard: kein Vergleich möglich
         self.assertIsNone(service.refresh_reason(file_id, now))
+
+    def test_night_schedule_refreshes_only_in_window_and_without_settle_time(self):
+        from datetime import datetime, timezone
+
+        from app.services.case_file_summary import CaseFileSummaryService, next_due
+        a = api.Files(self.db, self.users[0])
+        model = patch.object(CaseFileSummaryService, "chat_model", return_value="lokal-test")
+        model.start()
+        self.addCleanup(model.stop)
+        file_id = api.create(api.FileInput(title="Auto"), a)["id"]
+        api.link(file_id, api.LinkInput(kind="document", target_id=self.document(a.owner, "a.pdf", date(2024, 1, 1))), a)
+        # Standard der Einstellung ist „nachts“.
+        self.assertEqual(CaseFileSummaryService(self.db, a.owner).schedule(), "night")
+        self.assertEqual(api.read_summary(file_id, a)["can_generate"], True)
+
+        def due(hour):
+            return next_due(self.db, owner_id=a.owner, local_now=datetime(2026, 12, 18, hour, 30))
+
+        self.assertIsNone(due(14))
+        self.assertIsNone(due(0))
+        self.assertIsNone(due(6))
+        self.assertEqual(due(1), (a.owner, file_id, "missing"))
+        self.assertEqual(due(5), (a.owner, file_id, "missing"))
+
+        with patch("app.services.case_file_summary.NoteAIService") as ai:
+            ai.return_value.prepare.return_value = plan()
+            ai.return_value.stream.return_value = answer("Ein Bescheid.", [])
+            CaseFileSummaryService(self.db, a.owner).generate(file_id)
+        self.assertEqual(api.read_summary(file_id, a)["schedule"], "night")
+        self.assertIsNone(due(2))
+
+        # Nachts entfällt die 30-Minuten-Wartezeit: eine Änderung ist im Fenster sofort fällig.
+        api.link(file_id, api.LinkInput(kind="document", target_id=self.document(a.owner, "b.pdf", date(2025, 1, 1))), a)
+        self.assertEqual(due(2), (a.owner, file_id, "changed"))
+        self.assertIsNone(due(15))
+        with patch.object(CaseFileSummaryService, "schedule", return_value="immediate"):
+            self.assertIsNone(next_due(self.db, owner_id=a.owner, now=datetime.now(timezone.utc),
+                                       local_now=datetime(2026, 12, 18, 15, 0)))
 
 
 if __name__ == "__main__":

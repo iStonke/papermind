@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+
+import { formatWhen, lastLine, nextLine, overviewLabel, stateLabel, stateTone } from '../src/utils/backgroundLanes.js';
+
+const now = new Date(2026, 11, 18, 14, 0);
+const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).toISOString();
+
+test('Zeitpunkte erscheinen relativ und in Alltagssprache', () => {
+  assert.equal(formatWhen(at(18, 13, 48), now), 'vor 12 Min.');
+  assert.equal(formatWhen(at(18, 14, 30), now), 'in 30 Min.');
+  assert.equal(formatWhen(at(18, 2, 36), now), 'heute 02:36');
+  assert.equal(formatWhen(at(17, 23, 5), now), 'gestern 23:05');
+  assert.equal(formatWhen(at(19, 1), now), 'morgen 01:00');
+  assert.equal(formatWhen(at(24, 3), now), '24.12. 03:00');
+  assert.equal(formatWhen(now.toISOString(), now), 'gerade eben');
+  assert.equal(formatWhen(null, now), '');
+});
+
+test('Letzter Lauf zeigt Ergebnis oder gekürzten Fehler', () => {
+  const ok = { state: 'idle', last: { finished_at: at(18, 2, 36), status: 'ok', text: '14 Dossiers aktualisiert' } };
+  assert.equal(lastLine(ok, now), 'Zuletzt heute 02:36 · 14 Dossiers aktualisiert');
+  const failed = { state: 'failed', last: { finished_at: at(18, 13, 50), status: 'failed', error: 'Ollama nicht erreichbar' } };
+  assert.equal(lastLine(failed, now), 'Fehlgeschlagen vor 10 Min.: Ollama nicht erreichbar');
+  assert.equal(lastLine({ state: 'unknown', last: {} }, now), 'Noch nicht gelaufen');
+  assert.equal(lastLine({ state: 'off', last: {} }, now), '');
+});
+
+test('Nächster Lauf: Termin, Ereignis oder Fortschritt', () => {
+  assert.equal(nextLine({ state: 'idle', next: { at: at(19, 1) } }, now), 'Als Nächstes morgen 01:00');
+  assert.equal(nextLine({ state: 'idle', next: { text: 'beim nächsten Import' } }, now), 'Beim nächsten Import');
+  assert.equal(nextLine({ state: 'running', progress: '3 von 9 Dokumenten', next: { text: 'läuft' } }, now),
+    'Läuft gerade · 3 von 9 Dokumenten');
+  assert.equal(nextLine({ state: 'paused', progress: '3 von 9 Dokumenten', next: { text: 'pausiert' } }, now),
+    'Pausiert · 3 von 9 Dokumenten');
+});
+
+test('Zustände haben Wort und Lampenfarbe', () => {
+  assert.equal(stateLabel('running'), 'Läuft');
+  assert.equal(stateLabel('stale'), 'Keine Meldung');
+  assert.equal(stateLabel('nonsense'), 'Noch keine Daten');
+  assert.deepEqual(['running', 'idle', 'paused', 'failed', 'stale', 'off'].map(stateTone),
+    ['active', 'ok', 'warning', 'error', 'error', 'muted']);
+  assert.equal(overviewLabel([{ state: 'idle' }, { state: 'off' }]), 'Alles in Ordnung');
+  assert.equal(overviewLabel([{ state: 'failed' }, { state: 'stale' }]), '2 Läufe mit Fehler');
+});
+
+test('Reiter „Hintergrund“ ist in den Systemeinstellungen nur für Admins eingehängt', async () => {
+  const settings = await readFile(new URL('../src/components/SettingsDialog.vue', import.meta.url), 'utf8');
+  assert.match(settings, /value: 'background', label: 'Hintergrund', icon: 'mdi-progress-clock', group: 'system', adminOnly: true/);
+  assert.match(settings, /<BackgroundRunsPanel[\s\S]*?@open-category=/);
+  const icons = await readFile(new URL('../src/plugins/mdiIcons.js', import.meta.url), 'utf8');
+  assert.match(icons, /mdiProgressClock/);
+});

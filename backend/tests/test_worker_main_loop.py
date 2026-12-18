@@ -268,3 +268,50 @@ class CaseSummaryLaneTest(unittest.TestCase):
             self.assertFalse(worker_main._dispatch_case_summary(self.loop))
         self.assertIn(self.file_id, self.loop.summary_backoff)
         self.assertEqual(due.call_args.kwargs["skip"], frozenset({self.file_id}))
+
+
+class BackgroundLaneReportTest(unittest.TestCase):
+    """Geplante Läufe melden sich im Reiter „Hintergrund“, ohne den Worker zu gefährden."""
+
+    def run_lane(self, function):
+        calls = []
+        with mock.patch.object(worker_main, "_report_lane", side_effect=lambda fn, *a, **kw: calls.append((fn.__name__, a, kw))):
+            worker_main._run_lane("trash", function, interval_seconds=3600)
+        return calls
+
+    def test_switched_off_lane_is_marked_off_without_start(self) -> None:
+        calls = self.run_lane(lambda begin: None)
+        self.assertEqual([(name, kw.get("state")) for name, _a, kw in calls], [("plan", "off")])
+
+    def test_successful_lane_reports_start_summary_and_next_run(self) -> None:
+        def work(begin):
+            begin()
+            return {"documents": 2, "notes": 0}
+
+        calls = self.run_lane(work)
+        self.assertEqual([name for name, _a, _kw in calls], ["start", "finish"])
+        finish = calls[1][2]
+        self.assertEqual(finish["summary"], {"documents": 2, "notes": 0})
+        self.assertAlmostEqual((finish["next_due_at"] - worker_main.datetime.now(worker_main.timezone.utc)).total_seconds(),
+                               3600, delta=5)
+
+    def test_failing_lane_is_reported_and_not_raised(self) -> None:
+        def work(begin):
+            begin()
+            raise RuntimeError("Platte voll")
+
+        with self.assertLogs("papermind.worker", level="ERROR"):
+            calls = self.run_lane(work)
+        self.assertEqual(calls[-1][0], "finish")
+        self.assertEqual(calls[-1][2]["status"], "failed")
+        self.assertEqual(str(calls[-1][2]["error"]), "Platte voll")
+
+    def test_restored_clocks_count_from_the_last_finish(self) -> None:
+        state = SimpleNamespace()
+        with mock.patch.object(worker_main, "SessionLocal"), \
+                mock.patch("app.services.background_lanes.elapsed_since_finish", return_value={"trash": 600.0}):
+            worker_main._MainLoopState._restore_lane_clocks(state, 10_000.0)
+        self.assertEqual(state.last_trash_cleanup_at, 9_400.0)
+        # Noch nie gelaufen: beim ersten Durchgang fällig, egal wie lange der Rechner schon läuft.
+        self.assertEqual(state.last_wiki_lint_at, float("-inf"))
+        self.assertEqual(state.last_ocr_backfill_at, float("-inf"))

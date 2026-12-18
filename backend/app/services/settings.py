@@ -153,6 +153,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # Modell für den Frage/Antwort-Chat (RAG). Getrennt von `model`, damit
         # Nutzer Qualität vs. Geschwindigkeit selbst wählen können.
         "chat_model": "llama3.2:3b",
+        "case_summary_schedule": "night",
         "timeout_seconds": 90.0,
         "max_input_chars": 1500,
     },

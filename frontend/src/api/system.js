@@ -12,3 +12,6 @@ export const runServiceAction = (serviceKey, action) =>
 
 /** POST /api/system/power – Host herunterfahren ("poweroff") oder neu starten ("reboot") */
 export const triggerPowerAction = (action) => apiPost('/api/system/power', { action });
+
+/** GET /api/system/background – Hintergrundläufe: Zustand, letzter und nächster Lauf */
+export const getBackgroundOverview = () => apiGet('/api/system/background');

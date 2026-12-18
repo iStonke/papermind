@@ -97,6 +97,8 @@ WIKI_LINT_INTERVAL_SECONDS = 24 * 3600
 # (z. B. Ollama nicht erreichbar) wird dasselbe Dossier erst später erneut versucht.
 CASE_SUMMARY_CHECK_INTERVAL_SECONDS = 300
 CASE_SUMMARY_RETRY_SECONDS = 6 * 3600
+# Zustand der ereignisgetriebenen Läufe für den Reiter „Hintergrund“ abgleichen.
+LANE_SNAPSHOT_INTERVAL_SECONDS = 60
 # Nach einem fehlgeschlagenen Haupt-Loop-Durchlauf (z. B. DB kurz weg) höchstens
 # so lange warten, bevor der nächste Versuch startet.
 MAIN_LOOP_ERROR_BACKOFF_MAX_SECONDS = 30.0
@@ -157,22 +159,22 @@ def _load_runtime_settings(db) -> dict:
     return settings_payload
 
 
-def _cleanup_expired_trash() -> None:
-    try:
-        with SessionLocal() as db:
-            runtime_settings = SettingsService(db).get_settings()
-            retention_days = int(runtime_settings.documents.trash_retention_days)
-            if retention_days <= 0:
-                return
-            deleted_count = DocumentService(db).purge_expired_trash(retention_days)
-            deleted_note_count = NoteService(db).purge_expired_trash(retention_days)
-            if deleted_count or deleted_note_count:
-                logger.info(
-                    "trash retention cleanup completed documents=%s notes=%s",
-                    deleted_count, deleted_note_count,
-                )
-    except Exception as exc:  # pragma: no cover - defensive runtime cleanup
-        logger.exception("trash retention cleanup failed err=%s", exc)
+def _cleanup_expired_trash(begin=lambda: None) -> dict | None:
+    """Abgelaufene Papierkorb-Einträge entfernen; None = abgeschaltet („nie leeren“)."""
+    with SessionLocal() as db:
+        runtime_settings = SettingsService(db).get_settings()
+        retention_days = int(runtime_settings.documents.trash_retention_days)
+        if retention_days <= 0:
+            return None
+        begin()
+        deleted_count = DocumentService(db).purge_expired_trash(retention_days)
+        deleted_note_count = NoteService(db).purge_expired_trash(retention_days)
+        if deleted_count or deleted_note_count:
+            logger.info(
+                "trash retention cleanup completed documents=%s notes=%s",
+                deleted_count, deleted_note_count,
+            )
+    return {"documents": int(deleted_count or 0), "notes": int(deleted_note_count or 0)}
 
 
 def _import_inbox_drop_root() -> Path | None:
@@ -1876,7 +1878,7 @@ def _reclaim_orphaned_jobs() -> None:
             )
 
 
-def _run_ocr_backfill() -> None:
+def _run_ocr_backfill(begin=lambda: None) -> dict | None:
     """Periodischer OCR-Backfill: reiht in kleinen Chargen OCR-Jobs für
     Dokumente ohne OCR ein und schließt so regelmäßig die Lücken. Über den
     Settings-Schalter ``documents.ocr_backfill_enabled`` an-/abschaltbar.
@@ -1886,9 +1888,10 @@ def _run_ocr_backfill() -> None:
             app_settings = SettingsService(db).get_settings()
         except Exception:  # pragma: no cover - settings should always load
             logger.exception("ocr backfill: konnte Einstellungen nicht laden; übersprungen")
-            return
+            raise
         if not app_settings.documents.ocr_backfill_enabled:
-            return
+            return None
+        begin()
         result = DocumentService(db).backfill_ocr(
             limit=settings.ocr_backfill_batch_size,
             include_failed=True,
@@ -1903,6 +1906,7 @@ def _run_ocr_backfill() -> None:
             result.get("skipped_retry_limit"),
             result.get("skipped_missing_file"),
         )
+    return {"queued": int(result.get("queued") or 0)}
 
 
 def _run_backup_scheduler() -> None:
@@ -1937,33 +1941,115 @@ def _run_backup_scheduler() -> None:
         logger.info("scheduled backup due -> submitted")
 
 
-def _run_wiki_lint() -> None:
+def _run_wiki_lint(begin=lambda: None) -> dict | None:
     """Daily owner-scoped integrity sweep for stale or detached wiki facts."""
     from app.services.wiki import WikiService
 
-    try:
-        with SessionLocal() as db:
-            runtime_settings = SettingsService(db).get_settings()
-            if not runtime_settings.wiki.enabled:
-                return
-            owner_ids = list(
-                db.scalars(select(User.id).where(User.is_active.is_(True)).order_by(User.created_at.asc()))
+    with SessionLocal() as db:
+        runtime_settings = SettingsService(db).get_settings()
+        if not runtime_settings.wiki.enabled:
+            return None
+        begin()
+        owner_ids = list(
+            db.scalars(select(User.id).where(User.is_active.is_(True)).order_by(User.created_at.asc()))
+        )
+        total_issues = 0
+        total_fixed = 0
+        for owner_id in owner_ids:
+            result = WikiService(db, owner_id).lint(fix=True)
+            total_issues += len(result.issues)
+            total_fixed += result.fixed_claims
+        if total_issues or total_fixed:
+            logger.warning(
+                "wiki integrity sweep owners=%s issues=%s fixed=%s",
+                len(owner_ids),
+                total_issues,
+                total_fixed,
             )
-            total_issues = 0
-            total_fixed = 0
-            for owner_id in owner_ids:
-                result = WikiService(db, owner_id).lint(fix=True)
-                total_issues += len(result.issues)
-                total_fixed += result.fixed_claims
-            if total_issues or total_fixed:
-                logger.warning(
-                    "wiki integrity sweep owners=%s issues=%s fixed=%s",
-                    len(owner_ids),
-                    total_issues,
-                    total_fixed,
-                )
-    except Exception as exc:  # pragma: no cover - maintenance must not stop jobs
-        logger.exception("wiki integrity sweep failed err=%s", exc)
+    return {"issues": total_issues, "fixed": total_fixed}
+
+
+def _report_lane(function, *args, **kwargs) -> None:
+    from app.services import background_lanes
+
+    background_lanes.report(SessionLocal, function, *args, **kwargs)
+
+
+def _run_lane(key: str, function, *, interval_seconds: float) -> None:
+    """Geplanten Lauf ausführen und im Reiter „Hintergrund“ melden.
+
+    ``function(begin)`` ruft ``begin()``, sobald feststeht, dass es etwas tut, und liefert
+    Zählwerte – oder None, wenn der Lauf in den Einstellungen abgeschaltet ist.
+    Fehler werden gemeldet und geloggt, nie weitergereicht.
+    """
+    from app.services import background_lanes
+
+    begun = []
+
+    def begin() -> None:
+        begun.append(True)
+        _report_lane(background_lanes.start, key)
+
+    try:
+        summary = function(begin)
+    except Exception as exc:  # noqa: BLE001 - Wartung darf den Worker nie anhalten
+        logger.exception("background lane failed key=%s err=%s", key, exc)
+        _report_lane(background_lanes.finish, key, status="failed", error=exc,
+                     next_due_at=datetime.now(timezone.utc) + timedelta(seconds=interval_seconds))
+        return
+    if not begun and summary is None:
+        _report_lane(background_lanes.plan, key, state="off", next_due_at=None)
+        return
+    _report_lane(background_lanes.finish, key, summary=summary,
+                 next_due_at=datetime.now(timezone.utc) + timedelta(seconds=interval_seconds))
+
+
+def _snapshot_event_lanes() -> None:
+    """Dokumentverarbeitung und Wissensaufbau laufen ereignisgetrieben; ihr Zustand
+    stammt aus den eigenen Tabellen (systemweit, daher in der Worker-Sitzung)."""
+    from sqlalchemy import text as sql
+
+    from app.services import background_lanes
+
+    def documents(db):
+        counts = db.execute(sql("""
+            SELECT count(*) FILTER (WHERE status='queued') AS queued,
+                   count(*) FILTER (WHERE status='running') AS running,
+                   count(*) FILTER (WHERE status='done' AND finished_at > now() - interval '24 hours') AS done,
+                   count(*) FILTER (WHERE status='failed' AND finished_at > now() - interval '24 hours') AS failed,
+                   max(finished_at) AS last_finished
+            FROM jobs
+        """)).mappings().one()
+        state = "running" if counts["running"] else "waiting" if counts["queued"] else "idle"
+        background_lanes.snapshot(
+            db, "documents", state=state,
+            summary={name: int(counts[name]) for name in ("queued", "running", "done", "failed")},
+            last_finished_at=counts["last_finished"],
+            last_status=("failed" if counts["failed"] else "ok") if counts["last_finished"] else None,
+        )
+
+    def wiki(db):
+        if not SettingsService(db).get_settings().wiki.enabled:
+            background_lanes.snapshot(db, "wiki_backfill", state="off", summary={})
+            return
+        run = db.execute(sql("""
+            SELECT status, processed_documents, total_documents, updated_documents, failed_documents, finished_at
+            FROM wiki_backfill_runs ORDER BY created_at DESC LIMIT 1
+        """)).mappings().first()
+        if run is None:
+            background_lanes.snapshot(db, "wiki_backfill", state="idle", summary={})
+            return
+        state = {"running": "running", "queued": "waiting", "paused": "paused"}.get(run["status"], "idle")
+        background_lanes.snapshot(
+            db, "wiki_backfill", state=state,
+            summary={"status": run["status"], "processed": run["processed_documents"], "total": run["total_documents"],
+                     "updated": run["updated_documents"], "failed": run["failed_documents"]},
+            last_finished_at=run["finished_at"],
+            last_status={"done": "ok", "completed": "ok", "failed": "failed", "cancelled": "skipped"}.get(run["status"]),
+        )
+
+    _report_lane(documents)
+    _report_lane(wiki)
 
 
 def _claim_next_wiki_backfill() -> tuple[uuid.UUID, uuid.UUID] | None:
@@ -2315,7 +2401,8 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
     Läuft nur, wenn Dokument-, Import- und Wiki-Spuren frei sind: Das lokale Modell
     braucht auf dem Pi Minuten und soll Importe nicht ausbremsen.
     """
-    from app.services.case_file_summary import next_due
+    from app.services import background_lanes
+    from app.services.case_file_summary import next_due, planned_refresh
     from app.services.maintenance import MaintenanceActive, acquire_write_activity
 
     future = loop.summary_future
@@ -2326,10 +2413,12 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
         try:
             future.result()
             logger.info("case summary refreshed file_id=%s", file_id)
+            _report_lane(background_lanes.tally, "case_summary", ok=True)
             # Rückstand (z. B. nach dem ersten Start) zügig abarbeiten – weiterhin einzeln.
             loop.last_case_summary_check_at = 0.0
         except Exception as exc:  # noqa: BLE001 - KI-Ausfall darf den Worker nicht stören
             logger.warning("case summary refresh failed file_id=%s err=%s", file_id, exc)
+            _report_lane(background_lanes.tally, "case_summary", ok=False, error=exc)
             loop.summary_backoff[file_id] = time.monotonic() + CASE_SUMMARY_RETRY_SECONDS
         loop.summary_future = None
         loop.summary_file_id = None
@@ -2348,6 +2437,7 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
         logger.exception("case summary check failed")
         return False
     if due is None:
+        _report_lane(lambda db: background_lanes.plan(db, "case_summary", **planned_refresh(db)))
         return False
     owner_id, file_id, reason = due
     try:
@@ -2358,6 +2448,7 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
         loop.summary_future = loop.summary_executor.submit(_run_case_summary, owner_id, file_id, admission)
         loop.summary_file_id = file_id
         logger.info("case summary refresh started file_id=%s reason=%s", file_id, reason)
+        _report_lane(background_lanes.start, "case_summary")
         return True
     except BaseException:
         admission.close()
@@ -2389,6 +2480,34 @@ class _MainLoopState:
         self.last_scanner_job_cleanup_at = 0.0
         self.last_memory_log_at = now
         self.last_job_reclaim_at = now
+        self.last_lane_snapshot_at = 0.0
+        self._restore_lane_clocks(now)
+
+    def _restore_lane_clocks(self, now: float) -> None:
+        """Stündliche/tägliche Läufe zählen ab ihrem letzten Ende in der Datenbank,
+        nicht ab Prozessstart – sonst liefen sie nach jedem Neustart sofort wieder an.
+
+        Ohne Eintrag laufen sie beim ersten Durchgang. (Früher startete der Zähler bei
+        0 = Systemstart, sodass die tägliche Wissensprüfung in den ersten 24 Stunden
+        nach einem Neustart des Rechners nie lief.)"""
+        from app.services import background_lanes
+
+        try:
+            with SessionLocal() as db:
+                elapsed = background_lanes.elapsed_since_finish(db, {"trash", "ocr_backfill", "wiki_lint"})
+        except Exception as exc:  # noqa: BLE001 - ohne Tabelle (Migration fehlt) wie bisher sofort
+            logger.warning("background lane clocks unavailable err=%s", exc)
+            return
+        for key, attribute in (("trash", "last_trash_cleanup_at"), ("ocr_backfill", "last_ocr_backfill_at"),
+                               ("wiki_lint", "last_wiki_lint_at")):
+            setattr(self, attribute, now - elapsed[key] if key in elapsed else float("-inf"))
+
+
+def _report_import_prep_finished(future: Future) -> None:
+    from app.services import background_lanes
+
+    error = future.exception()
+    _report_lane(background_lanes.tally, "import_prep", ok=error is None, error=error)
 
 
 def _main_loop_iteration(loop: _MainLoopState) -> None:
@@ -2401,10 +2520,16 @@ def _main_loop_iteration(loop: _MainLoopState) -> None:
         ("backup", _backup_executor, run_backup_in_background),
     ):
         future = loop.controlled_futures.get(kind)
+        if future is not None and future.done() and kind != "backup" and not getattr(future, "pm_reported", False):
+            future.pm_reported = True
+            _report_import_prep_finished(future)
         if future is None or future.done():
             item = claim_queued([kind])
             if item:
                 loop.controlled_futures[kind] = executor.submit(execute_activity, item, handler.activity_function)
+                if kind != "backup":
+                    from app.services import background_lanes
+                    _report_lane(background_lanes.start, "import_prep")
 
     if is_maintenance_active():
         _touch_worker_health(state="maintenance")
@@ -2471,11 +2596,11 @@ def _main_loop_iteration(loop: _MainLoopState) -> None:
 
         if now_monotonic - loop.last_trash_cleanup_at >= TRASH_CLEANUP_INTERVAL_SECONDS:
             loop.last_trash_cleanup_at = now_monotonic
-            _cleanup_expired_trash()
+            _run_lane("trash", _cleanup_expired_trash, interval_seconds=TRASH_CLEANUP_INTERVAL_SECONDS)
 
         if now_monotonic - loop.last_ocr_backfill_at >= settings.ocr_backfill_interval_seconds:
             loop.last_ocr_backfill_at = now_monotonic
-            _run_ocr_backfill()
+            _run_lane("ocr_backfill", _run_ocr_backfill, interval_seconds=settings.ocr_backfill_interval_seconds)
 
         if now_monotonic - loop.last_backup_check_at >= BACKUP_CHECK_INTERVAL_SECONDS:
             loop.last_backup_check_at = now_monotonic
@@ -2483,7 +2608,14 @@ def _main_loop_iteration(loop: _MainLoopState) -> None:
 
         if now_monotonic - loop.last_wiki_lint_at >= WIKI_LINT_INTERVAL_SECONDS:
             loop.last_wiki_lint_at = now_monotonic
-            _run_wiki_lint()
+            _run_lane("wiki_lint", _run_wiki_lint, interval_seconds=WIKI_LINT_INTERVAL_SECONDS)
+
+        if now_monotonic - loop.last_lane_snapshot_at >= LANE_SNAPSHOT_INTERVAL_SECONDS:
+            loop.last_lane_snapshot_at = now_monotonic
+            _snapshot_event_lanes()
+            from app.services import background_lanes
+            # Sammeleintrag der Aufräumarbeiten: zeigt, dass die Wartungsschleife lebt.
+            _report_lane(background_lanes.finish, "maintenance", next_due_at=None)
 
         # Inbox-Ordner-Import (SMB-Scanordner): eingeworfene PDFs landen als
         # Posteingang-Einträge (Eigentümer = erster Admin, Ein-Benutzer-Betrieb).

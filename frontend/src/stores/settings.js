@@ -219,6 +219,7 @@ function createDefaultSettings() {
       base_url: 'http://host.docker.internal:11434',
       model: 'llama3.2:3b',
       chat_model: 'llama3.2:3b',
+      case_summary_schedule: 'night',
       timeout_seconds: 90,
       max_input_chars: 1500
     },
@@ -783,6 +784,9 @@ export const useSettingsStore = defineStore('settings', {
           chat_model: typeof payload?.ollama?.chat_model === 'string' && payload.ollama.chat_model.trim()
             ? payload.ollama.chat_model.trim()
             : defaults.ollama.chat_model,
+          case_summary_schedule: ['night', 'immediate'].includes(payload?.ollama?.case_summary_schedule)
+            ? payload.ollama.case_summary_schedule
+            : defaults.ollama.case_summary_schedule,
           timeout_seconds: typeof payload?.ollama?.timeout_seconds === 'number' ? payload.ollama.timeout_seconds : defaults.ollama.timeout_seconds,
           max_input_chars: typeof payload?.ollama?.max_input_chars === 'number' ? payload.ollama.max_input_chars : defaults.ollama.max_input_chars
         },

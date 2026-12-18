@@ -42,7 +42,7 @@
       <footer class="status-foot">
         <span>{{ sourceLabel }} · {{ ageLabel }}</span>
         <span v-if="state.stale" class="status-stale">
-          {{ state.new_documents ? newLabel : 'Inhalte geändert' }} – wird automatisch aktualisiert
+          {{ state.new_documents ? newLabel : 'Inhalte geändert' }} – {{ refreshLabel }}
         </span>
       </footer>
     </template>
@@ -154,6 +154,11 @@ const sourceLabel = computed(() => {
   const count = state.value?.source_count || 0;
   return count === 1 ? 'Aus 1 Dokument' : `Aus ${count} Dokumenten`;
 });
+
+// Nachts (Standard) erstellt der Worker erst im Nachtfenster neu, sonst kurz nach Änderungen.
+const refreshLabel = computed(() => (state.value?.schedule === 'immediate'
+  ? 'wird automatisch aktualisiert'
+  : 'wird nachts automatisch aktualisiert'));
 const newLabel = computed(() => {
   const count = state.value?.new_documents || 0;
   return count === 1 ? '1 neues Dokument' : `${count} neue Dokumente`;

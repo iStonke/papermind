@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import require_admin
 from app.db import get_db
+from app.schemas.background import BackgroundOverview
 from app.schemas.common import ErrorResponse
 from app.schemas.system import (
     PowerActionRequest,
@@ -43,6 +44,17 @@ async def get_service_status(db: Session = Depends(get_db, scope="function")) ->
 )
 async def post_service_action(service_key: str, action: str, db: Session = Depends(get_db, scope="function")) -> ServiceActionResponse:
     return await service.request_service_action(db, service_key, action)
+
+
+@router.get(
+    "/background",
+    response_model=BackgroundOverview,
+    summary="Hintergrundläufe: Zustand, letzter und nächster Lauf",
+)
+def get_background(db: Session = Depends(get_db, scope="function")) -> BackgroundOverview:
+    from app.services.background_overview import overview
+
+    return BackgroundOverview.model_validate(overview(db))
 
 
 @router.post(

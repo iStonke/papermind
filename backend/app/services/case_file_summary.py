@@ -16,6 +16,8 @@ from sqlalchemy import text
 
 from app.core.errors import BadRequestError, NotFoundError
 from app.schemas.notes import NoteTextGenerationRequest
+from app.services import background_schedule
+from app.services.background_schedule import in_night_window
 from app.services.case_file_rules import member_documents
 from app.services.note_ai import NoteAIProviderError, NoteAIService
 from app.services.settings import SettingsService
@@ -33,9 +35,11 @@ REDUCE_ROUNDS = 5
 # Kontextfenster: Teil (~12 000 Zeichen ≈ 4 000 Tokens) + Systemprompt + Antwort passen sicher hinein.
 NUM_CTX = 8192
 MIN_TIMEOUT_SECONDS = 300
-# Hintergrund-Aktualisierung: nach Änderungen höchstens alle 30 Minuten neu erstellen
-# (Importe kommen oft schubweise), ohne Änderungen spätestens nach einer Woche – Fristen
-# und „zuletzt“ beziehen sich auf das heutige Datum.
+# Hintergrund-Aktualisierung (Einstellung ollama.case_summary_schedule):
+# „night“ – nur im Nachtfenster, dann jedes geänderte Dossier genau einmal; das lokale
+#            Modell belegt den Pi minutenlang und soll Chat und Importe nicht ausbremsen.
+# „immediate“ – nach Änderungen höchstens alle 30 Minuten (Importe kommen schubweise).
+# Ohne Änderungen spätestens nach einer Woche; „Neu erstellen“ wirkt immer sofort.
 REFRESH_AFTER_CHANGE = timedelta(minutes=30)
 REFRESH_MAX_AGE = timedelta(days=7)
 
@@ -332,6 +336,7 @@ class CaseFileSummaryService:
             "stale": stored["source_fingerprint"] != fingerprint(file, documents, events, notes),
             "model": stored["model"],
             "created_at": stored["created_at"],
+            "schedule": self.schedule(),
             "can_generate": sources > 0,
         }
 
@@ -339,7 +344,11 @@ class CaseFileSummaryService:
         """Das eingestellte „Lokale Wissensmodell“ („“ = Standard des Anbieters)."""
         return str(SettingsService(self.db, self.owner).get_settings().ollama.chat_model or "").strip()
 
-    def refresh_reason(self, file_id, now=None, chat_model=None):
+    def schedule(self):
+        """„night“ oder „immediate“ – wann der Worker selbst neu erstellt."""
+        return SettingsService(self.db, self.owner).get_settings().ollama.case_summary_schedule
+
+    def refresh_reason(self, file_id, now=None, chat_model=None, settle=REFRESH_AFTER_CHANGE):
         """Grund für eine Hintergrund-Aktualisierung oder None, wenn die Fassung aktuell ist."""
         now = now or datetime.now(timezone.utc)
         file, documents, events, notes = self.sources(file_id)
@@ -354,7 +363,7 @@ class CaseFileSummaryService:
         if current and stored["model"] != current[:160]:
             return "model"
         age = now - stored["created_at"]
-        if stored["source_fingerprint"] != fingerprint(file, documents, events, notes) and age >= REFRESH_AFTER_CHANGE:
+        if stored["source_fingerprint"] != fingerprint(file, documents, events, notes) and age >= settle:
             return "changed"
         if age >= REFRESH_MAX_AGE:
             return "aged"
@@ -430,12 +439,25 @@ class CaseFileSummaryService:
             raise NoteAIProviderError("Die KI hat keine gültige Zusammenfassung geliefert. Bitte erneut versuchen.") from exc
 
 
-def next_due(db, *, skip=frozenset(), now=None, owner_id=None):
+def planned_refresh(db, *, local_now=None):
+    """Nächster Hintergrund-Termin, wenn gerade nichts fällig ist (für den Reiter „Hintergrund“).
+
+    Nachts: Beginn des nächsten Nachtfensters. „Kurz nach Änderungen“: kein fester Termin.
+    """
+    schedule = SettingsService(db).get_settings().ollama.case_summary_schedule
+    if schedule == "night":
+        return {"state": "idle", "next_due_at": background_schedule.next_night_start(local_now or background_schedule.local_now())}
+    return {"state": "idle", "next_due_at": None}
+
+
+def next_due(db, *, skip=frozenset(), now=None, owner_id=None, local_now=None):
     """Nächstes Dossier, dessen „Stand der Dinge“ im Hintergrund fällig ist.
 
     Fehlende Fassungen zuerst, dann die ältesten. Liefert (owner_id, file_id, grund) oder None.
-    ``owner_id`` beschränkt die Suche auf einen Nutzer (Tests, gezielte Läufe).
+    ``owner_id`` beschränkt die Suche auf einen Nutzer (Tests, gezielte Läufe);
+    ``local_now`` ist die Ortszeit für das Nachtfenster (Container-TZ, Standard: jetzt).
     """
+    night = in_night_window(local_now or background_schedule.local_now())
     rows = db.execute(text("""
         SELECT f.id, f.owner_id FROM case_files f
         JOIN users u ON u.id=f.owner_id AND u.is_active
@@ -443,14 +465,19 @@ def next_due(db, *, skip=frozenset(), now=None, owner_id=None):
         WHERE CAST(:owner AS uuid) IS NULL OR f.owner_id=CAST(:owner AS uuid)
         ORDER BY s.created_at ASC NULLS FIRST, f.updated_at DESC, f.id
     """), {"owner": str(owner_id) if owner_id else None}).mappings().all()
-    models = {}
+    owners = {}
     for row in rows:
         if row["id"] in skip:
             continue
         service = CaseFileSummaryService(db, row["owner_id"])
-        if row["owner_id"] not in models:
-            models[row["owner_id"]] = service.chat_model()
-        reason = service.refresh_reason(row["id"], now, chat_model=models[row["owner_id"]])
+        if row["owner_id"] not in owners:
+            owners[row["owner_id"]] = (service.chat_model(), service.schedule())
+        chat_model, schedule = owners[row["owner_id"]]
+        if schedule == "night" and not night:
+            continue
+        # Nachts gibt es ohnehin nur einen Lauf je Dossier: keine Wartezeit nach Änderungen.
+        settle = timedelta(0) if schedule == "night" else REFRESH_AFTER_CHANGE
+        reason = service.refresh_reason(row["id"], now, chat_model=chat_model, settle=settle)
         if reason:
             return row["owner_id"], row["id"], reason
     return None

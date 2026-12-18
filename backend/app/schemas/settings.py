@@ -505,6 +505,9 @@ class WikiSettingsRead(BaseModel):
     claim_limit: int = Field(default=24, ge=4, le=100)
 
 
+CaseSummarySchedule = Literal["night", "immediate"]
+
+
 class OllamaSettingsRead(BaseModel):
     enabled: bool = False
     base_url: str = Field(default="http://localhost:11434", max_length=256)
@@ -512,6 +515,9 @@ class OllamaSettingsRead(BaseModel):
     # Model used for the Q&A chat / RAG answers. Separate from `model` (which is
     # used for import metadata extraction) so users can trade quality vs. speed.
     chat_model: str = Field(default="llama3.2:3b", max_length=128)
+    # Wann der Worker den „Stand der Dinge“ der Dossiers selbst neu erstellt:
+    # nachts (01–06 Uhr Ortszeit) oder kurz nach Änderungen.
+    case_summary_schedule: CaseSummarySchedule = "night"
     timeout_seconds: float = Field(default=90.0, ge=10.0, le=300.0)
     max_input_chars: int = Field(default=800, ge=200, le=4000)
 
@@ -754,6 +760,7 @@ class OllamaSettingsPatch(BaseModel):
     base_url: str | None = Field(default=None, max_length=256)
     model: str | None = Field(default=None, max_length=128)
     chat_model: str | None = Field(default=None, max_length=128)
+    case_summary_schedule: CaseSummarySchedule | None = None
     timeout_seconds: float | None = Field(default=None, ge=10.0, le=300.0)
     max_input_chars: int | None = Field(default=None, ge=200, le=4000)
 

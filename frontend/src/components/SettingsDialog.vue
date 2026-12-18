@@ -1756,6 +1756,34 @@
                 />
               </div>
 
+              <!-- Stand der Dinge: wann der Worker selbst neu erstellt -->
+              <div
+                class="pm-setting-row pm-setting-row--column"
+                :class="{ 'pm-setting-row--disabled': !settingsDraft.ollama.enabled }"
+              >
+                <div class="pm-setting-content">
+                  <div class="pm-setting-label">„Stand der Dinge“ automatisch aktualisieren</div>
+                  <div class="pm-setting-description">
+                    Nachts arbeitet das Wissensmodell, ohne Fragen im Chat oder Importe auszubremsen;
+                    neue Dokumente erscheinen dann am nächsten Morgen. „Neu erstellen“ auf der Karte
+                    wirkt immer sofort.
+                  </div>
+                </div>
+                <v-select
+                  :model-value="settingsDraft.ollama.case_summary_schedule"
+                  :items="caseSummaryScheduleOptions"
+                  item-title="label"
+                  item-value="value"
+                  density="comfortable"
+                  variant="outlined"
+                  hide-details
+                  :loading="isSettingSaving.ollama_case_summary_schedule"
+                  :disabled="!settingsDraft.ollama.enabled || isSettingSaving.ollama_case_summary_schedule"
+                  class="pm-setting-select"
+                  @update:model-value="onCaseSummaryScheduleChange"
+                />
+              </div>
+
               <!-- Max input chars -->
               <div
                 class="pm-setting-row pm-setting-row--column"
@@ -2346,6 +2374,15 @@
           </div>
         </section>
 
+        <section v-if="activeCategory === 'background'" class="pm-settings-section">
+          <div class="pm-settings-content">
+            <BackgroundRunsPanel
+              :active="activeCategory === 'background'"
+              @open-category="(category) => { activeCategory = category; }"
+            />
+          </div>
+        </section>
+
         <section v-if="activeCategory === 'services'" class="pm-settings-section">
           <div class="pm-settings-content">
             <ServiceStatusPanel :active="activeCategory === 'services'" />
@@ -2397,6 +2434,7 @@ const NoteSpeechSettings = defineAsyncComponent(() => import('./notes/NoteSpeech
 const MailSettingsPanel = defineAsyncComponent(() => import('./MailSettingsPanel.vue'));
 const ScannerSettingsPanel = defineAsyncComponent(() => import('./ScannerSettingsPanel.vue'));
 const ServiceStatusPanel = defineAsyncComponent(() => import('./ServiceStatusPanel.vue'));
+const BackgroundRunsPanel = defineAsyncComponent(() => import('./BackgroundRunsPanel.vue'));
 const SystemStatusPanel = defineAsyncComponent(() => import('./SystemStatusPanel.vue'));
 const isDev = import.meta.env.DEV;
 const DevSettingsPanel = import.meta.env.DEV
@@ -2599,6 +2637,7 @@ const settingsCategories = [
   { value: 'document_correspondents', label: 'Korrespondenten', icon: 'mdi-account-outline', group: 'documents' },
   { value: 'categories', label: 'Dokumenttypen', icon: 'mdi-file-document-multiple-outline', group: 'documents' },
   { value: 'retention', label: 'Aufbewahrung', icon: 'mdi-folder-clock-outline', group: 'documents', adminOnly: true },
+  { value: 'background', label: 'Hintergrund', icon: 'mdi-progress-clock', group: 'system', adminOnly: true },
   { value: 'backup', label: 'Backup', icon: 'mdi-cloud-upload-outline', group: 'system', adminOnly: true },
   { value: 'services', label: 'Dienste', icon: 'mdi-server-network', group: 'system', adminOnly: true },
   { value: 'system', label: 'System', icon: 'mdi-raspberry-pi', group: 'system', adminOnly: true },
@@ -4181,6 +4220,23 @@ async function onOllamaChatModelChange(nextValue) {
     patch: { ollama: { chat_model: chatModel } },
     controlKey: 'ollama_chat_model',
     revert: () => settingsStore.setDraftPatch({ ollama: { chat_model: previous } })
+  });
+}
+
+const caseSummaryScheduleOptions = [
+  { label: 'Nachts (01–06 Uhr)', value: 'night' },
+  { label: 'Kurz nach Änderungen', value: 'immediate' }
+];
+
+async function onCaseSummaryScheduleChange(nextValue) {
+  const schedule = nextValue === 'immediate' ? 'immediate' : 'night';
+  if (schedule === settingsDraft.ollama.case_summary_schedule) return;
+  const previous = settingsDraft.ollama.case_summary_schedule;
+  settingsStore.setDraftPatch({ ollama: { case_summary_schedule: schedule } });
+  await patchSettingsWithRevert({
+    patch: { ollama: { case_summary_schedule: schedule } },
+    controlKey: 'ollama_case_summary_schedule',
+    revert: () => settingsStore.setDraftPatch({ ollama: { case_summary_schedule: previous } })
   });
 }
 
