@@ -16,6 +16,11 @@ class BackgroundNextRun(BaseModel):
     text: str | None = None  # wenn es keinen festen Zeitpunkt gibt („beim nächsten Import“)
 
 
+class BackgroundScheduleOption(BaseModel):
+    value: str
+    label: str
+
+
 class BackgroundLane(BaseModel):
     key: str
     label: str
@@ -30,9 +35,17 @@ class BackgroundLane(BaseModel):
     failures_in_row: int = 0
     settings_category: str | None = None
     settings_label: str | None = None
+    # Zeitplan-Auswahl im Reiter: Einstellung background.<schedule_key>.
+    schedule_key: str | None = None
+    schedule_value: str | None = None
+    schedule_options: list[BackgroundScheduleOption] = []
+    can_run_now: bool = False
 
 
 class BackgroundOverview(BaseModel):
     lanes: list[BackgroundLane]
     night_window: str
+    night_start_hour: int
+    night_end_hour: int
+    wiki_lint_fix: bool = True
     generated_at: datetime

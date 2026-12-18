@@ -30,19 +30,100 @@ class NightWindowTest(unittest.TestCase):
         self.assertEqual(background_schedule.next_night_start(datetime(2026, 12, 18, 14, 0, tzinfo=tz)),
                          datetime(2026, 12, 19, 1, 0, tzinfo=tz))
 
+    def test_window_across_midnight(self):
+        tz = timezone(timedelta(hours=1))
+        window = (22, 4)
+        at = lambda day, hour: datetime(2026, 12, day, hour, 0, tzinfo=tz)  # noqa: E731
+        self.assertTrue(background_schedule.in_night_window(at(18, 23), window))
+        self.assertTrue(background_schedule.in_night_window(at(19, 3), window))
+        self.assertFalse(background_schedule.in_night_window(at(19, 4), window))
+        self.assertEqual(background_schedule.current_window_start(at(19, 3), window), at(18, 22))
+        self.assertEqual(background_schedule.current_window_end(at(18, 23), window), at(19, 4))
+        self.assertEqual(background_schedule.next_night_start(at(19, 3), window), at(19, 22))
+        self.assertEqual(background_schedule.window_text(window), "22:00–04:00 Uhr")
+
+
+class DueTest(unittest.TestCase):
+    tz = timezone(timedelta(hours=1))
+
+    def at(self, hour, minute=0, day=18):
+        return datetime(2026, 12, day, hour, minute, tzinfo=self.tz)
+
+    def test_interval_counts_from_the_last_end(self):
+        hour = timedelta(hours=1)
+        due = background_schedule.is_due
+        self.assertTrue(due("interval", None, local=self.at(14), interval=hour))
+        self.assertFalse(due("interval", self.at(13, 30), local=self.at(14), interval=hour))
+        self.assertTrue(due("interval", self.at(13), local=self.at(14), interval=hour))
+        self.assertEqual(background_schedule.next_run("interval", self.at(13, 30), local=self.at(14), interval=hour),
+                         self.at(14, 30))
+        self.assertFalse(due("off", None, local=self.at(14)))
+        self.assertIsNone(background_schedule.next_run("off", None, local=self.at(14)))
+
+    def test_night_runs_once_per_window_or_repeats_with_an_interval(self):
+        due, next_run = background_schedule.is_due, background_schedule.next_run
+        self.assertFalse(due("night", None, local=self.at(14)))
+        self.assertTrue(due("night", self.at(14, day=17), local=self.at(1, 5)))
+        self.assertFalse(due("night", self.at(1, 10), local=self.at(3)))
+        self.assertEqual(next_run("night", self.at(1, 10), local=self.at(3)), self.at(1, day=19))
+        self.assertEqual(next_run("night", self.at(9), local=self.at(14)), self.at(1, day=19))
+        hour = timedelta(hours=1)
+        self.assertTrue(due("night", self.at(1, 30), local=self.at(2, 40), interval=hour))
+        self.assertEqual(next_run("night", self.at(2), local=self.at(2, 30), interval=hour), self.at(3))
+        # Der letzte Durchgang im Fenster: danach erst wieder in der nächsten Nacht.
+        self.assertEqual(next_run("night", self.at(5, 30), local=self.at(5, 40), interval=hour), self.at(1, day=19))
+
+    def test_lane_plan_follows_the_settings(self):
+        settings = _settings()
+        self.assertEqual(background_schedule.lane_plan("trash", settings), ("interval", timedelta(hours=1)))
+        self.assertEqual(background_schedule.lane_plan("ocr_backfill", settings)[0], "interval")
+        self.assertEqual(background_schedule.lane_plan("wiki_lint", settings), ("night", None))
+        off = _settings(background=_background(ocr_backfill="off", wiki_lint="off"),
+                        documents=SimpleNamespace(trash_retention_days=0))
+        for key in background_schedule.SCHEDULED_LANES:
+            self.assertEqual(background_schedule.lane_plan(key, off), ("off", None), key)
+
 
 class CaseSummaryPlanTest(unittest.TestCase):
     def test_next_term_follows_the_schedule(self):
         from app.services import case_file_summary
 
         local = datetime(2026, 12, 18, 14, 0, tzinfo=timezone(timedelta(hours=1)))
-        with mock.patch.object(case_file_summary, "SettingsService") as service:
-            service.return_value.get_settings.return_value.ollama.case_summary_schedule = "night"
+        with mock.patch.object(case_file_summary, "background_settings") as background:
+            background.return_value = _background(night_start_hour=2)
             self.assertEqual(case_file_summary.planned_refresh(mock.Mock(), local_now=local),
-                             {"state": "idle", "next_due_at": datetime(2026, 12, 19, 1, 0, tzinfo=local.tzinfo)})
-            service.return_value.get_settings.return_value.ollama.case_summary_schedule = "immediate"
+                             {"state": "idle", "next_due_at": datetime(2026, 12, 19, 2, 0, tzinfo=local.tzinfo)})
+            background.return_value = _background(case_summary="immediate")
             self.assertEqual(case_file_summary.planned_refresh(mock.Mock(), local_now=local),
                              {"state": "idle", "next_due_at": None})
+            background.return_value = _background(case_summary="off")
+            self.assertEqual(case_file_summary.planned_refresh(mock.Mock(), local_now=local),
+                             {"state": "off", "next_due_at": None})
+
+
+class BackgroundSettingsTest(unittest.TestCase):
+    def test_former_switches_become_the_start_values(self):
+        from app.services.settings import _merge_defaults
+
+        merged = _merge_defaults({"ollama": {"case_summary_schedule": "immediate"},
+                                  "documents": {"ocr_backfill_enabled": False}})
+        self.assertEqual((merged["background"]["case_summary"], merged["background"]["ocr_backfill"]),
+                         ("immediate", "off"))
+        self.assertEqual(merged["background"]["night_start_hour"], 1)
+        # Gibt es den Abschnitt schon, gelten nur noch seine Werte.
+        kept = _merge_defaults({"ollama": {"case_summary_schedule": "immediate"}, "background": {"wiki_lint": "off"}})
+        self.assertEqual((kept["background"]["case_summary"], kept["background"]["wiki_lint"]), ("night", "off"))
+
+    def test_window_needs_two_different_hours(self):
+        from pydantic import ValidationError
+
+        from app.schemas.settings import AppSettingsRead, BackgroundSettingsPatch
+
+        with self.assertRaises(ValidationError):
+            BackgroundSettingsPatch(night_start_hour=3, night_end_hour=3)
+        with self.assertRaises(ValidationError):
+            AppSettingsRead.model_validate({"background": {"night_start_hour": 4, "night_end_hour": 4}})
+        self.assertEqual(AppSettingsRead().background.wiki_lint_fix, True)
 
 
 class ReportTest(unittest.TestCase):
@@ -97,7 +178,14 @@ class LaneStorageTest(unittest.TestCase):
         lanes.tally(self.db, self.key, ok=True, now=night + timedelta(days=1))
         self.assertEqual(lanes.row(self.db, self.key)["last_summary"], {"updated": 1, "failed": 0})
 
-    def test_plan_snapshot_and_elapsed(self):
+    def test_request_waits_for_the_worker_but_never_interrupts_a_run(self):
+        self.assertEqual(lanes.request(self.db, self.key), "requested")
+        self.assertEqual(lanes.row(self.db, self.key)["state"], "requested")
+        lanes.start(self.db, self.key)
+        self.assertEqual(lanes.request(self.db, self.key), "running")
+        self.assertEqual(lanes.row(self.db, self.key)["state"], "running")
+
+    def test_plan_and_snapshot(self):
         now = datetime.now(timezone.utc)
         lanes.plan(self.db, self.key, state="off", next_due_at=None)
         self.assertEqual(lanes.row(self.db, self.key)["state"], "off")
@@ -105,15 +193,21 @@ class LaneStorageTest(unittest.TestCase):
                        last_status="ok")
         row = lanes.row(self.db, self.key)
         self.assertEqual((row["state"], row["last_summary"]), ("waiting", {"queued": 2}))
-        elapsed = lanes.elapsed_since_finish(self.db, {self.key}, now=now)
-        self.assertAlmostEqual(elapsed[self.key], 600, delta=1)
+
+
+def _background(**overrides):
+    values = {"night_start_hour": 1, "night_end_hour": 6, "case_summary": "night", "ocr_backfill": "hourly",
+              "wiki_backfill": "immediate", "wiki_lint": "night", "wiki_lint_fix": True}
+    values.update(overrides)
+    return SimpleNamespace(**values)
 
 
 def _settings(**overrides):
     values = {
-        "ollama": SimpleNamespace(enabled=True, case_summary_schedule="night"),
+        "ollama": SimpleNamespace(enabled=True),
         "wiki": SimpleNamespace(enabled=True),
-        "documents": SimpleNamespace(ocr_backfill_enabled=True, trash_retention_days=30),
+        "documents": SimpleNamespace(trash_retention_days=30),
+        "background": _background(),
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -161,6 +255,13 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(lanes_["case_summary"]["last"]["text"], "14 Dossiers aktualisiert")
         self.assertEqual(lanes_["case_summary"]["next"]["at"].hour, 1)
         self.assertEqual(lanes_["ocr_backfill"]["last"]["text"], "nichts zu tun")
+        # Stündlich ab dem letzten Ende (vor 10 Std.): gleich wieder dran.
+        self.assertEqual(lanes_["ocr_backfill"]["next"], {"text": "in Kürze"})
+        self.assertEqual(lanes_["wiki_lint"]["next"]["at"].hour, 1)
+        self.assertEqual((lanes_["wiki_lint"]["schedule_value"], [o["value"] for o in lanes_["wiki_lint"]["schedule_options"]]),
+                         ("night", ["night", "off"]))
+        self.assertTrue(all(lanes_[key]["can_run_now"] for key in ("case_summary", "ocr_backfill", "wiki_lint", "trash", "backup")))
+        self.assertFalse(lanes_["documents"].get("can_run_now"))
         self.assertEqual(lanes_["wiki_lint"]["last"]["text"], "3 Auffälligkeiten, 2 Fakten als veraltet markiert")
         self.assertEqual(lanes_["trash"]["last"]["text"], "1 Dokument und 2 Notizen endgültig gelöscht")
         self.assertEqual(lanes_["maintenance"]["last"]["text"], "alles in Ordnung")
@@ -169,25 +270,51 @@ class OverviewTest(unittest.TestCase):
 
     def test_switched_off_lanes_say_why(self):
         lanes_ = self.render([], settings=_settings(
-            ollama=SimpleNamespace(enabled=False, case_summary_schedule="night"),
+            ollama=SimpleNamespace(enabled=False),
             wiki=SimpleNamespace(enabled=False),
-            documents=SimpleNamespace(ocr_backfill_enabled=False, trash_retention_days=0),
+            documents=SimpleNamespace(trash_retention_days=0),
+            background=_background(ocr_backfill="off"),
         ), backup={"config": {"enabled": False}, "is_running": False, "last_run": None, "next_run_at": None})
         for key in ("case_summary", "wiki_backfill", "ocr_backfill", "wiki_lint", "trash", "backup"):
             self.assertEqual(lanes_[key]["state"], "off", key)
         self.assertEqual(lanes_["trash"]["next"]["text"], "Papierkorb wird nie automatisch geleert")
+        # Voraussetzung fehlt: kein Knopf. Nur per Zeitplan aus: weiter von Hand startbar.
+        self.assertEqual([key for key, lane in lanes_.items() if lane.get("can_run_now")], ["ocr_backfill"])
 
     def test_silent_worker_and_running_summary(self):
         lanes_ = self.render([
             _row("maintenance", last_finished_at=self.now - timedelta(minutes=20), last_status="ok"),
             _row("case_summary", state="running", last_finished_at=self.now, last_summary={"updated": 3}),
             _row("wiki_backfill", state="paused", last_summary={"processed": 3, "total": 9, "status": "paused"}),
-        ], settings=_settings(ollama=SimpleNamespace(enabled=True, case_summary_schedule="immediate")))
+        ], settings=_settings(background=_background(case_summary="immediate")))
         self.assertEqual(lanes_["maintenance"]["state"], "stale")
         self.assertEqual(lanes_["case_summary"]["next"]["text"], "läuft")
-        self.assertEqual(lanes_["case_summary"]["schedule"], "kurz nach Änderungen")
+        self.assertFalse(lanes_["case_summary"]["can_run_now"])
+        self.assertEqual(lanes_["case_summary"]["schedule_value"], "immediate")
         self.assertEqual((lanes_["wiki_backfill"]["progress"], lanes_["wiki_backfill"]["next"]["text"]),
                          ("3 von 9 Dokumenten", "pausiert"))
+
+    def test_requested_lane_and_night_waiting_backfill(self):
+        lanes_ = self.render([
+            _row("wiki_lint", state="requested"),
+            _row("wiki_backfill", state="waiting", last_summary={"processed": 0, "total": 4, "status": "queued"}),
+        ], settings=_settings(background=_background(wiki_backfill="night")))
+        self.assertEqual((lanes_["wiki_lint"]["state"], lanes_["wiki_lint"]["next"]["text"]),
+                         ("requested", background_overview.REQUESTED_TEXT))
+        self.assertEqual(lanes_["wiki_backfill"]["next"]["text"], "wartet aufs Nachtfenster ab 01:00 Uhr")
+
+    def test_request_run_checks_the_lane_and_its_prerequisites(self):
+        from app.core.errors import BadRequestError, NotFoundError
+
+        with mock.patch.object(background_overview, "SettingsService") as service, \
+                mock.patch.object(background_overview.background_lanes, "request", return_value="requested") as request:
+            service.return_value.get_settings.return_value = _settings(wiki=SimpleNamespace(enabled=False))
+            with self.assertRaises(NotFoundError):
+                background_overview.request_run(mock.Mock(), "documents")
+            with self.assertRaises(BadRequestError):
+                background_overview.request_run(mock.Mock(), "wiki_lint")
+            self.assertEqual(background_overview.request_run(mock.Mock(), "ocr_backfill"), "requested")
+        request.assert_called_once()
 
     def test_broken_lane_does_not_empty_the_tab(self):
         with mock.patch.dict(background_overview.BUILDERS, {"trash": mock.Mock(side_effect=KeyError("x"))}):

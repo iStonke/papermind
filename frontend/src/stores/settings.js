@@ -174,7 +174,6 @@ function createDefaultSettings() {
     documents: {
       auto_ocr: true,
       auto_tagging: false,
-      ocr_backfill_enabled: true,
       auto_open_import_inbox: false,
       sort_order: 'newest',
       recent_import_window_hours: 24,
@@ -219,7 +218,6 @@ function createDefaultSettings() {
       base_url: 'http://host.docker.internal:11434',
       model: 'llama3.2:3b',
       chat_model: 'llama3.2:3b',
-      case_summary_schedule: 'night',
       timeout_seconds: 90,
       max_input_chars: 1500
     },
@@ -253,11 +251,41 @@ function createDefaultSettings() {
       usage_mode: 'business',
       rules: []
     },
+    // Reiter „Hintergrund“: Zeitpläne der Hintergrundläufe (global, nur Admins).
+    background: {
+      night_start_hour: 1,
+      night_end_hour: 6,
+      case_summary: 'night',
+      ocr_backfill: 'hourly',
+      wiki_backfill: 'immediate',
+      wiki_lint: 'night',
+      wiki_lint_fix: true
+    },
     meta: {
       version: 1,
       updated_at: null
     }
   };
+}
+
+const BACKGROUND_CHOICES = {
+  case_summary: ['night', 'immediate', 'off'],
+  ocr_backfill: ['hourly', 'night', 'off'],
+  wiki_backfill: ['immediate', 'night'],
+  wiki_lint: ['night', 'off']
+};
+
+function normalizeBackground(raw, defaults) {
+  const fallback = defaults.background;
+  const result = {
+    night_start_hour: clampInt(raw?.night_start_hour, 0, 23, fallback.night_start_hour),
+    night_end_hour: clampInt(raw?.night_end_hour, 0, 23, fallback.night_end_hour),
+    wiki_lint_fix: typeof raw?.wiki_lint_fix === 'boolean' ? raw.wiki_lint_fix : fallback.wiki_lint_fix
+  };
+  for (const [key, choices] of Object.entries(BACKGROUND_CHOICES)) {
+    result[key] = choices.includes(raw?.[key]) ? raw[key] : fallback[key];
+  }
+  return result;
 }
 
 function cloneRetentionRules(rulesValue) {
@@ -323,6 +351,7 @@ function cloneSettings(settingsValue) {
       usage_mode: settingsValue.retention?.usage_mode || 'business',
       rules: cloneRetentionRules(settingsValue.retention?.rules)
     },
+    background: { ...settingsValue.background },
     meta: { ...settingsValue.meta }
   };
 }
@@ -345,6 +374,10 @@ function assignSettings(target, source) {
   Object.assign(target.quality, source.quality);
   if (source.wiki) Object.assign(target.wiki, source.wiki);
   if (source.ollama) Object.assign(target.ollama, source.ollama);
+  if (source.background) {
+    if (!target.background) target.background = {};
+    Object.assign(target.background, source.background);
+  }
   if (source.text_generation) {
     Object.assign(target.text_generation, source.text_generation);
     if ('prompt_suggestions' in source.text_generation) {
@@ -430,7 +463,6 @@ export const useSettingsStore = defineStore('settings', {
         auto_ocr: false,
         auto_tagging: false,
         scan_cleanup: false,
-        ocr_backfill_enabled: false,
         auto_open_import_inbox: false,
         sort_order: false,
         recent_import_window_hours: false,
@@ -678,10 +710,6 @@ export const useSettingsStore = defineStore('settings', {
             typeof payload?.documents?.auto_tagging === 'boolean'
               ? payload.documents.auto_tagging
               : defaults.documents.auto_tagging,
-          ocr_backfill_enabled:
-            typeof payload?.documents?.ocr_backfill_enabled === 'boolean'
-              ? payload.documents.ocr_backfill_enabled
-              : defaults.documents.ocr_backfill_enabled,
           auto_open_import_inbox:
             typeof payload?.documents?.auto_open_import_inbox === 'boolean'
               ? payload.documents.auto_open_import_inbox
@@ -784,9 +812,6 @@ export const useSettingsStore = defineStore('settings', {
           chat_model: typeof payload?.ollama?.chat_model === 'string' && payload.ollama.chat_model.trim()
             ? payload.ollama.chat_model.trim()
             : defaults.ollama.chat_model,
-          case_summary_schedule: ['night', 'immediate'].includes(payload?.ollama?.case_summary_schedule)
-            ? payload.ollama.case_summary_schedule
-            : defaults.ollama.case_summary_schedule,
           timeout_seconds: typeof payload?.ollama?.timeout_seconds === 'number' ? payload.ollama.timeout_seconds : defaults.ollama.timeout_seconds,
           max_input_chars: typeof payload?.ollama?.max_input_chars === 'number' ? payload.ollama.max_input_chars : defaults.ollama.max_input_chars
         },
@@ -869,6 +894,7 @@ export const useSettingsStore = defineStore('settings', {
           claim_limit: clampInt(payload?.wiki?.claim_limit, 4, 100, defaults.wiki.claim_limit)
         },
         retention: normalizeRetention(payload?.retention, defaults),
+        background: normalizeBackground(payload?.background, defaults),
         meta: {
           version: Math.max(1, toInt(payload?.meta?.version, defaults.meta.version)),
           updated_at:

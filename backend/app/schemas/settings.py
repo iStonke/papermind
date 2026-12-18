@@ -423,7 +423,6 @@ class UISettingsRead(BaseModel):
 class DocumentsSettingsRead(BaseModel):
     auto_ocr: bool = True
     auto_tagging: bool = False
-    ocr_backfill_enabled: bool = True
     auto_open_import_inbox: bool = False
     sort_order: DocumentSortOrder = DocumentSortOrder.newest
     recent_import_window_hours: int = Field(default=24, ge=1)
@@ -505,9 +504,6 @@ class WikiSettingsRead(BaseModel):
     claim_limit: int = Field(default=24, ge=4, le=100)
 
 
-CaseSummarySchedule = Literal["night", "immediate"]
-
-
 class OllamaSettingsRead(BaseModel):
     enabled: bool = False
     base_url: str = Field(default="http://localhost:11434", max_length=256)
@@ -515,9 +511,6 @@ class OllamaSettingsRead(BaseModel):
     # Model used for the Q&A chat / RAG answers. Separate from `model` (which is
     # used for import metadata extraction) so users can trade quality vs. speed.
     chat_model: str = Field(default="llama3.2:3b", max_length=128)
-    # Wann der Worker den „Stand der Dinge“ der Dossiers selbst neu erstellt:
-    # nachts (01–06 Uhr Ortszeit) oder kurz nach Änderungen.
-    case_summary_schedule: CaseSummarySchedule = "night"
     timeout_seconds: float = Field(default=90.0, ge=10.0, le=300.0)
     max_input_chars: int = Field(default=800, ge=200, le=4000)
 
@@ -581,6 +574,50 @@ class RetentionSettingsRead(BaseModel):
     rules: list[RetentionRule] = Field(default_factory=list)
 
 
+# Reiter „Hintergrund“: wann die Hintergrundläufe arbeiten. Schwere KI- und OCR-Arbeit
+# läuft bevorzugt im gemeinsamen Nachtfenster (Ortszeit, darf über Mitternacht gehen).
+CaseSummarySchedule = Literal["night", "immediate", "off"]
+OcrBackfillSchedule = Literal["hourly", "night", "off"]
+WikiBackfillSchedule = Literal["immediate", "night"]
+WikiLintSchedule = Literal["night", "off"]
+
+
+def _check_night_window(start, end):
+    if start is not None and end is not None and start == end:
+        raise ValueError("Das Nachtfenster braucht unterschiedliche Anfangs- und Endstunden.")
+
+
+class BackgroundSettingsRead(BaseModel):
+    night_start_hour: int = Field(default=1, ge=0, le=23)
+    night_end_hour: int = Field(default=6, ge=0, le=23)
+    case_summary: CaseSummarySchedule = "night"
+    ocr_backfill: OcrBackfillSchedule = "hourly"
+    wiki_backfill: WikiBackfillSchedule = "immediate"
+    wiki_lint: WikiLintSchedule = "night"
+    # Fakten ohne Beleg automatisch als „veraltet“ markieren (sonst nur melden).
+    wiki_lint_fix: bool = True
+
+    @model_validator(mode="after")
+    def _window(self):
+        _check_night_window(self.night_start_hour, self.night_end_hour)
+        return self
+
+
+class BackgroundSettingsPatch(BaseModel):
+    night_start_hour: int | None = Field(default=None, ge=0, le=23)
+    night_end_hour: int | None = Field(default=None, ge=0, le=23)
+    case_summary: CaseSummarySchedule | None = None
+    ocr_backfill: OcrBackfillSchedule | None = None
+    wiki_backfill: WikiBackfillSchedule | None = None
+    wiki_lint: WikiLintSchedule | None = None
+    wiki_lint_fix: bool | None = None
+
+    @model_validator(mode="after")
+    def _window(self):
+        _check_night_window(self.night_start_hour, self.night_end_hour)
+        return self
+
+
 class SettingsMetaRead(BaseModel):
     version: int = Field(default=1, ge=1)
     updated_at: datetime | None = None
@@ -597,6 +634,7 @@ class AppSettingsRead(BaseModel):
     ollama: OllamaSettingsRead = Field(default_factory=OllamaSettingsRead)
     text_generation: TextGenerationSettingsRead = Field(default_factory=TextGenerationSettingsRead)
     retention: RetentionSettingsRead = Field(default_factory=RetentionSettingsRead)
+    background: BackgroundSettingsRead = Field(default_factory=BackgroundSettingsRead)
     meta: SettingsMetaRead = Field(default_factory=SettingsMetaRead)
 
 
@@ -683,7 +721,6 @@ class UISettingsPatch(BaseModel):
 class DocumentsSettingsPatch(BaseModel):
     auto_ocr: bool | None = None
     auto_tagging: bool | None = None
-    ocr_backfill_enabled: bool | None = None
     auto_open_import_inbox: bool | None = None
     sort_order: DocumentSortOrder | None = None
     recent_import_window_hours: int | None = Field(default=None, ge=1)
@@ -760,7 +797,6 @@ class OllamaSettingsPatch(BaseModel):
     base_url: str | None = Field(default=None, max_length=256)
     model: str | None = Field(default=None, max_length=128)
     chat_model: str | None = Field(default=None, max_length=128)
-    case_summary_schedule: CaseSummarySchedule | None = None
     timeout_seconds: float | None = Field(default=None, ge=10.0, le=300.0)
     max_input_chars: int | None = Field(default=None, ge=200, le=4000)
 
@@ -799,4 +835,5 @@ class AppSettingsPatch(BaseModel):
     ollama: OllamaSettingsPatch | None = None
     text_generation: TextGenerationSettingsPatch | None = None
     retention: RetentionSettingsPatch | None = None
+    background: BackgroundSettingsPatch | None = None
     meta: SettingsMetaPatch | None = None

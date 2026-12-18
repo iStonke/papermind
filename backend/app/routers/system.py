@@ -58,6 +58,21 @@ def get_background(db: Session = Depends(get_db, scope="function")) -> Backgroun
 
 
 @router.post(
+    "/background/{key}/run",
+    response_model=BackgroundOverview,
+    summary="Hintergrundlauf jetzt ausführen",
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+def run_background_lane(key: str, db: Session = Depends(get_db, scope="function")) -> BackgroundOverview:
+    """Fordert einen geplanten Lauf an; der Worker startet ihn binnen Sekunden,
+    sobald Dokumentarbeit frei ist. Liefert die aktualisierte Übersicht."""
+    from app.services.background_overview import overview, request_run
+
+    request_run(db, key)
+    return BackgroundOverview.model_validate(overview(db))
+
+
+@router.post(
     "/power",
     response_model=PowerActionResponse,
     summary="Host herunterfahren oder neu starten",

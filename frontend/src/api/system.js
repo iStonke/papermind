@@ -15,3 +15,6 @@ export const triggerPowerAction = (action) => apiPost('/api/system/power', { act
 
 /** GET /api/system/background – Hintergrundläufe: Zustand, letzter und nächster Lauf */
 export const getBackgroundOverview = () => apiGet('/api/system/background');
+
+/** POST /api/system/background/{key}/run – Hintergrundlauf „Jetzt ausführen“; liefert die Übersicht */
+export const runBackgroundLane = (key) => apiPost(`/api/system/background/${encodeURIComponent(key)}/run`, {});

@@ -73,7 +73,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "documents": {
         "auto_ocr": True,
         "auto_tagging": False,
-        "ocr_backfill_enabled": True,
         "auto_open_import_inbox": False,
         "sort_order": "newest",
         "recent_import_window_hours": 24,
@@ -153,7 +152,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # Modell für den Frage/Antwort-Chat (RAG). Getrennt von `model`, damit
         # Nutzer Qualität vs. Geschwindigkeit selbst wählen können.
         "chat_model": "llama3.2:3b",
-        "case_summary_schedule": "night",
         "timeout_seconds": 90.0,
         "max_input_chars": 1500,
     },
@@ -195,10 +193,40 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "secondary_nas_username": "",
         "secondary_nas_password": "",
     },
+    # Reiter „Hintergrund“ (System): Zeitpläne der Hintergrundläufe.
+    "background": {
+        "night_start_hour": 1,
+        "night_end_hour": 6,
+        "case_summary": "night",
+        "ocr_backfill": "hourly",
+        "wiki_backfill": "immediate",
+        "wiki_lint": "night",
+        "wiki_lint_fix": True,
+    },
     "meta": {
         "version": 1,
     },
 }
+
+
+def _adopt_legacy_background(base: dict[str, Any]) -> None:
+    """Frühere Einzelschalter einmalig in den Abschnitt „background“ übernehmen.
+
+    ``ollama.case_summary_schedule`` (Nachtfenster-Vorarbeit) und
+    ``documents.ocr_backfill_enabled`` gibt es nicht mehr; ohne Abschnitt
+    „background“ bestimmen sie dessen Startwerte.
+    """
+    if isinstance(base.get("background"), dict):
+        return
+    adopted: dict[str, Any] = {}
+    ollama = base.get("ollama") if isinstance(base.get("ollama"), dict) else {}
+    if ollama.get("case_summary_schedule") in ("night", "immediate"):
+        adopted["case_summary"] = ollama["case_summary_schedule"]
+    documents = base.get("documents") if isinstance(base.get("documents"), dict) else {}
+    if documents.get("ocr_backfill_enabled") is False:
+        adopted["ocr_backfill"] = "off"
+    if adopted:
+        base["background"] = adopted
 
 def _deep_merge_dict(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     merged = deepcopy(base)
@@ -217,6 +245,7 @@ def _merge_defaults(raw_settings: dict[str, Any] | None) -> dict[str, Any]:
         ui_settings.pop("color_variant", None)
         ui_settings.pop("sidebar_show_favorites", None)
         ui_settings.pop("autoHideDetailsDrawer", None)
+    _adopt_legacy_background(base)
     return _deep_merge_dict(DEFAULT_SETTINGS, base)
 
 
@@ -302,6 +331,7 @@ class SettingsService:
         persisted["retention"] = normalized_known["retention"]
         persisted["ollama"] = normalized_known["ollama"]
         persisted["text_generation"] = normalized_known["text_generation"]
+        persisted["background"] = normalized_known["background"]
         persisted_meta = dict(normalized_known.get("meta") or {})
         persisted_meta.pop("updated_at", None)
         persisted_meta["version"] = self._normalize_version(persisted_meta.get("version"))

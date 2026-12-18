@@ -101,7 +101,7 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
         model = patch.object(CaseFileSummaryService, "chat_model", return_value="lokal-test")
         current_model = model.start()
         self.addCleanup(model.stop)
-        schedule = patch.object(CaseFileSummaryService, "schedule", return_value="immediate")
+        schedule = patch("app.services.case_file_summary.background_settings", return_value=_background("immediate"))
         schedule.start()
         self.addCleanup(schedule.stop)
         empty = api.create(api.FileInput(title="Leer"), a)["id"]
@@ -151,7 +151,9 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
         self.addCleanup(model.stop)
         file_id = api.create(api.FileInput(title="Auto"), a)["id"]
         api.link(file_id, api.LinkInput(kind="document", target_id=self.document(a.owner, "a.pdf", date(2024, 1, 1))), a)
-        # Standard der Einstellung ist „nachts“.
+        background = patch("app.services.case_file_summary.background_settings", return_value=_background("night"))
+        current = background.start()
+        self.addCleanup(background.stop)
         self.assertEqual(CaseFileSummaryService(self.db, a.owner).schedule(), "night")
         self.assertEqual(api.read_summary(file_id, a)["can_generate"], True)
 
@@ -175,9 +177,24 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
         api.link(file_id, api.LinkInput(kind="document", target_id=self.document(a.owner, "b.pdf", date(2025, 1, 1))), a)
         self.assertEqual(due(2), (a.owner, file_id, "changed"))
         self.assertIsNone(due(15))
-        with patch.object(CaseFileSummaryService, "schedule", return_value="immediate"):
-            self.assertIsNone(next_due(self.db, owner_id=a.owner, now=datetime.now(timezone.utc),
-                                       local_now=datetime(2026, 12, 18, 15, 0)))
+        # „Jetzt ausführen“ nimmt die Änderung auch tagsüber und ohne Wartezeit.
+        self.assertEqual(next_due(self.db, owner_id=a.owner, local_now=datetime(2026, 12, 18, 15, 0), force=True),
+                         (a.owner, file_id, "changed"))
+        # Über Mitternacht (22–04 Uhr): 23 Uhr gehört dazu, 14 Uhr nicht.
+        current.return_value = _background("night", 22, 4)
+        self.assertEqual(due(23), (a.owner, file_id, "changed"))
+        self.assertIsNone(due(14))
+        current.return_value = _background("off")
+        self.assertIsNone(due(2))
+        current.return_value = _background("immediate")
+        self.assertIsNone(next_due(self.db, owner_id=a.owner, now=datetime.now(timezone.utc),
+                                   local_now=datetime(2026, 12, 18, 15, 0)))
+
+
+def _background(case_summary, start=1, end=6):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(case_summary=case_summary, night_start_hour=start, night_end_hour=end)
 
 
 if __name__ == "__main__":

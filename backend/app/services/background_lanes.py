@@ -113,11 +113,16 @@ def report(session_factory, function, *args, **kwargs):
         logger.warning("background lane report failed function=%s err=%s", getattr(function, "__name__", function), exc)
 
 
-def elapsed_since_finish(db, keys, *, now=None):
-    """Sekunden seit dem letzten Ende je Spur – damit Intervalle Neustarts überdauern."""
-    now = now or _now()
-    result = {}
-    for key, item in rows(db).items():
-        if key in keys and item["last_finished_at"] is not None:
-            result[key] = max(0.0, (now - item["last_finished_at"]).total_seconds())
-    return result
+def request(db, key):
+    """„Jetzt ausführen“: der Worker startet den Lauf bei nächster Gelegenheit.
+
+    Läuft er schon, bleibt es dabei. Liefert den Zustand danach.
+    """
+    state = db.execute(text("""
+        INSERT INTO background_lanes (key, state, updated_at) VALUES (:key, 'requested', now())
+        ON CONFLICT (key) DO UPDATE SET state='requested', updated_at=now()
+            WHERE background_lanes.state <> 'running'
+        RETURNING state
+    """), {"key": key}).scalar()
+    db.commit()
+    return state or "running"

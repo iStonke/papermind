@@ -198,10 +198,6 @@ export function buildAutoTaggingPatch(enabled) {
   return { documents: { auto_tagging: Boolean(enabled) } };
 }
 
-export function buildOcrBackfillEnabledPatch(enabled) {
-  return { documents: { ocr_backfill_enabled: Boolean(enabled) } };
-}
-
 export function buildAutoOpenImportInboxPatch(enabled) {
   return { documents: { auto_open_import_inbox: Boolean(enabled) } };
 }

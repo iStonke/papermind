@@ -25,6 +25,51 @@
       Was PaperMind ohne dein Zutun erledigt – wann es zuletzt lief, mit welchem Ergebnis und wann es wieder dran ist.
     </p>
 
+    <div v-if="lanes.length" class="night-window" data-night-window>
+      <div class="night-window__text">
+        <div class="night-window__title">Nachtfenster</div>
+        <div class="night-window__description">
+          Schwere KI- und OCR-Arbeit, die auf „Nachts“ steht, läuft nur in diesem Zeitraum.
+        </div>
+      </div>
+      <div class="night-window__controls">
+        <v-select
+          :model-value="nightStart"
+          :items="hourItems"
+          item-title="label"
+          item-value="value"
+          :item-props="(item) => ({ disabled: item.value === nightEnd })"
+          density="compact"
+          variant="outlined"
+          hide-details
+          aria-label="Nachtfenster beginnt"
+          class="night-window__select"
+          :disabled="saving.night_start_hour"
+          @update:model-value="(value) => saveSetting('night_start_hour', value)"
+        />
+        <span class="night-window__dash" aria-hidden="true">bis</span>
+        <v-select
+          :model-value="nightEnd"
+          :items="hourItems"
+          item-title="label"
+          item-value="value"
+          :item-props="(item) => ({ disabled: item.value === nightStart })"
+          density="compact"
+          variant="outlined"
+          hide-details
+          aria-label="Nachtfenster endet"
+          class="night-window__select"
+          :disabled="saving.night_end_hour"
+          @update:model-value="(value) => saveSetting('night_end_hour', value)"
+        />
+      </div>
+    </div>
+
+    <div v-if="actionError" class="background-action-error" role="alert">
+      <v-icon size="18">mdi-alert-circle-outline</v-icon>
+      <span>{{ actionError }}</span>
+    </div>
+
     <div v-if="!lanes.length && loading" class="background-state">
       <v-progress-circular indeterminate size="22" width="2" />
       <span>Hintergrundläufe werden geladen …</span>
@@ -52,12 +97,56 @@
               <span v-if="lane.schedule" class="lane-row__schedule">{{ lane.schedule }}</span>
             </div>
             <div class="lane-row__description">{{ lane.description }}</div>
+            <v-switch
+              v-if="lane.key === 'wiki_lint' && lane.state !== 'off'"
+              :model-value="wikiLintFix"
+              class="lane-row__switch"
+              color="primary"
+              density="compact"
+              hide-details
+              inset
+              :disabled="saving.wiki_lint_fix"
+              label="Unbelegte Fakten gleich als veraltet markieren"
+              @update:model-value="(value) => saveSetting('wiki_lint_fix', Boolean(value))"
+            />
             <div class="lane-row__meta">
               <span v-if="lastLine(lane, now)" :class="{ 'lane-row__error': lane.last?.status === 'failed' }">
                 {{ lastLine(lane, now) }}
               </span>
               <span v-if="lastLine(lane, now) && nextLine(lane, now)" class="lane-row__dot" aria-hidden="true">·</span>
               <span v-if="nextLine(lane, now)">{{ nextLine(lane, now) }}</span>
+            </div>
+            <div
+              v-if="lane.schedule_options?.length || lane.can_run_now || lane.state === 'requested'"
+              class="lane-row__controls"
+            >
+              <v-select
+                v-if="lane.schedule_options?.length"
+                :model-value="lane.schedule_value"
+                :items="lane.schedule_options"
+                item-title="label"
+                item-value="value"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="lane-row__select"
+                :aria-label="`${lane.label}: Zeitplan`"
+                :disabled="saving[lane.schedule_key]"
+                @update:model-value="(value) => saveSetting(lane.schedule_key, value)"
+              />
+              <v-btn
+                v-if="lane.can_run_now || lane.state === 'requested'"
+                class="lane-row__run"
+                variant="tonal"
+                size="small"
+                :loading="running[lane.key]"
+                :disabled="lane.state === 'requested'"
+                :aria-label="`${lane.label} jetzt ausführen`"
+                @click="runNow(lane)"
+              >
+                <v-icon size="16" start>mdi-play</v-icon>
+                {{ lane.state === 'requested' ? 'Angefordert' : 'Jetzt ausführen' }}
+              </v-btn>
             </div>
           </div>
           <v-btn
@@ -87,10 +176,15 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import SettingsInfoCard from './SettingsInfoCard.vue';
-import { getBackgroundOverview } from '../api/system';
-import { formatWhen, lastLine, nextLine, overviewLabel, stateLabel, stateTone as tone } from '../utils/backgroundLanes';
+import { getBaseUrl } from '../api/client';
+import { runBackupNow } from '../api/backup';
+import { getBackgroundOverview, runBackgroundLane } from '../api/system';
+import { useSettingsStore } from '../stores/settings';
+import {
+  formatWhen, hourOptions, lastLine, nextLine, overviewLabel, stateLabel, stateTone as tone
+} from '../utils/backgroundLanes';
 
 const props = defineProps({
   active: { type: Boolean, default: false }
@@ -99,8 +193,16 @@ const emit = defineEmits(['open-category']);
 
 // Der Worker gleicht ereignisgetriebene Läufe jede Minute ab; 10 s reichen für „läuft gerade“.
 const POLL_MS = 10_000;
+const settingsStore = useSettingsStore();
 const lanes = ref([]);
 const nightWindow = ref('');
+const nightStart = ref(1);
+const nightEnd = ref(6);
+const wikiLintFix = ref(true);
+const actionError = ref('');
+const saving = reactive({});
+const running = reactive({});
+const hourItems = hourOptions();
 const generatedAt = ref('');
 const loading = ref(false);
 const error = ref('');
@@ -112,14 +214,55 @@ const maintenance = computed(() => lanes.value.filter((lane) => lane.group === '
 const summaryLabel = computed(() => overviewLabel(lanes.value));
 const updatedLabel = computed(() => formatWhen(generatedAt.value, now.value));
 
-async function refresh() {
-  if (loading.value) return;
+function applyOverview(data) {
+  lanes.value = Array.isArray(data?.lanes) ? data.lanes : [];
+  nightWindow.value = data?.night_window || '';
+  if (Number.isInteger(data?.night_start_hour)) nightStart.value = data.night_start_hour;
+  if (Number.isInteger(data?.night_end_hour)) nightEnd.value = data.night_end_hour;
+  if (typeof data?.wiki_lint_fix === 'boolean') wikiLintFix.value = data.wiki_lint_fix;
+  generatedAt.value = data?.generated_at || '';
+}
+
+// Zeitpläne liegen im Einstellungsabschnitt „background“; danach die Übersicht neu laden,
+// damit „Als Nächstes …“ sofort zum neuen Zeitplan passt.
+async function saveSetting(key, value) {
+  if (!key || saving[key]) return;
+  saving[key] = true;
+  actionError.value = '';
+  try {
+    await settingsStore.patchSettings(getBaseUrl(), { background: { [key]: value } });
+    await refresh({ force: true });
+  } catch (err) {
+    actionError.value = err?.message || 'Zeitplan konnte nicht gespeichert werden.';
+  } finally {
+    saving[key] = false;
+  }
+}
+
+async function runNow(lane) {
+  if (running[lane.key]) return;
+  running[lane.key] = true;
+  actionError.value = '';
+  try {
+    if (lane.key === 'backup') {
+      await runBackupNow();
+      await refresh({ force: true });
+    } else {
+      applyOverview(await runBackgroundLane(lane.key));
+      now.value = new Date();
+    }
+  } catch (err) {
+    actionError.value = err?.message || `${lane.label} konnte nicht gestartet werden.`;
+  } finally {
+    running[lane.key] = false;
+  }
+}
+
+async function refresh({ force = false } = {}) {
+  if (loading.value && !force) return;
   loading.value = true;
   try {
-    const data = await getBackgroundOverview();
-    lanes.value = Array.isArray(data?.lanes) ? data.lanes : [];
-    nightWindow.value = data?.night_window || '';
-    generatedAt.value = data?.generated_at || '';
+    applyOverview(await getBackgroundOverview());
     error.value = '';
   } catch (err) {
     error.value = err?.message || 'Hintergrundläufe konnten nicht geladen werden.';
@@ -170,6 +313,98 @@ onBeforeUnmount(stopPolling);
   font-size: 0.86rem;
   line-height: 1.45;
   color: rgba(var(--v-theme-on-surface), 0.7);
+}
+
+.night-window {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+  border-radius: 14px;
+  background: rgba(var(--v-theme-primary), 0.045);
+}
+
+.night-window__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.night-window__title {
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+
+.night-window__description {
+  margin-top: 2px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  opacity: 0.72;
+}
+
+.night-window__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.night-window__select {
+  width: 104px;
+}
+
+.night-window__dash {
+  font-size: 0.82rem;
+  opacity: 0.7;
+}
+
+.background-action-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  color: rgb(var(--v-theme-error));
+  background: rgba(var(--v-theme-error), 0.08);
+}
+
+.lane-row__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.lane-row__select {
+  flex: 0 1 220px;
+  min-width: 170px;
+}
+
+.lane-row__controls:empty {
+  display: none;
+}
+
+.lane-row__select :deep(.v-field__input) {
+  font-size: 0.84rem;
+  min-height: 34px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.lane-row__run {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.lane-row__switch {
+  margin-top: 4px;
+}
+
+.lane-row__switch :deep(.v-label) {
+  font-size: 0.8rem;
+  opacity: 0.82;
 }
 
 .background-state {
@@ -331,13 +566,17 @@ onBeforeUnmount(stopPolling);
   opacity: 0.8;
 }
 
-@container (max-width: 560px) {
+@container (max-width: 620px) {
   .lane-row {
     flex-wrap: wrap;
   }
 
   .lane-row__link {
     margin-left: 23px;
+  }
+
+  .night-window {
+    flex-wrap: wrap;
   }
 }
 </style>

@@ -273,10 +273,12 @@ class CaseSummaryLaneTest(unittest.TestCase):
 class BackgroundLaneReportTest(unittest.TestCase):
     """Geplante Läufe melden sich im Reiter „Hintergrund“, ohne den Worker zu gefährden."""
 
+    next_due = worker_main.datetime(2026, 12, 19, 1, 0, tzinfo=worker_main.timezone.utc)
+
     def run_lane(self, function):
         calls = []
         with mock.patch.object(worker_main, "_report_lane", side_effect=lambda fn, *a, **kw: calls.append((fn.__name__, a, kw))):
-            worker_main._run_lane("trash", function, interval_seconds=3600)
+            worker_main._run_lane("trash", function, next_due=lambda: self.next_due)
         return calls
 
     def test_switched_off_lane_is_marked_off_without_start(self) -> None:
@@ -292,8 +294,7 @@ class BackgroundLaneReportTest(unittest.TestCase):
         self.assertEqual([name for name, _a, _kw in calls], ["start", "finish"])
         finish = calls[1][2]
         self.assertEqual(finish["summary"], {"documents": 2, "notes": 0})
-        self.assertAlmostEqual((finish["next_due_at"] - worker_main.datetime.now(worker_main.timezone.utc)).total_seconds(),
-                               3600, delta=5)
+        self.assertEqual(finish["next_due_at"], self.next_due)
 
     def test_failing_lane_is_reported_and_not_raised(self) -> None:
         def work(begin):
@@ -306,12 +307,46 @@ class BackgroundLaneReportTest(unittest.TestCase):
         self.assertEqual(calls[-1][2]["status"], "failed")
         self.assertEqual(str(calls[-1][2]["error"]), "Platte voll")
 
-    def test_restored_clocks_count_from_the_last_finish(self) -> None:
-        state = SimpleNamespace()
+    def check(self, stored, background=None, wiki=True, retention=30):
+        from types import SimpleNamespace as NS
+
+        app_settings = NS(
+            background=NS(**{"night_start_hour": 1, "night_end_hour": 6, "ocr_backfill": "hourly",
+                             "wiki_lint": "night", "wiki_backfill": "immediate", **(background or {})}),
+            wiki=NS(enabled=wiki), documents=NS(trash_retention_days=retention),
+        )
+        rows = {key: {"state": "idle", "last_finished_at": None, **row} for key, row in stored.items()}
+        local = worker_main.datetime(2026, 12, 18, 14, 0, tzinfo=worker_main.timezone.utc)
         with mock.patch.object(worker_main, "SessionLocal"), \
-                mock.patch("app.services.background_lanes.elapsed_since_finish", return_value={"trash": 600.0}):
-            worker_main._MainLoopState._restore_lane_clocks(state, 10_000.0)
-        self.assertEqual(state.last_trash_cleanup_at, 9_400.0)
-        # Noch nie gelaufen: beim ersten Durchgang fällig, egal wie lange der Rechner schon läuft.
-        self.assertEqual(state.last_wiki_lint_at, float("-inf"))
-        self.assertEqual(state.last_ocr_backfill_at, float("-inf"))
+                mock.patch("app.services.background_lanes.rows", return_value=rows), \
+                mock.patch.object(worker_main, "SettingsService") as service, \
+                mock.patch("app.services.background_schedule.local_now", return_value=local):
+            service.return_value.get_settings.return_value = app_settings
+            return worker_main._check_lanes()
+
+    def test_due_lanes_count_from_the_last_finish_in_the_database(self) -> None:
+        recent = worker_main.datetime(2026, 12, 18, 13, 30, tzinfo=worker_main.timezone.utc)
+        # Noch nie gelaufen: beim ersten Durchgang fällig – außer der Wissensprüfung, die nachts läuft.
+        self.assertEqual(self.check({}).due, ["trash", "ocr_backfill"])
+        # Vor 30 Minuten gelaufen: nichts fällig, auch nach einem Neustart des Workers.
+        self.assertEqual(self.check({"trash": {"last_finished_at": recent}, "ocr_backfill": {"last_finished_at": recent}}).due, [])
+        # Abgeschaltet ist nicht fällig, „Jetzt ausführen“ schon.
+        check = self.check({"ocr_backfill": {"state": "requested"}, "wiki_lint": {"state": "requested"}},
+                           background={"ocr_backfill": "off"}, retention=0)
+        self.assertEqual((check.due, check.requested), (["ocr_backfill", "wiki_lint"], {"ocr_backfill", "wiki_lint"}))
+
+    def test_lane_check_survives_database_errors(self) -> None:
+        with mock.patch.object(worker_main, "SessionLocal", side_effect=RuntimeError("DB weg")), \
+                self.assertLogs("papermind.worker", level="WARNING"):
+            self.assertIsNone(worker_main._check_lanes())
+
+    def test_wiki_backfill_waits_for_the_night_window_when_set_to_night(self) -> None:
+        from types import SimpleNamespace as NS
+
+        night = NS(settings=NS(background=NS(wiki_backfill="night", night_start_hour=1, night_end_hour=6)))
+        at = lambda hour: worker_main.datetime(2026, 12, 18, hour, 0, tzinfo=worker_main.timezone.utc)  # noqa: E731
+        with mock.patch("app.services.background_schedule.local_now", return_value=at(14)):
+            self.assertFalse(worker_main._wiki_backfill_allowed(night))
+            self.assertTrue(worker_main._wiki_backfill_allowed(None))
+        with mock.patch("app.services.background_schedule.local_now", return_value=at(2)):
+            self.assertTrue(worker_main._wiki_backfill_allowed(night))

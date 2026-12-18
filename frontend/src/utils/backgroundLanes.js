@@ -28,6 +28,7 @@ const STATE_LABELS = {
   running: 'Läuft',
   waiting: 'Wartet',
   paused: 'Pausiert',
+  requested: 'Angefordert',
   idle: 'Bereit',
   failed: 'Fehler',
   off: 'Aus',
@@ -39,7 +40,7 @@ export const stateLabel = (state) => STATE_LABELS[state] || STATE_LABELS.unknown
 
 /** Lampenfarbe: ok (grün), active (blau), warning (gelb), error (rot), muted (grau). */
 export function stateTone(state) {
-  if (state === 'running') return 'active';
+  if (state === 'running' || state === 'requested') return 'active';
   if (state === 'idle') return 'ok';
   if (state === 'waiting' || state === 'paused') return 'warning';
   if (state === 'failed' || state === 'stale') return 'error';
@@ -74,4 +75,9 @@ export function overviewLabel(lanes = []) {
   if (!lanes.length) return 'Hintergrundläufe';
   if (!failing) return 'Alles in Ordnung';
   return failing === 1 ? '1 Lauf mit Fehler' : `${failing} Läufe mit Fehler`;
+}
+
+/** Stunden 00–23 für das Nachtfenster: [{ value: 1, label: '01:00' }, …]. */
+export function hourOptions() {
+  return Array.from({ length: 24 }, (_, hour) => ({ value: hour, label: `${pad(hour)}:00` }));
 }

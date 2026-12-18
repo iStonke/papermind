@@ -1,6 +1,6 @@
 # Hintergrundläufe sichtbar und steuerbar – Plan
 
-Stand: 18.12.2026 · Status: **Etappe 1 umgesetzt (18.12.2026, uncommittet)**, Etappen 2–3 offen
+Stand: 18.12.2026 · Status: **Etappe 1 umgesetzt (8a605a2), Etappe 2 umgesetzt (18.12.2026)**, Etappe 3 offen
 Ziel: Ich sehe als Nutzer jederzeit, **was PaperMind im Hintergrund tut, wann es
 zuletzt lief, mit welchem Ergebnis und wann es wieder läuft** – und kann die
 schweren Läufe zeitlich steuern, ohne mich durch technische Schalter zu kämpfen.
@@ -220,6 +220,22 @@ Nachtfenster  [01:00] – [06:00]   Schwere KI- und OCR-Arbeit läuft bevorzugt 
 - „Jetzt ausführen“ (`requested_at`) für 5–8.
 - Zeitplan-Auswahl und Nachtfenster im Reiter; alte Schalter werden Links.
 - Schalter „Fakten ohne Beleg automatisch als veraltet markieren“ (`wiki_lint_fix`).
+
+**Umsetzung Etappe 2 – Abweichungen vom Plan:**
+- Keine Spalte `requested_at` und keine neue Migration: „Jetzt ausführen“ setzt den
+  Zustand der Spur auf `requested` (nie während eines laufenden Laufs). So entsteht keine
+  Migration parallel zur Sicherungs-Migration 130.
+- Der Worker prüft alle 5 s mit einer Abfrage (`_check_lanes`), welche geplanten Läufe
+  (Papierkorb, OCR nachholen, Wissensprüfung) fällig oder angefordert sind. Fälligkeit
+  kommt aus `background_schedule.is_due` mit `last_finished_at` aus der Datenbank; die
+  Prozess-Uhren und `_restore_lane_clocks` aus Etappe 1 entfallen.
+- „Nachts“ heißt bei der Wissensprüfung einmal je Nachtfenster, bei „OCR nachholen“
+  stündlich, aber nur im Fenster. Das Fenster darf über Mitternacht gehen.
+- „Stand der Dinge“ hat zusätzlich „Nur auf Anforderung“ (`off`); „Jetzt ausführen“
+  arbeitet alle geänderten Dossiers einmal ohne Zeitplan ab (`next_due(force=True)`).
+- Der nächste Termin im Reiter wird aus den Einstellungen und dem letzten Ende berechnet,
+  sodass ein Zeitplanwechsel sofort richtig angezeigt wird.
+- Die Datensicherung nutzt für „Jetzt ausführen“ den vorhandenen Weg `/api/backup/run`.
 
 ### Etappe 3 – Verlauf und Warnungen
 - `background_runs` + Aufräumen.

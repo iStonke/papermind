@@ -76,7 +76,6 @@ WORKER_ID = (
 
 AUTO_TAG_MAX_TAGS = 5
 AUTO_TAG_MAX_TEXT_CHARS = 6000
-TRASH_CLEANUP_INTERVAL_SECONDS = 3600
 BACKUP_CHECK_INTERVAL_SECONDS = 60
 JOB_RECLAIM_INTERVAL_SECONDS = 30
 SCANNER_CONFIG_SYNC_INTERVAL_SECONDS = 0.5
@@ -92,13 +91,15 @@ WORKER_MEMORY_LOG_INTERVAL_SECONDS = 900
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 # Ab diesem Anteil nicht zurückgebbaren Speichers am Container-Limit warnen.
 MEMORY_PRESSURE_WARN_RATIO = 0.85
-WIKI_LINT_INTERVAL_SECONDS = 24 * 3600
 # „Stand der Dinge“ der Dossiers: Prüfung auf fällige Aktualisierungen; nach einem Fehler
 # (z. B. Ollama nicht erreichbar) wird dasselbe Dossier erst später erneut versucht.
 CASE_SUMMARY_CHECK_INTERVAL_SECONDS = 300
 CASE_SUMMARY_RETRY_SECONDS = 6 * 3600
 # Zustand der ereignisgetriebenen Läufe für den Reiter „Hintergrund“ abgleichen.
 LANE_SNAPSHOT_INTERVAL_SECONDS = 60
+# Geplante Läufe und „Jetzt ausführen“ prüfen (eine kleine Abfrage): ein Klick greift
+# nach wenigen Sekunden, sobald Dokumentarbeit frei ist.
+LANE_DUE_CHECK_SECONDS = 5
 # Nach einem fehlgeschlagenen Haupt-Loop-Durchlauf (z. B. DB kurz weg) höchstens
 # so lange warten, bevor der nächste Versuch startet.
 MAIN_LOOP_ERROR_BACKOFF_MAX_SECONDS = 30.0
@@ -1879,18 +1880,11 @@ def _reclaim_orphaned_jobs() -> None:
 
 
 def _run_ocr_backfill(begin=lambda: None) -> dict | None:
-    """Periodischer OCR-Backfill: reiht in kleinen Chargen OCR-Jobs für
-    Dokumente ohne OCR ein und schließt so regelmäßig die Lücken. Über den
-    Settings-Schalter ``documents.ocr_backfill_enabled`` an-/abschaltbar.
+    """OCR-Backfill: reiht in kleinen Chargen OCR-Jobs für Dokumente ohne OCR ein
+    und schließt so regelmäßig die Lücken. Wann er läuft, regelt
+    ``background.ocr_backfill`` (stündlich, nachts, aus) im Reiter „Hintergrund“.
     """
     with SessionLocal() as db:
-        try:
-            app_settings = SettingsService(db).get_settings()
-        except Exception:  # pragma: no cover - settings should always load
-            logger.exception("ocr backfill: konnte Einstellungen nicht laden; übersprungen")
-            raise
-        if not app_settings.documents.ocr_backfill_enabled:
-            return None
         begin()
         result = DocumentService(db).backfill_ocr(
             limit=settings.ocr_backfill_batch_size,
@@ -1942,7 +1936,10 @@ def _run_backup_scheduler() -> None:
 
 
 def _run_wiki_lint(begin=lambda: None) -> dict | None:
-    """Daily owner-scoped integrity sweep for stale or detached wiki facts."""
+    """Nächtliche Prüfung je Nutzer auf unbelegte oder abgelöste Wissensfakten.
+
+    ``background.wiki_lint_fix`` entscheidet, ob unbelegte Fakten gleich als veraltet
+    markiert oder nur gemeldet werden."""
     from app.services.wiki import WikiService
 
     with SessionLocal() as db:
@@ -1950,13 +1947,14 @@ def _run_wiki_lint(begin=lambda: None) -> dict | None:
         if not runtime_settings.wiki.enabled:
             return None
         begin()
+        fix = runtime_settings.background.wiki_lint_fix
         owner_ids = list(
             db.scalars(select(User.id).where(User.is_active.is_(True)).order_by(User.created_at.asc()))
         )
         total_issues = 0
         total_fixed = 0
         for owner_id in owner_ids:
-            result = WikiService(db, owner_id).lint(fix=True)
+            result = WikiService(db, owner_id).lint(fix=fix)
             total_issues += len(result.issues)
             total_fixed += result.fixed_claims
         if total_issues or total_fixed:
@@ -1975,12 +1973,13 @@ def _report_lane(function, *args, **kwargs) -> None:
     background_lanes.report(SessionLocal, function, *args, **kwargs)
 
 
-def _run_lane(key: str, function, *, interval_seconds: float) -> None:
+def _run_lane(key: str, function, *, next_due=lambda: None) -> None:
     """Geplanten Lauf ausführen und im Reiter „Hintergrund“ melden.
 
     ``function(begin)`` ruft ``begin()``, sobald feststeht, dass es etwas tut, und liefert
-    Zählwerte – oder None, wenn der Lauf in den Einstellungen abgeschaltet ist.
-    Fehler werden gemeldet und geloggt, nie weitergereicht.
+    Zählwerte – oder None, wenn eine Voraussetzung fehlt (z. B. Wissen ausgeschaltet).
+    ``next_due()`` liefert danach den nächsten Termin. Fehler werden gemeldet und
+    geloggt, nie weitergereicht.
     """
     from app.services import background_lanes
 
@@ -1994,14 +1993,81 @@ def _run_lane(key: str, function, *, interval_seconds: float) -> None:
         summary = function(begin)
     except Exception as exc:  # noqa: BLE001 - Wartung darf den Worker nie anhalten
         logger.exception("background lane failed key=%s err=%s", key, exc)
-        _report_lane(background_lanes.finish, key, status="failed", error=exc,
-                     next_due_at=datetime.now(timezone.utc) + timedelta(seconds=interval_seconds))
+        _report_lane(background_lanes.finish, key, status="failed", error=exc, next_due_at=_lane_next_due(next_due))
         return
     if not begun and summary is None:
         _report_lane(background_lanes.plan, key, state="off", next_due_at=None)
         return
-    _report_lane(background_lanes.finish, key, summary=summary,
-                 next_due_at=datetime.now(timezone.utc) + timedelta(seconds=interval_seconds))
+    _report_lane(background_lanes.finish, key, summary=summary, next_due_at=_lane_next_due(next_due))
+
+
+def _lane_next_due(next_due):
+    try:
+        return next_due()
+    except Exception as exc:  # noqa: BLE001 - nur Anzeige
+        logger.warning("background lane next due failed err=%s", exc)
+        return None
+
+
+LANE_FUNCTIONS = {
+    "trash": lambda begin: _cleanup_expired_trash(begin),
+    "ocr_backfill": lambda begin: _run_ocr_backfill(begin),
+    "wiki_lint": lambda begin: _run_wiki_lint(begin),
+}
+
+
+class _LaneCheck:
+    """Ergebnis einer Prüfung: fällige geplante Läufe, Anforderungen, Einstellungen."""
+
+    def __init__(self, app_settings, due, requested):
+        self.settings = app_settings
+        self.due = due
+        self.requested = requested
+
+
+def _check_lanes() -> "_LaneCheck | None":
+    """Welche geplanten Läufe sind fällig, was wurde mit „Jetzt ausführen“ angefordert?
+
+    Fälligkeit zählt ab dem letzten Ende in der Datenbank – Neustarts holen nichts
+    doppelt nach, und ein nie gelaufener Lauf startet beim ersten Durchgang.
+    """
+    from app.services import background_lanes
+    from app.services import background_schedule as schedule
+
+    try:
+        with SessionLocal() as db:
+            stored = background_lanes.rows(db)
+            app_settings = SettingsService(db).get_settings()
+    except Exception as exc:  # noqa: BLE001 - ohne Tabelle (Migration fehlt) einfach später
+        logger.warning("background lane check failed err=%s", exc)
+        return None
+    local = schedule.local_now()
+    window = schedule.window_of(app_settings)
+    requested = {key for key, item in stored.items() if item["state"] == "requested"}
+    due = []
+    for key in schedule.SCHEDULED_LANES:
+        mode, interval = schedule.lane_plan(key, app_settings)
+        item = stored.get(key)
+        last = item["last_finished_at"] if item else None
+        if key in requested or schedule.is_due(mode, last, local=local, window=window, interval=interval):
+            due.append(key)
+    return _LaneCheck(app_settings, due, requested)
+
+
+def _scheduled_next_due(key, app_settings):
+    from app.services import background_schedule as schedule
+
+    def next_due():
+        mode, interval = schedule.lane_plan(key, app_settings)
+        local = schedule.local_now()
+        return schedule.next_run(mode, local, local=local, window=schedule.window_of(app_settings), interval=interval)
+
+    return next_due
+
+
+def _run_due_lanes(check: "_LaneCheck") -> None:
+    for key in check.due:
+        _run_lane(key, LANE_FUNCTIONS[key], next_due=_scheduled_next_due(key, check.settings))
 
 
 def _snapshot_event_lanes() -> None:
@@ -2370,6 +2436,8 @@ def _dispatch_wiki_backfill(loop: "_MainLoopState") -> bool:
     # Wie bisher nur bei freien Dokument-Spuren starten, damit OCR/Index Vorrang haben.
     if loop.document_dispatch.busy:
         return False
+    if not _wiki_backfill_allowed(getattr(loop, "lane_check", None)):
+        return False
     try:
         admission = acquire_write_activity()
     except MaintenanceActive:
@@ -2385,6 +2453,15 @@ def _dispatch_wiki_backfill(loop: "_MainLoopState") -> bool:
     except BaseException:
         admission.close()
         raise
+
+
+def _wiki_backfill_allowed(check: "_LaneCheck | None") -> bool:
+    """„Nachts“ (Reiter „Hintergrund“): gestartete Wissensaufbau-Läufe warten aufs Nachtfenster."""
+    if check is None or check.settings.background.wiki_backfill != "night":
+        return True
+    from app.services import background_schedule as schedule
+
+    return schedule.in_night_window(schedule.local_now(), schedule.window_of(check.settings))
 
 
 def _run_case_summary(owner_id: uuid.UUID, file_id: uuid.UUID, admission) -> None:
@@ -2422,6 +2499,12 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
             loop.summary_backoff[file_id] = time.monotonic() + CASE_SUMMARY_RETRY_SECONDS
         loop.summary_future = None
         loop.summary_file_id = None
+    check = getattr(loop, "lane_check", None)
+    if check is not None and "case_summary" in check.requested:
+        # „Jetzt ausführen“: alle geänderten Dossiers einmal, ohne Zeitplan.
+        check.requested.discard("case_summary")
+        loop.summary_forced = True
+        loop.last_case_summary_check_at = 0.0
     now = time.monotonic()
     if now - loop.last_case_summary_check_at < CASE_SUMMARY_CHECK_INTERVAL_SECONDS:
         return False
@@ -2432,11 +2515,12 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
     loop.summary_backoff = {key: until for key, until in loop.summary_backoff.items() if until > now}
     try:
         with SessionLocal() as db:
-            due = next_due(db, skip=frozenset(loop.summary_backoff))
+            due = next_due(db, skip=frozenset(loop.summary_backoff), force=getattr(loop, "summary_forced", False))
     except Exception:  # noqa: BLE001
         logger.exception("case summary check failed")
         return False
     if due is None:
+        loop.summary_forced = False
         _report_lane(lambda db: background_lanes.plan(db, "case_summary", **planned_refresh(db)))
         return False
     owner_id, file_id, reason = due
@@ -2464,50 +2548,24 @@ class _MainLoopState:
         self.summary_future: Future | None = None
         self.summary_file_id: uuid.UUID | None = None
         self.summary_backoff: dict[uuid.UUID, float] = {}
+        self.summary_forced = False
         # Erste Prüfung erst nach einem Intervall: der Worker startet zuerst die Dokumentarbeit.
         self.last_case_summary_check_at = time.monotonic()
         self.controlled_futures: dict[str, Future] = {}
         self.audio_future: Future | None = None
         self.wiki_future: Future | None = None
         now = time.monotonic()
-        self.last_trash_cleanup_at = 0.0
         self.last_user_cleanup_at = 0.0
         self.last_pdf_version_cleanup_at = 0.0
-        self.last_ocr_backfill_at = 0.0
         self.last_backup_check_at = 0.0
-        self.last_wiki_lint_at = 0.0
         self.last_scanner_job_maintenance_at = 0.0
         self.last_scanner_job_cleanup_at = 0.0
         self.last_memory_log_at = now
         self.last_job_reclaim_at = now
         self.last_lane_snapshot_at = 0.0
-        self._restore_lane_clocks(now)
-
-    def _restore_lane_clocks(self, now: float) -> None:
-        """Stündliche/tägliche Läufe zählen ab ihrem letzten Ende in der Datenbank,
-        nicht ab Prozessstart – sonst liefen sie nach jedem Neustart sofort wieder an.
-
-        Ohne Eintrag laufen sie beim ersten Durchgang. (Früher startete der Zähler bei
-        0 = Systemstart, sodass die tägliche Wissensprüfung in den ersten 24 Stunden
-        nach einem Neustart des Rechners nie lief.)"""
-        from app.services import background_lanes
-
-        try:
-            with SessionLocal() as db:
-                elapsed = background_lanes.elapsed_since_finish(db, {"trash", "ocr_backfill", "wiki_lint"})
-        except Exception as exc:  # noqa: BLE001 - ohne Tabelle (Migration fehlt) wie bisher sofort
-            logger.warning("background lane clocks unavailable err=%s", exc)
-            return
-        for key, attribute in (("trash", "last_trash_cleanup_at"), ("ocr_backfill", "last_ocr_backfill_at"),
-                               ("wiki_lint", "last_wiki_lint_at")):
-            setattr(self, attribute, now - elapsed[key] if key in elapsed else float("-inf"))
-
-
-def _report_import_prep_finished(future: Future) -> None:
-    from app.services import background_lanes
-
-    error = future.exception()
-    _report_lane(background_lanes.tally, "import_prep", ok=error is None, error=error)
+        # Geplante Läufe zählen ab ihrem letzten Ende in der Datenbank (siehe _check_lanes).
+        self.last_lane_due_check_at = 0.0
+        self.lane_check: _LaneCheck | None = None
 
 
 def _main_loop_iteration(loop: _MainLoopState) -> None:
@@ -2594,21 +2652,15 @@ def _main_loop_iteration(loop: _MainLoopState) -> None:
             loop.last_scanner_job_cleanup_at = now_monotonic
             _cleanup_old_scanner_jobs()
 
-        if now_monotonic - loop.last_trash_cleanup_at >= TRASH_CLEANUP_INTERVAL_SECONDS:
-            loop.last_trash_cleanup_at = now_monotonic
-            _run_lane("trash", _cleanup_expired_trash, interval_seconds=TRASH_CLEANUP_INTERVAL_SECONDS)
-
-        if now_monotonic - loop.last_ocr_backfill_at >= settings.ocr_backfill_interval_seconds:
-            loop.last_ocr_backfill_at = now_monotonic
-            _run_lane("ocr_backfill", _run_ocr_backfill, interval_seconds=settings.ocr_backfill_interval_seconds)
+        if now_monotonic - loop.last_lane_due_check_at >= LANE_DUE_CHECK_SECONDS:
+            loop.last_lane_due_check_at = now_monotonic
+            loop.lane_check = _check_lanes()
+            if loop.lane_check is not None:
+                _run_due_lanes(loop.lane_check)
 
         if now_monotonic - loop.last_backup_check_at >= BACKUP_CHECK_INTERVAL_SECONDS:
             loop.last_backup_check_at = now_monotonic
             _run_backup_scheduler()
-
-        if now_monotonic - loop.last_wiki_lint_at >= WIKI_LINT_INTERVAL_SECONDS:
-            loop.last_wiki_lint_at = now_monotonic
-            _run_lane("wiki_lint", _run_wiki_lint, interval_seconds=WIKI_LINT_INTERVAL_SECONDS)
 
         if now_monotonic - loop.last_lane_snapshot_at >= LANE_SNAPSHOT_INTERVAL_SECONDS:
             loop.last_lane_snapshot_at = now_monotonic

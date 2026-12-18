@@ -156,9 +156,10 @@ const sourceLabel = computed(() => {
 });
 
 // Nachts (Standard) erstellt der Worker erst im Nachtfenster neu, sonst kurz nach Änderungen.
-const refreshLabel = computed(() => (state.value?.schedule === 'immediate'
-  ? 'wird automatisch aktualisiert'
-  : 'wird nachts automatisch aktualisiert'));
+const refreshLabel = computed(() => ({
+  immediate: 'wird automatisch aktualisiert',
+  off: '„Neu erstellen“ aktualisiert'
+}[state.value?.schedule] || 'wird nachts automatisch aktualisiert'));
 const newLabel = computed(() => {
   const count = state.value?.new_documents || 0;
   return count === 1 ? '1 neues Dokument' : `${count} neue Dokumente`;

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { formatWhen, lastLine, nextLine, overviewLabel, stateLabel, stateTone } from '../src/utils/backgroundLanes.js';
+import {
+  formatWhen, hourOptions, lastLine, nextLine, overviewLabel, stateLabel, stateTone
+} from '../src/utils/backgroundLanes.js';
 
 const now = new Date(2026, 11, 18, 14, 0);
 const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).toISOString();
@@ -52,4 +54,22 @@ test('Reiter „Hintergrund“ ist in den Systemeinstellungen nur für Admins ei
   assert.match(settings, /<BackgroundRunsPanel[\s\S]*?@open-category=/);
   const icons = await readFile(new URL('../src/plugins/mdiIcons.js', import.meta.url), 'utf8');
   assert.match(icons, /mdiProgressClock/);
+});
+
+test('Nachtfenster-Stunden und angeforderte Läufe', () => {
+  const hours = hourOptions();
+  assert.equal(hours.length, 24);
+  assert.deepEqual(hours[1], { value: 1, label: '01:00' });
+  assert.deepEqual(hours[23], { value: 23, label: '23:00' });
+  assert.equal(stateLabel('requested'), 'Angefordert');
+  assert.equal(stateTone('requested'), 'active');
+});
+
+test('Zeitpläne stehen nur noch im Reiter „Hintergrund“, alte Schalter sind Links', async () => {
+  const settings = await readFile(new URL('../src/components/SettingsDialog.vue', import.meta.url), 'utf8');
+  assert.doesNotMatch(settings, /ocr_backfill_enabled|case_summary_schedule/);
+  assert.equal((settings.match(/Zeitplan unter „Hintergrund“/g) || []).length, 2);
+  const panel = await readFile(new URL('../src/components/BackgroundRunsPanel.vue', import.meta.url), 'utf8');
+  assert.match(panel, /patchSettings\(getBaseUrl\(\), \{ background: \{ \[key\]: value \} \}\)/);
+  assert.match(panel, /runBackgroundLane\(lane\.key\)/);
 });

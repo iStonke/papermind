@@ -1500,28 +1500,26 @@
               subtitle="OCR-Wartung und Bildqualität gescannter Seiten."
             />
 
-            <!-- OCR-Lücken automatisch schließen -->
-            <div
-              class="pm-setting-row"
-              role="button"
-              tabindex="0"
-              @click="toggleOcrBackfillFromRow"
-              @keydown="handleSettingRowShortcut($event, toggleOcrBackfillFromRow)"
-            >
+            <!-- OCR-Lücken automatisch schließen: Zeitplan im Reiter „Hintergrund“ -->
+            <div class="pm-setting-row">
               <div class="pm-setting-content">
                 <div class="pm-setting-label">OCR-Lücken automatisch schließen</div>
-                <div class="pm-setting-description">Sucht regelmäßig im Hintergrund nach Dokumenten ohne Texterkennung und holt das OCR automatisch nach.</div>
+                <div class="pm-setting-description">
+                  Sucht im Hintergrund nach Dokumenten ohne Texterkennung und holt das OCR nach –
+                  {{ ocrBackfillScheduleLabel }}.
+                </div>
               </div>
-              <v-switch
-                :model-value="settingsDraft.documents.ocr_backfill_enabled"
-                color="primary"
-                density="comfortable"
-                hide-details
-                :loading="isSettingSaving.ocr_backfill_enabled"
-                :disabled="isSettingSaving.ocr_backfill_enabled"
-                @click.stop
-                @update:model-value="onOcrBackfillEnabledChange"
-              />
+              <v-btn
+                v-if="auth.isAdmin"
+                variant="text"
+                size="small"
+                class="pm-setting-link"
+                style="text-transform: none; letter-spacing: 0"
+                @click="activeCategory = 'background'"
+              >
+                Zeitplan unter „Hintergrund“
+                <v-icon size="16" end>mdi-chevron-right</v-icon>
+              </v-btn>
             </div>
 
             <!-- OCR-Lücken jetzt schließen (manuelle Sofort-Aktion) -->
@@ -1756,32 +1754,29 @@
                 />
               </div>
 
-              <!-- Stand der Dinge: wann der Worker selbst neu erstellt -->
+              <!-- Stand der Dinge: Zeitplan im Reiter „Hintergrund“ -->
               <div
-                class="pm-setting-row pm-setting-row--column"
+                class="pm-setting-row"
                 :class="{ 'pm-setting-row--disabled': !settingsDraft.ollama.enabled }"
               >
                 <div class="pm-setting-content">
                   <div class="pm-setting-label">„Stand der Dinge“ automatisch aktualisieren</div>
                   <div class="pm-setting-description">
-                    Nachts arbeitet das Wissensmodell, ohne Fragen im Chat oder Importe auszubremsen;
-                    neue Dokumente erscheinen dann am nächsten Morgen. „Neu erstellen“ auf der Karte
-                    wirkt immer sofort.
+                    Die Dossier-Zusammenfassungen werden {{ caseSummaryScheduleLabel }} neu erstellt.
+                    „Neu erstellen“ auf der Karte wirkt immer sofort.
                   </div>
                 </div>
-                <v-select
-                  :model-value="settingsDraft.ollama.case_summary_schedule"
-                  :items="caseSummaryScheduleOptions"
-                  item-title="label"
-                  item-value="value"
-                  density="comfortable"
-                  variant="outlined"
-                  hide-details
-                  :loading="isSettingSaving.ollama_case_summary_schedule"
-                  :disabled="!settingsDraft.ollama.enabled || isSettingSaving.ollama_case_summary_schedule"
-                  class="pm-setting-select"
-                  @update:model-value="onCaseSummaryScheduleChange"
-                />
+                <v-btn
+                  v-if="auth.isAdmin"
+                  variant="text"
+                  size="small"
+                  class="pm-setting-link"
+                  style="text-transform: none; letter-spacing: 0"
+                  @click="activeCategory = 'background'"
+                >
+                  Zeitplan unter „Hintergrund“
+                  <v-icon size="16" end>mdi-chevron-right</v-icon>
+                </v-btn>
               </div>
 
               <!-- Max input chars -->
@@ -2474,7 +2469,6 @@ import {
   buildAutoOpenImportInboxPatch,
   buildAutoOcrPatch,
   buildAutoTaggingPatch,
-  buildOcrBackfillEnabledPatch,
   buildDrawerRememberStatePatch,
   buildTagDrawerRememberStatePatch,
   buildSidebarShowRecentPatch,
@@ -3779,23 +3773,6 @@ function toggleAutoOcrFromRow() {
   void onAutoOcrChange(!settingsDraft.documents.auto_ocr);
 }
 
-async function onOcrBackfillEnabledChange(nextValue) {
-  const nextBool = Boolean(nextValue);
-  if (nextBool === settingsDraft.documents.ocr_backfill_enabled) return;
-  const previous = settingsDraft.documents.ocr_backfill_enabled;
-  settingsStore.setDraftPatch({ documents: { ocr_backfill_enabled: nextBool } });
-  await patchSettingsWithRevert({
-    patch: buildOcrBackfillEnabledPatch(nextBool),
-    controlKey: 'ocr_backfill_enabled',
-    revert: () => settingsStore.setDraftPatch({ documents: { ocr_backfill_enabled: previous } })
-  });
-}
-
-function toggleOcrBackfillFromRow() {
-  if (isSettingSaving.ocr_backfill_enabled) return;
-  void onOcrBackfillEnabledChange(!settingsDraft.documents.ocr_backfill_enabled);
-}
-
 async function onAutoOpenImportInboxChange(nextValue) {
   const nextBool = Boolean(nextValue);
   if (nextBool === settingsDraft.documents.auto_open_import_inbox) return;
@@ -4223,22 +4200,20 @@ async function onOllamaChatModelChange(nextValue) {
   });
 }
 
-const caseSummaryScheduleOptions = [
-  { label: 'Nachts (01–06 Uhr)', value: 'night' },
-  { label: 'Kurz nach Änderungen', value: 'immediate' }
-];
-
-async function onCaseSummaryScheduleChange(nextValue) {
-  const schedule = nextValue === 'immediate' ? 'immediate' : 'night';
-  if (schedule === settingsDraft.ollama.case_summary_schedule) return;
-  const previous = settingsDraft.ollama.case_summary_schedule;
-  settingsStore.setDraftPatch({ ollama: { case_summary_schedule: schedule } });
-  await patchSettingsWithRevert({
-    patch: { ollama: { case_summary_schedule: schedule } },
-    controlKey: 'ollama_case_summary_schedule',
-    revert: () => settingsStore.setDraftPatch({ ollama: { case_summary_schedule: previous } })
-  });
-}
+// Zeitpläne der Hintergrundläufe stellt der Reiter „Hintergrund“ ein; hier nur der Hinweis.
+const nightWindowLabel = computed(() => {
+  const pad = (hour) => String(hour ?? 0).padStart(2, '0');
+  const background = settingsDraft.background || {};
+  return `${pad(background.night_start_hour ?? 1)}–${pad(background.night_end_hour ?? 6)} Uhr`;
+});
+const caseSummaryScheduleLabel = computed(() => ({
+  immediate: 'kurz nach Änderungen',
+  off: 'nur auf Anforderung'
+}[settingsDraft.background?.case_summary] || `nachts (${nightWindowLabel.value})`));
+const ocrBackfillScheduleLabel = computed(() => ({
+  night: `stündlich im Nachtfenster (${nightWindowLabel.value})`,
+  off: 'derzeit ausgeschaltet'
+}[settingsDraft.background?.ocr_backfill] || 'stündlich'));
 
 async function onOllamaMaxInputCharsChange(nextValue) {
   const chars = Number(nextValue) || 800;
