@@ -98,6 +98,9 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
 
         from app.services.case_file_summary import CaseFileSummaryService, fingerprint, next_due
         a, b = [api.Files(self.db, user) for user in self.users]
+        model = patch.object(CaseFileSummaryService, "chat_model", return_value="lokal-test")
+        current_model = model.start()
+        self.addCleanup(model.stop)
         empty = api.create(api.FileInput(title="Leer"), a)["id"]
         file_id = api.create(api.FileInput(title="Steuer"), a)["id"]
         api.link(file_id, api.LinkInput(kind="document", target_id=self.document(a.owner, "a.pdf", date(2024, 1, 1))), a)
@@ -106,8 +109,7 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
             return next_due(self.db, now=now, owner_id=a.owner)
 
         self.assertEqual(due(), (a.owner, file_id, "missing"))  # leeres Dossier wird übersprungen
-        with patch("app.services.case_file_summary.NoteAIService") as ai, \
-                patch("app.services.case_file_summary.SettingsService"):
+        with patch("app.services.case_file_summary.NoteAIService") as ai:
             ai.return_value.prepare.return_value = plan()
             ai.return_value.stream.return_value = answer("Ein Bescheid.", [])
             CaseFileSummaryService(self.db, a.owner).generate(file_id)
@@ -128,6 +130,13 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
         self.db.commit()
         self.assertIsNone(service.refresh_reason(file_id, now))
         self.assertEqual(service.refresh_reason(file_id, now + timedelta(days=8)), "aged")
+
+        # Anderes Modell eingestellt: sofort fällig, ohne Wartezeit.
+        current_model.return_value = "qwen2.5:7b"
+        self.assertEqual(service.refresh_reason(file_id, now), "model")
+        self.assertEqual(due(now), (a.owner, file_id, "model"))
+        current_model.return_value = ""  # Anbieterstandard: kein Vergleich möglich
+        self.assertIsNone(service.refresh_reason(file_id, now))
 
 
 if __name__ == "__main__":

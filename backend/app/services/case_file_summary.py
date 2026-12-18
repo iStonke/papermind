@@ -335,16 +335,24 @@ class CaseFileSummaryService:
             "can_generate": sources > 0,
         }
 
-    def refresh_reason(self, file_id, now=None):
+    def chat_model(self):
+        """Das eingestellte „Lokale Wissensmodell“ („“ = Standard des Anbieters)."""
+        return str(SettingsService(self.db, self.owner).get_settings().ollama.chat_model or "").strip()
+
+    def refresh_reason(self, file_id, now=None, chat_model=None):
         """Grund für eine Hintergrund-Aktualisierung oder None, wenn die Fassung aktuell ist."""
         now = now or datetime.now(timezone.utc)
         file, documents, events, notes = self.sources(file_id)
         if not (documents or events or notes):
             return None
-        stored = self._query("""SELECT source_fingerprint, created_at FROM case_file_summaries
+        stored = self._query("""SELECT source_fingerprint, created_at, model FROM case_file_summaries
                                 WHERE file_id=:id AND owner_id=:owner""", id=file_id).first()
         if stored is None:
             return "missing"
+        # Nach einem Modellwechsel (z. B. auf ein größeres Modell) sofort neu, nicht erst nach einer Woche.
+        current = self.chat_model() if chat_model is None else chat_model
+        if current and stored["model"] != current[:160]:
+            return "model"
         age = now - stored["created_at"]
         if stored["source_fingerprint"] != fingerprint(file, documents, events, notes) and age >= REFRESH_AFTER_CHANGE:
             return "changed"
@@ -365,7 +373,7 @@ class CaseFileSummaryService:
             raise NoteAIProviderError("Dossier-Zusammenfassungen sind nur mit dem lokalen Modell möglich.")
         # Dokumentwissen nutzt das lokale Wissensmodell (ollama.chat_model), das meist größer
         # und besser ist als das schnelle Schreibmodell; große Modelle brauchen auf dem Pi länger.
-        chat_model = str(SettingsService(self.db, self.owner).get_settings().ollama.chat_model or "").strip()
+        chat_model = self.chat_model()
         plan = replace(plan, model=chat_model or plan.model, fallback_model="", num_ctx=NUM_CTX,
                        timeout_seconds=max(plan.timeout_seconds, MIN_TIMEOUT_SECONDS))
         # Der KI-Aufruf dauert lokal Minuten; keine Transaktion darf so lange offen bleiben.
@@ -435,10 +443,14 @@ def next_due(db, *, skip=frozenset(), now=None, owner_id=None):
         WHERE CAST(:owner AS uuid) IS NULL OR f.owner_id=CAST(:owner AS uuid)
         ORDER BY s.created_at ASC NULLS FIRST, f.updated_at DESC, f.id
     """), {"owner": str(owner_id) if owner_id else None}).mappings().all()
+    models = {}
     for row in rows:
         if row["id"] in skip:
             continue
-        reason = CaseFileSummaryService(db, row["owner_id"]).refresh_reason(row["id"], now)
+        service = CaseFileSummaryService(db, row["owner_id"])
+        if row["owner_id"] not in models:
+            models[row["owner_id"]] = service.chat_model()
+        reason = service.refresh_reason(row["id"], now, chat_model=models[row["owner_id"]])
         if reason:
             return row["owner_id"], row["id"], reason
     return None
