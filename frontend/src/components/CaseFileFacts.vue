@@ -23,15 +23,9 @@
 
       <div v-if="!data.facts.length" class="cf-facts__empty">
         <v-icon size="28">mdi-format-quote-open</v-icon>
-        <template v-if="!data.wiki_enabled">
-          <p><b>Fakten stammen aus der Wissensbasis.</b> Die Entnahme von Fakten ist in den Einstellungen ausgeschaltet.</p>
-          <v-btn variant="text" size="small" prepend-icon="mdi-cog-outline" @click="ui.openSettings('wiki')">Einstellungen öffnen</v-btn>
-        </template>
-        <p v-else-if="!data.coverage.documents">Sobald das Dossier Dokumente enthält, erscheinen hier ihre wichtigsten Fakten.</p>
-        <p v-else-if="!data.coverage.evaluated">
-          <b>Die Dokumente wurden noch nicht ausgewertet.</b> Der Wissensaufbau entnimmt ihnen im Hintergrund belegte Fakten.
-        </p>
-        <p v-else>Keine wichtigen Fakten gefunden. {{ coverage }} wurden ausgewertet.</p>
+        <p><b v-if="status.title">{{ status.title }}</b> {{ status.text }}</p>
+        <v-btn v-if="status.action" variant="text" size="small" prepend-icon="mdi-cog-outline"
+          @click="ui.openSettings(status.action.category)">{{ status.action.label }}</v-btn>
       </div>
 
       <p v-else-if="!visibleFacts.length" class="cf-facts__none">
@@ -123,7 +117,9 @@
 import { computed, ref, watch } from 'vue';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { useUiStore } from '../stores/ui.js';
-import { coverageLabel, filterFacts, groupByDocument, groupByKind, sourceRow } from '../utils/caseFileFacts.js';
+import {
+  coverageLabel, coverageNote, factsStatus, filterFacts, groupByDocument, groupByKind, sourceRow,
+} from '../utils/caseFileFacts.js';
 import BaseDialog from './BaseDialog.vue';
 
 const props = defineProps({
@@ -189,11 +185,8 @@ function toggle(key) {
 const shown = computed(() => filterFacts(visibleFacts.value, query.value));
 const groups = computed(() => mode.value === 'document' ? groupByDocument(shown.value) : groupByKind(shown.value));
 const coverage = computed(() => coverageLabel(props.data?.coverage));
-const coverageHint = computed(() => {
-  const pending = props.data?.coverage?.pending || 0;
-  const base = 'Wörtliche Zitate, die der Wissensaufbau den Dokumenten entnommen und gegen den Text geprüft hat.';
-  return pending ? `${base} ${pending === 1 ? '1 Dokument wartet' : pending + ' Dokumente warten'} noch auf die Auswertung.` : base;
-});
+const coverageHint = computed(() => coverageNote(props.data));
+const status = computed(() => factsStatus(props.data));
 function pageText(source) {
   return source.page ? ', Seite ' + source.page : '';
 }

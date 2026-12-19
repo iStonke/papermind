@@ -57,10 +57,73 @@ export function factDocuments(facts) {
 }
 
 export function coverageLabel(coverage) {
-  const { documents = 0, evaluated = 0 } = coverage || {};
-  if (!documents) return '';
+  const { documents: all = 0, evaluated = 0, no_text: noText = 0 } = coverage || {};
+  // Dokumente ohne erkannten Text kann niemand auswerten; sie zählen nicht mit.
+  const documents = all - noText;
+  if (documents <= 0) return '';
   if (evaluated >= documents) return documents === 1 ? 'Aus 1 Dokument' : `Aus allen ${documents} Dokumenten`;
   return `Aus ${evaluated} von ${documents} Dokumenten`;
+}
+
+const count = (value, one, many) => `${value} ${value === 1 ? one : many}`;
+
+/** Wann der Lauf „Fakten entnehmen“ offene Dokumente auswertet (Zeitplan im Reiter „Hintergrund“). */
+export function extractionTiming(extraction) {
+  if (!extraction) return '';
+  if (extraction.schedule === 'off') return 'sobald der Lauf „Fakten entnehmen“ gestartet wird';
+  if (extraction.schedule === 'night') return `nachts (${extraction.window})`;
+  return 'sobald der Hintergrund frei ist';
+}
+
+function failedNote(coverage) {
+  const failed = coverage?.failed || 0;
+  if (!failed) return '';
+  const reason = coverage.last_error ? ` (${coverage.last_error})` : '';
+  return `Bei ${count(failed, 'Dokument', 'Dokumenten')} ist die Auswertung bisher gescheitert${reason}; der Lauf versucht es erneut.`;
+}
+
+/**
+ * Leerer Fakten-Reiter: warum leer und was hilft. Unterscheidet ausgeschaltete KI,
+ * noch nicht ausgewertete und ausgewertete Dokumente ohne Treffer – eine Quellseite
+ * der Wissensbasis allein heißt nicht „ausgewertet“.
+ */
+export function factsStatus(data) {
+  const coverage = data?.coverage || {};
+  const extraction = data?.extraction || {};
+  const pending = coverage.pending || 0;
+  const evaluated = coverage.evaluated || 0;
+  if (extraction.available === false) {
+    return { title: 'Fakten entnimmt das lokale Sprachmodell.', text: extraction.reason || '',
+      action: { label: 'Einstellungen öffnen', category: extraction.settings || 'local_ai' } };
+  }
+  if (!coverage.documents) {
+    return { title: '', text: 'Sobald das Dossier Dokumente enthält, erscheinen hier ihre wichtigsten Fakten.', action: null };
+  }
+  if (!evaluated && !pending) {
+    return { title: '', text: 'Die Dokumente dieses Dossiers enthalten keinen erkannten Text.', action: null };
+  }
+  const failed = failedNote(coverage);
+  const schedule = { label: 'Zeitplan ansehen', category: 'background' };
+  if (!evaluated) {
+    return { title: 'Noch nicht ausgewertet.',
+      text: [`Das lokale Sprachmodell sucht die wichtigsten Stellen aus ${count(pending, 'Dokument', 'Dokumenten')} heraus – ${extractionTiming(extraction)}.`, failed].filter(Boolean).join(' '),
+      action: schedule };
+  }
+  const more = pending ? `${count(pending, 'weiteres Dokument folgt', 'weitere Dokumente folgen')} ${extractionTiming(extraction)}.` : '';
+  return { title: '',
+    text: [`In ${count(evaluated, 'ausgewertetem Dokument', 'ausgewerteten Dokumenten')} hat das Modell keine wichtigen Fakten gefunden.`, more, failed].filter(Boolean).join(' '),
+    action: pending ? schedule : null };
+}
+
+/** Hinweis zur Abdeckung, wenn es schon Fakten gibt. */
+export function coverageNote(data) {
+  const coverage = data?.coverage || {};
+  const pending = coverage.pending || 0;
+  return [
+    'Wörtliche Zitate, die das lokale Sprachmodell den Dokumenten entnommen hat; jedes ist gegen den Text geprüft.',
+    pending ? `${count(pending, 'Dokument wartet', 'Dokumente warten')} noch – ${extractionTiming(data?.extraction)}.` : '',
+    failedNote(coverage),
+  ].filter(Boolean).join(' ');
 }
 
 /**

@@ -593,6 +593,7 @@ CaseSummarySchedule = Literal["night", "immediate", "off"]
 OcrBackfillSchedule = Literal["hourly", "night", "off"]
 WikiBackfillSchedule = Literal["immediate", "night"]
 WikiLintSchedule = Literal["night", "off"]
+WikiQuotesSchedule = Literal["night", "immediate", "off"]
 
 
 def _check_night_window(start, end):
@@ -607,6 +608,8 @@ class BackgroundSettingsRead(BaseModel):
     ocr_backfill: OcrBackfillSchedule = "hourly"
     wiki_backfill: WikiBackfillSchedule = "immediate"
     wiki_lint: WikiLintSchedule = "night"
+    # „Fakten entnehmen“: lokales Modell, auf dem Pi Minuten je Dokument.
+    wiki_quotes: WikiQuotesSchedule = "night"
     # Fakten ohne Beleg automatisch als „veraltet“ markieren (sonst nur melden).
     wiki_lint_fix: bool = True
 
@@ -623,6 +626,7 @@ class BackgroundSettingsPatch(BaseModel):
     ocr_backfill: OcrBackfillSchedule | None = None
     wiki_backfill: WikiBackfillSchedule | None = None
     wiki_lint: WikiLintSchedule | None = None
+    wiki_quotes: WikiQuotesSchedule | None = None
     wiki_lint_fix: bool | None = None
 
     @model_validator(mode="after")

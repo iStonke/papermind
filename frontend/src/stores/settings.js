@@ -258,6 +258,7 @@ function createDefaultSettings() {
       ocr_backfill: 'hourly',
       wiki_backfill: 'immediate',
       wiki_lint: 'night',
+      wiki_quotes: 'night',
       wiki_lint_fix: true
     },
     meta: {
@@ -271,7 +272,8 @@ const BACKGROUND_CHOICES = {
   case_summary: ['night', 'immediate', 'off'],
   ocr_backfill: ['hourly', 'night', 'off'],
   wiki_backfill: ['immediate', 'night'],
-  wiki_lint: ['night', 'off']
+  wiki_lint: ['night', 'off'],
+  wiki_quotes: ['night', 'immediate', 'off']
 };
 
 function normalizeBackground(raw, defaults) {

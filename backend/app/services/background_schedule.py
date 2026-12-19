@@ -102,7 +102,8 @@ def next_run(mode, last_finished, *, local, window=DEFAULT_WINDOW, interval=None
 TRASH_INTERVAL = timedelta(hours=1)
 # Läufe, die der Worker nach Plan startet und die „Jetzt ausführen“ kennen.
 SCHEDULED_LANES = ("trash", "ocr_backfill", "wiki_lint")
-RUNNABLE_LANES = SCHEDULED_LANES + ("case_summary",)
+# Ereignisgetriebene Läufe mit eigener Spur im Worker, die man trotzdem anstoßen kann.
+RUNNABLE_LANES = SCHEDULED_LANES + ("case_summary", "wiki_quotes")
 
 
 def lane_plan(key, settings):

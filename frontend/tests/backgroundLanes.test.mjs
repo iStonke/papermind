@@ -31,6 +31,8 @@ test('Letzter Lauf zeigt Ergebnis oder gekürzten Fehler', () => {
 
 test('Nächster Lauf: Termin, Ereignis oder Fortschritt', () => {
   assert.equal(nextLine({ state: 'idle', next: { at: at(19, 1) } }, now), 'Als Nächstes morgen 01:00');
+  assert.equal(nextLine({ state: 'idle', progress: '12 Dokumente offen', next: { at: at(19, 1) } }, now),
+    'Als Nächstes morgen 01:00 · 12 Dokumente offen');
   assert.equal(nextLine({ state: 'idle', next: { text: 'beim nächsten Import' } }, now), 'Beim nächsten Import');
   assert.equal(nextLine({ state: 'running', progress: '3 von 9 Dokumenten', next: { text: 'läuft' } }, now),
     'Läuft gerade · 3 von 9 Dokumenten');

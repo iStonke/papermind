@@ -1,6 +1,6 @@
 # Bereich „Fakten“ im Dossier – Plan
 
-Stand: 19.12.2026 · Status: **Etappe 1 umgesetzt (d7e7f64), Etappe 2 umgesetzt (37848fc)**
+Stand: 19.12.2026 · Status: **Etappe 1 umgesetzt (d7e7f64), Etappe 2 umgesetzt (37848fc), Nachtrag „Fakten entnehmen“ (Abschnitt 9)**
 
 Ziel: Im Dossier sehe ich die **wichtigsten Fakten aller seiner Dokumente auf
 einen Blick**: Beträge, Termine, Nummern, Vertragsinhalte. Jeder Fakt trägt
@@ -229,3 +229,35 @@ Migration 134 `case_file_hidden_facts`:
 2. Soll „Stand der Dinge“ später die gefilterten Fakten als zusätzliche Quelle
    bekommen? Das würde ihm mehr belegte Daten liefern. Vorerst nicht: erst prüfen,
    ob der Bereich selbst trägt.
+
+## 9. Nachtrag: leere Fakten auf PROD und der Lauf „Fakten entnehmen“
+
+Befund (19.12.2026): Auf PROD zeigten alle Dossiers „Keine wichtigen Fakten
+gefunden. Aus allen 19 Dokumenten wurden ausgewertet.“ Die Zitate entstehen nur
+durch den KI-Schritt der Wissensbasis (`wiki_extraction.py`). Er lief mitten im
+Wissensaufbau mit 90 s Zeitgrenze und bis zu 14.000 Zeichen in einem Aufruf –
+auf dem Pi (nur CPU) zu langsam. Der Fehler wurde nur geloggt, die Quellseite
+entstand ohne Zitate, und dank Idempotenz kam nie ein zweiter Versuch. Die
+Abdeckung zählte Quellseiten und meldete deshalb „alle ausgewertet“.
+
+Umsetzung:
+
+- **Wissensaufbau ohne KI:** `WikiService.refresh_document` kompiliert nur noch
+  die festen Angaben. Ein Neuaufbau ohne Zitate vergisst den Entnahme-Status,
+  damit das Dokument wieder an die Reihe kommt.
+- **Lauf „Fakten entnehmen“ (`wiki_quotes`):** eigene Worker-Spur, ein Dokument
+  zur Zeit, nur wenn Dokumentarbeit, Wissensaufbau und „Stand der Dinge“ ruhen.
+  Dossier-Dokumente zuerst. Zeitplan im Reiter „Hintergrund“: nachts (Standard),
+  sobald frei oder nur auf Anforderung; „Jetzt ausführen“ übergeht Plan und
+  Wartezeit.
+- **Statusbuch** `wiki_quote_extractions` (Migration 135): ok / gescheitert mit
+  Grund, Versuche, Modell, Texthash. Gescheiterte frühestens nach 6 Std. erneut,
+  höchstens 3 Versuche je Text und Modell; ein Modellwechsel zählt neu.
+  Vorhandene Zitate gelten bei der Migration als erledigt.
+- **Kleinere Aufrufe:** Teile bis 4.000 Zeichen, kurze Chunk-IDs (C1 …), schlanke
+  Antwort (nur Zitat, Gegenstand, Sicherheit), `num_ctx` 4096, mindestens 300 s
+  je Teil. Das Modell soll die Bezeichnung mitzitieren („IBAN: …“ statt nur der
+  Nummer), sonst fällt das Zitat durch den Rauschfilter.
+- **Ehrlicher Reiter:** Abdeckung zählt nur Dokumente, die das Modell wirklich
+  durchgesehen hat; Leertexte unterscheiden „KI aus“, „noch nicht ausgewertet
+  (nachts 01:00–06:00 Uhr)“, „gescheitert (Grund)“ und „nichts gefunden“.

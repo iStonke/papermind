@@ -199,6 +199,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "ocr_backfill": "hourly",
         "wiki_backfill": "immediate",
         "wiki_lint": "night",
+        "wiki_quotes": "night",
         "wiki_lint_fix": True,
     },
     "meta": {

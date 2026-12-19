@@ -59,8 +59,7 @@ from app.schemas.wiki import (
     WikiRevisionRead,
 )
 from app.services.chat_sessions import ChatSessionService
-from app.services.settings import SettingsService
-from app.services.wiki_extraction import WikiClaimExtractionService, WIKI_EXTRACTION_PROMPT_VERSION
+from app.services.wiki_extraction import WikiExtractionResult
 from app.services.wiki_trust import (
     ClaimValidationResult,
     WikiTrustValidator,
@@ -791,7 +790,15 @@ class WikiService:
         *,
         commit: bool = True,
         include_navigation: bool = True,
+        quotes: WikiExtractionResult | None = None,
     ) -> dict[str, Any]:
+        """Compile the source page of a document.
+
+        Without ``quotes`` only deterministic metadata is compiled; the language
+        model never runs here (it took minutes on the Pi and blocked document
+        jobs). The background lane "Fakten entnehmen" (``wiki_quotes``) extracts
+        the quotes later and calls this again with them.
+        """
         document_id = document.id if isinstance(document, Document) else document
         loaded = self.db.execute(
             select(Document)
@@ -816,7 +823,12 @@ class WikiService:
                 WikiUpdateProposal.status == "applied",
             )
         ).scalar_one_or_none()
-        if existing is not None:
+        if existing is not None and quotes is not None:
+            current_revision_id = self.db.scalar(
+                select(WikiPage.current_revision_id).where(WikiPage.id == existing.page_id)
+            ) if existing.page_id else None
+            idempotency_base = sha256_text(f"{idempotency_base}:quotes:{current_revision_id or ''}")
+        elif existing is not None:
             page_status = self.db.scalar(
                 select(WikiPage.status).where(
                     WikiPage.id == existing.page_id,
@@ -841,21 +853,15 @@ class WikiService:
         candidates = self._document_candidates(loaded, chunks)
         extraction_model: str | None = None
         prompt_version = WIKI_PROMPT_VERSION
-        runtime_settings = SettingsService(self.db).get_settings()
-        if (
-            runtime_settings.wiki.llm_claim_extraction
-            and runtime_settings.ollama.enabled
-            and chunks
-        ):
-            extraction = WikiClaimExtractionService(
-                base_url=runtime_settings.ollama.base_url,
-                model=runtime_settings.ollama.model,
-                timeout_seconds=runtime_settings.ollama.timeout_seconds,
-            ).extract(loaded, chunks)
-            extraction_model = extraction.model_name
-            prompt_version = extraction.prompt_version
+        if quotes is not None:
+            extraction_model = quotes.model_name
+            prompt_version = quotes.prompt_version
             existing_keys = {candidate.stable_key for candidate in candidates}
-            candidates.extend(candidate for candidate in extraction.claims if candidate.stable_key not in existing_keys)
+            candidates.extend(candidate for candidate in quotes.claims if candidate.stable_key not in existing_keys)
+        else:
+            # A recompile without quotes retires earlier quotes (they turn stale
+            # below); forgetting the extraction status queues the document again.
+            self.db.execute(text("DELETE FROM wiki_quote_extractions WHERE document_id = :id"), {"id": loaded.id})
         results = [self.validator.validate_claim(candidate) for candidate in candidates]
         valid_results = [result for result in results if result.valid_for_activation]
         invalid_results = [result for result in results if not result.valid_for_activation]

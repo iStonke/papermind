@@ -53,3 +53,29 @@ test('note body holds one quote block per fact with document and page', async ()
   assert.deepEqual(body.content[0].attrs, { text: 'zahlbar bis zum 14.05.2026', docId: 'doc-2', docTitle: 'Rechnung April.pdf', page: 1, bbox: null, origin: 'fact' });
   assert.equal(body.content[1].attrs.page, 2);
 });
+
+test('empty facts tab says why: model off, not yet evaluated, failed or nothing found', async () => {
+  const { factsStatus, coverageNote, coverageLabel: label } = await import('../src/utils/caseFileFacts.js');
+  const night = { available: true, schedule: 'night', window: '01:00–06:00 Uhr' };
+  const coverage = (values) => ({ documents: 19, evaluated: 0, failed: 0, no_text: 0, pending: 19, last_error: null, ...values });
+
+  const off = factsStatus({ coverage: coverage(), extraction: { available: false, reason: 'Die lokale KI ist ausgeschaltet.', settings: 'local_ai' } });
+  assert.equal(off.text, 'Die lokale KI ist ausgeschaltet.');
+  assert.deepEqual(off.action, { label: 'Einstellungen öffnen', category: 'local_ai' });
+
+  const waiting = factsStatus({ coverage: coverage({ failed: 2, last_error: 'Zeitüberschreitung des lokalen Modells' }), extraction: night });
+  assert.equal(waiting.title, 'Noch nicht ausgewertet.');
+  assert.equal(waiting.text, 'Das lokale Sprachmodell sucht die wichtigsten Stellen aus 19 Dokumenten heraus – nachts (01:00–06:00 Uhr). '
+    + 'Bei 2 Dokumenten ist die Auswertung bisher gescheitert (Zeitüberschreitung des lokalen Modells); der Lauf versucht es erneut.');
+  assert.equal(waiting.action.category, 'background');
+
+  const nothing = factsStatus({ coverage: coverage({ evaluated: 18, pending: 1 }), extraction: { ...night, schedule: 'immediate' } });
+  assert.equal(nothing.text, 'In 18 ausgewerteten Dokumenten hat das Modell keine wichtigen Fakten gefunden. '
+    + '1 weiteres Dokument folgt sobald der Hintergrund frei ist.');
+  assert.equal(factsStatus({ coverage: coverage({ evaluated: 1, pending: 0, documents: 1 }), extraction: night }).action, null);
+  assert.equal(factsStatus({ coverage: coverage({ pending: 0, no_text: 19 }), extraction: night }).text,
+    'Die Dokumente dieses Dossiers enthalten keinen erkannten Text.');
+
+  assert.equal(label({ documents: 5, evaluated: 4, no_text: 1 }), 'Aus allen 4 Dokumenten');
+  assert.match(coverageNote({ coverage: coverage({ evaluated: 9, pending: 10 }), extraction: night }), /10 Dokumente warten noch – nachts/);
+});

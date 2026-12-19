@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.schemas.wiki import WikiClaimRetractRequest
+from app.services import background_schedule, wiki_quotes
 from app.services.case_file_rules import member_ids
 from app.services.settings import SettingsService
 from app.services.wiki import WikiService
@@ -56,10 +57,19 @@ HIDDEN = "SELECT fact_key FROM case_file_hidden_facts WHERE owner_id = :owner AN
 # Schlüssel eines Belegs: Dokument und SHA-256 des Zitats (bzw. des normalisierten Texts).
 KEY = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{64}$")
 RETRACT_REASON = "Im Dossier als falsch gemeldet"
-EVALUATED = """
-    SELECT count(DISTINCT source_document_id) FROM wiki_pages
-    WHERE owner_id = :owner AND kind = 'source' AND status IN ('active', 'needs_review')
-      AND source_document_id = ANY(CAST(:ids AS uuid[]))
+# Ausgewertet heißt: Das lokale Modell hat den aktuellen Text durchgesehen (Lauf
+# „Fakten entnehmen“). Eine Quellseite allein genügt nicht – sie entsteht auch ohne KI.
+COVERAGE = """
+    SELECT count(*) FILTER (WHERE current AND q.status = 'ok') AS evaluated,
+           count(*) FILTER (WHERE current AND q.status = 'failed') AS failed,
+           count(*) FILTER (WHERE NOT has_text) AS no_text,
+           (array_agg(q.last_error ORDER BY q.attempted_at DESC)
+                FILTER (WHERE current AND q.status = 'failed'))[1] AS last_error
+    FROM documents d
+    LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
+    CROSS JOIN LATERAL (SELECT q.document_id IS NOT NULL AND q.text_hash IS NOT DISTINCT FROM d.text_hash AS current,
+                               EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id) AS has_text) state
+    WHERE d.owner_id = :owner AND d.id = ANY(CAST(:ids AS uuid[]))
 """
 
 
@@ -137,22 +147,37 @@ class CaseFileFactsService:
     def _facts(self, file_row):
         ids = [str(doc) for doc in member_ids(self.db, self.owner, file_row)]
         if not ids:
-            return ids, [], 0
+            return ids, []
         rows = self.db.execute(text(FACTS), {"owner": self.owner, "ids": ids}).mappings().all()
         hidden = {row[0] for row in self.db.execute(text(HIDDEN), {"owner": self.owner, "file": file_row["id"]})}
         facts = collect(rows)
         for fact in facts:
             fact["hidden"] = any(key in hidden for key in fact["keys"])
-        return ids, facts, self._scalar(EVALUATED, ids=ids) or 0
+        return ids, facts
+
+    def _coverage(self, ids):
+        row = self.db.execute(text(COVERAGE), {"owner": self.owner, "ids": ids}).mappings().one() if ids else {}
+        evaluated, failed, no_text = (int(row.get(name) or 0) for name in ("evaluated", "failed", "no_text"))
+        return {"documents": len(ids), "evaluated": evaluated, "failed": failed, "no_text": no_text,
+                "pending": max(len(ids) - evaluated - no_text, 0), "last_error": row.get("last_error")}
+
+    def _extraction(self):
+        """Ob und wann der Lauf „Fakten entnehmen“ arbeitet – für die Leertexte des Reiters."""
+        settings = SettingsService(self.db, self.owner).get_settings()
+        reason = wiki_quotes.unavailable(settings)
+        mode = settings.background.wiki_quotes
+        window = background_schedule.window_of(settings)
+        local = background_schedule.local_now()
+        waits = mode == "night" and not background_schedule.in_night_window(local, window)
+        # Wo man es einschaltet: „Wissen“ oder „KI-Anbieter“ (Einstellungsbereiche).
+        place = "wiki" if not (settings.wiki.enabled and settings.wiki.llm_claim_extraction) else "local_ai"
+        return {"available": reason is None, "reason": reason, "settings": place if reason else None, "schedule": mode,
+                "window": background_schedule.window_text(window),
+                "next_at": background_schedule.next_night_start(local, window) if waits else None}
 
     def read(self, file_row):
-        ids, facts, evaluated = self._facts(file_row)
-        wiki = SettingsService(self.db, self.owner).get_settings().wiki
-        return {
-            "facts": facts,
-            "coverage": {"documents": len(ids), "evaluated": evaluated, "pending": max(len(ids) - evaluated, 0)},
-            "wiki_enabled": bool(wiki.enabled and wiki.llm_claim_extraction),
-        }
+        ids, facts = self._facts(file_row)
+        return {"facts": facts, "coverage": self._coverage(ids), "extraction": self._extraction()}
 
     def _fact(self, file_row, key):
         """Fakt dieses Dossiers zu einem Belegschlüssel – fremde Schlüssel gibt es nicht."""

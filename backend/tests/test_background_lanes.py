@@ -240,15 +240,15 @@ class LaneStorageTest(unittest.TestCase):
 
 def _background(**overrides):
     values = {"night_start_hour": 1, "night_end_hour": 6, "case_summary": "night", "ocr_backfill": "hourly",
-              "wiki_backfill": "immediate", "wiki_lint": "night", "wiki_lint_fix": True}
+              "wiki_backfill": "immediate", "wiki_lint": "night", "wiki_quotes": "night", "wiki_lint_fix": True}
     values.update(overrides)
     return SimpleNamespace(**values)
 
 
 def _settings(**overrides):
     values = {
-        "ollama": SimpleNamespace(enabled=True),
-        "wiki": SimpleNamespace(enabled=True),
+        "ollama": SimpleNamespace(enabled=True, model="llama3.2:3b"),
+        "wiki": SimpleNamespace(enabled=True, llm_claim_extraction=True),
         "documents": SimpleNamespace(trash_retention_days=30),
         "background": _background(),
     }
@@ -266,7 +266,7 @@ def _row(key, **values):
 class OverviewTest(unittest.TestCase):
     now = datetime(2026, 12, 18, 13, 0, tzinfo=timezone.utc)
 
-    def render(self, rows, settings=None, backup=None, local=datetime(2026, 12, 18, 14, 0)):
+    def render(self, rows, settings=None, backup=None, local=datetime(2026, 12, 18, 14, 0), pending=0):
         tz = timezone(timedelta(hours=1))
         backup = backup or {"config": {"enabled": True, "time": "03:00"}, "is_running": False,
                             "last_run": {"status": "success", "started_at": self.now, "finished_at": self.now},
@@ -274,7 +274,8 @@ class OverviewTest(unittest.TestCase):
         with mock.patch.object(background_overview.background_lanes, "rows", return_value={r["key"]: r for r in rows}), \
                 mock.patch.object(background_overview, "SettingsService") as service, \
                 mock.patch("app.services.backup.BackupService") as backup_service, \
-                mock.patch.object(background_schedule, "local_now", return_value=local.replace(tzinfo=tz)):
+                mock.patch.object(background_schedule, "local_now", return_value=local.replace(tzinfo=tz)), \
+                mock.patch("app.services.wiki_quotes.pending_count", return_value=pending):
             service.return_value.get_settings.return_value = settings or _settings()
             backup_service.return_value.get_status.return_value = backup
             result = background_overview.overview(mock.Mock(), now=self.now)
@@ -313,16 +314,36 @@ class OverviewTest(unittest.TestCase):
 
     def test_switched_off_lanes_say_why(self):
         lanes_ = self.render([], settings=_settings(
-            ollama=SimpleNamespace(enabled=False),
-            wiki=SimpleNamespace(enabled=False),
+            ollama=SimpleNamespace(enabled=False, model=""),
+            wiki=SimpleNamespace(enabled=False, llm_claim_extraction=True),
             documents=SimpleNamespace(trash_retention_days=0),
             background=_background(ocr_backfill="off"),
         ), backup={"config": {"enabled": False}, "is_running": False, "last_run": None, "next_run_at": None})
-        for key in ("case_summary", "wiki_backfill", "ocr_backfill", "wiki_lint", "trash", "backup"):
+        for key in ("case_summary", "wiki_backfill", "wiki_quotes", "ocr_backfill", "wiki_lint", "trash", "backup"):
             self.assertEqual(lanes_[key]["state"], "off", key)
         self.assertEqual(lanes_["trash"]["next"]["text"], "Papierkorb wird nie automatisch geleert")
+        self.assertEqual(lanes_["wiki_quotes"]["next"]["text"], "Wissen ist ausgeschaltet")
         # Voraussetzung fehlt: kein Knopf. Nur per Zeitplan aus: weiter von Hand startbar.
         self.assertEqual([key for key, lane in lanes_.items() if lane.get("can_run_now")], ["ocr_backfill"])
+
+    def test_fact_extraction_waits_for_night_and_counts_open_documents(self):
+        failed = self.now - timedelta(hours=9)
+        lanes_ = self.render([_row("wiki_quotes", state="failed", last_finished_at=failed, last_status="failed",
+                                   last_summary={"updated": 2, "failed": 1},
+                                   last_error="Zeitüberschreitung des lokalen Modells")], pending=17)
+        lane = lanes_["wiki_quotes"]
+        self.assertEqual((lane["state"], lane["progress"], lane["next"]["at"].hour), ("failed", "17 Dokumente offen", 1))
+        self.assertEqual(lane["last"]["text"], "2 Dokumente ausgewertet, 1 fehlgeschlagen")
+        self.assertEqual(lane["last"]["error"], "Zeitüberschreitung des lokalen Modells")
+        self.assertEqual([option["value"] for option in lane["schedule_options"]], ["night", "immediate", "off"])
+        self.assertTrue(lane["can_run_now"])
+        # Sobald der Worker frei ist: kein Nachttermin.
+        lanes_ = self.render([], settings=_settings(background=_background(wiki_quotes="immediate")), pending=1)
+        self.assertEqual(lanes_["wiki_quotes"]["next"], {"text": "sobald Importe erledigt sind"})
+        # Lokale KI aus: kein Knopf, klarer Grund.
+        lanes_ = self.render([], settings=_settings(ollama=SimpleNamespace(enabled=False, model="x")))
+        self.assertEqual((lanes_["wiki_quotes"]["state"], lanes_["wiki_quotes"]["can_run_now"]), ("off", False))
+        self.assertEqual(lanes_["wiki_quotes"]["next"]["text"], "Die lokale KI ist ausgeschaltet")
 
     def test_silent_worker_and_running_summary(self):
         lanes_ = self.render([

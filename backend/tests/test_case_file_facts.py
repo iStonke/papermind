@@ -134,6 +134,8 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
                         quote, quote_hash, chunk_content_hash) VALUES (:id, :owner, :claim, :doc, :chunk, 2, :text,
                         :hash, 'h')""", id=uuid4(), owner=owner, claim=claim, doc=document_id, chunk=chunk,
                      text=value, hash=hashlib.sha256(value.encode()).hexdigest())
+        self.sql("""INSERT INTO wiki_quote_extractions (document_id, owner_id, status, quote_count)
+                    VALUES (:doc, :owner, 'ok', :count)""", doc=document_id, owner=owner, count=len(claims))
         self.db.commit()
 
     def test_only_active_quotes_of_member_documents_of_the_owner(self):
@@ -142,7 +144,8 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
         unevaluated = self.document(a.owner, "brief.pdf", date(2026, 5, 1))
         outsider = self.document(a.owner, "fremd.pdf", date(2026, 5, 2))
         file_id = api.create(api.FileInput(title="Praxis"), a)["id"]
-        self.assertEqual(api.read_facts(file_id, a)["coverage"], {"documents": 0, "evaluated": 0, "pending": 0})
+        self.assertEqual(api.read_facts(file_id, a)["coverage"], {"documents": 0, "evaluated": 0, "failed": 0,
+                                                                  "no_text": 0, "pending": 0, "last_error": None})
         for doc in (member, unevaluated):
             api.link(file_id, api.LinkInput(kind="document", target_id=doc), a)
         self.evaluate(a.owner, member, [
@@ -160,8 +163,21 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
                          [("Gesamtbetrag 150,00 EUR", "amount"), ("Diagnose: HWS-BWS-Syndrom", "other")])
         self.assertEqual(result["facts"][0]["sources"],
                          [{"id": str(member), "title": "rechnung.pdf", "date": "2026-04-30", "page": 2}])
-        self.assertEqual(result["coverage"], {"documents": 2, "evaluated": 1, "pending": 1})
-        self.assertIn("wiki_enabled", result)
+        # Ohne Text gibt es nichts zu entnehmen; das zählt nicht als offen.
+        self.assertEqual(result["coverage"], {"documents": 2, "evaluated": 1, "failed": 0, "no_text": 1,
+                                              "pending": 0, "last_error": None})
+        self.assertEqual(set(result["extraction"]), {"available", "reason", "settings", "schedule", "window", "next_at"})
+
+        # Eine gescheiterte Entnahme ist offen und nennt ihren Grund.
+        self.sql("""INSERT INTO doc_chunks (id, doc_id, chunk_index, text, char_len, content_hash)
+                    VALUES (:id, :doc, 0, 'Text', 4, 'h')""", id=uuid4(), doc=unevaluated)
+        self.sql("""INSERT INTO wiki_quote_extractions (document_id, owner_id, status, attempts, last_error)
+                    VALUES (:doc, :owner, 'failed', 1, 'Zeitüberschreitung des lokalen Modells')""",
+                 doc=unevaluated, owner=a.owner)
+        self.db.commit()
+        self.assertEqual(api.read_facts(file_id, a)["coverage"], {
+            "documents": 2, "evaluated": 1, "failed": 1, "no_text": 0, "pending": 1,
+            "last_error": "Zeitüberschreitung des lokalen Modells"})
 
         # Gelöschte Dokumente liefern keine Fakten mehr; fremde Besitzer sehen das Dossier nicht.
         self.sql("UPDATE documents SET is_deleted=true WHERE id=:id", id=member)

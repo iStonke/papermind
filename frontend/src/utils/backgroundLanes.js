@@ -60,13 +60,12 @@ export function lastLine(lane, now = new Date()) {
   return [`Zuletzt ${when}`, last.text].filter(Boolean).join(' · ');
 }
 
-/** „Als Nächstes morgen 01:00“, „Beim nächsten Import“ oder „Läuft gerade · 3 von 9 Dokumenten“. */
+/** „Als Nächstes morgen 01:00 · 12 Dokumente offen“, „Beim nächsten Import“ oder „Läuft gerade · 3 von 9 Dokumenten“. */
 export function nextLine(lane, now = new Date()) {
   if (lane?.state === 'running') return ['Läuft gerade', lane.progress].filter(Boolean).join(' · ');
   const next = lane?.next || {};
   const when = formatWhen(next.at, now);
-  if (when) return `Als Nächstes ${when}`;
-  return [capitalize(next.text), lane?.progress].filter(Boolean).join(' · ');
+  return [when ? `Als Nächstes ${when}` : capitalize(next.text), lane?.progress].filter(Boolean).join(' · ');
 }
 
 /** Kopfzeile: „Alles in Ordnung“ oder „2 Läufe mit Fehler“. */

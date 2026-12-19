@@ -29,6 +29,9 @@ LANES = [
      "Fasst Dossiers mit dem lokalen Wissensmodell zusammen.", "runs", "local_ai", "KI-Anbieter"),
     ("wiki_backfill", "Wissensaufbau",
      "Wertet Dokumente für die Wissensbasis aus.", "runs", "wiki", "Wissen"),
+    ("wiki_quotes", "Fakten entnehmen",
+     "Sucht mit dem lokalen Modell wichtige wörtliche Zitate in Dokumenten heraus – die Fakten der Dossiers.",
+     "runs", "local_ai", "KI-Anbieter"),
     ("ocr_backfill", "OCR nachholen",
      "Macht Dokumente ohne Texterkennung nachträglich durchsuchbar.", "runs", "ai", "Texterkennung"),
     ("wiki_lint", "Wissensprüfung",
@@ -49,6 +52,7 @@ SCHEDULE_OPTIONS = {
     "ocr_backfill": [("hourly", "Stündlich"), ("night", "Nachts, stündlich"), ("off", "Aus")],
     "wiki_backfill": [("immediate", "Sofort"), ("night", "Nachts")],
     "wiki_lint": [("night", "Nachts"), ("off", "Aus")],
+    "wiki_quotes": [("night", "Nachts"), ("immediate", "Sobald der Worker frei ist"), ("off", "Nur auf Anforderung")],
 }
 REQUESTED_TEXT = "startet, sobald Dokumentarbeit frei ist"
 
@@ -70,6 +74,7 @@ def run_text(key, summary, status):
         "import_prep": ("updated", "Datei vorbereitet", "Dateien vorbereitet"),
         "case_summary": ("updated", "Dossier aktualisiert", "Dossiers aktualisiert"),
         "wiki_backfill": ("processed", "Dokument ausgewertet", "Dokumente ausgewertet"),
+        "wiki_quotes": ("updated", "Dokument ausgewertet", "Dokumente ausgewertet"),
     }
     if key in counted:
         name, one, many = counted[key]
@@ -156,6 +161,29 @@ def _wiki_backfill(row, settings, now):
     return {"schedule": "wenn du ihn startest", "progress": progress, "last": _last(row, text), "next": {"text": next_text}}
 
 
+def _wiki_quotes(row, settings, now, db=None):
+    from app.services import wiki_quotes
+
+    reason = wiki_quotes.unavailable(settings)
+    result = {"last": _last(row, _row_text("wiki_quotes", row)), "can_run_now": not reason}
+    if reason:
+        return {**result, "state": "off", "next": {"text": reason.rstrip(".")}}
+    if row and row["state"] == "running":
+        return {**result, "next": {"text": "läuft"}}
+    pending = wiki_quotes.pending_count(db, settings) if db is not None else 0
+    waiting = _count(pending, "Dokument offen", "Dokumente offen") if pending else None
+    mode = settings.background.wiki_quotes
+    if mode == "off":
+        return {**result, "state": "off", "next": {"text": "nur über „Jetzt ausführen“"}}
+    if mode == "night":
+        local = background_schedule.local_now()
+        window = background_schedule.window_of(settings)
+        if not background_schedule.in_night_window(local, window):
+            return {**result, "progress": waiting, "next": {"at": background_schedule.next_night_start(local, window)}}
+    return {**result, "progress": waiting,
+            "next": {"text": "sobald Importe erledigt sind" if pending else "beim nächsten neuen Dokument"}}
+
+
 def _planned_next(key, row, settings):
     """Nächster Termin eines geplanten Laufs aus Einstellungen und letztem Ende."""
     if row and row["state"] == "running":
@@ -233,8 +261,8 @@ def _backup(db):
 
 BUILDERS = {
     "documents": _documents, "import_prep": _import_prep, "case_summary": _case_summary,
-    "wiki_backfill": _wiki_backfill, "ocr_backfill": _ocr_backfill, "wiki_lint": _wiki_lint,
-    "trash": _trash, "maintenance": _maintenance,
+    "wiki_backfill": _wiki_backfill, "wiki_quotes": _wiki_quotes, "ocr_backfill": _ocr_backfill,
+    "wiki_lint": _wiki_lint, "trash": _trash, "maintenance": _maintenance,
 }
 
 
@@ -246,7 +274,12 @@ def overview(db, *, now=None):
     for key, label, description, group, category, category_label in LANES:
         row = stored.get(key)
         try:
-            built = _backup(db) if key == "backup" else BUILDERS[key](row, settings, now)
+            if key == "backup":
+                built = _backup(db)
+            elif key == "wiki_quotes":
+                built = _wiki_quotes(row, settings, now, db)
+            else:
+                built = BUILDERS[key](row, settings, now)
         except Exception as exc:  # noqa: BLE001 - eine kaputte Zeile darf den Reiter nicht leeren
             logger.warning("background overview lane failed key=%s err=%s", key, exc)
             built = {"state": "unknown", "last": {}, "next": {}}
@@ -274,6 +307,12 @@ def overview(db, *, now=None):
             "wiki_lint_fix": settings.background.wiki_lint_fix, "generated_at": now}
 
 
+def _quotes_unavailable(settings):
+    from app.services import wiki_quotes
+
+    return wiki_quotes.unavailable(settings)
+
+
 def request_run(db, key):
     """„Jetzt ausführen“ für einen geplanten Lauf (nur, wenn seine Voraussetzungen erfüllt sind)."""
     if key not in background_schedule.RUNNABLE_LANES:
@@ -282,6 +321,7 @@ def request_run(db, key):
     missing = {
         "case_summary": not settings.ollama.enabled and "Die lokale KI ist ausgeschaltet.",
         "wiki_lint": not settings.wiki.enabled and "Wissen ist ausgeschaltet.",
+        "wiki_quotes": _quotes_unavailable(settings),
         "trash": settings.documents.trash_retention_days <= 0 and "Der Papierkorb wird nie automatisch geleert.",
     }.get(key)
     if missing:
@@ -290,7 +330,8 @@ def request_run(db, key):
 
 
 # Läufe mit Verlauf: Dokumentverarbeitung zählt nur 24 Std., Aufräumarbeiten laufen ständig.
-HISTORY_LANES = ("import_prep", "backup", "case_summary", "wiki_backfill", "ocr_backfill", "wiki_lint", "trash")
+HISTORY_LANES = ("import_prep", "backup", "case_summary", "wiki_backfill", "wiki_quotes", "ocr_backfill", "wiki_lint",
+                 "trash")
 HISTORY_LIMIT = 20
 
 
