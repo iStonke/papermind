@@ -16,6 +16,7 @@ from app.schemas.backup import (
 )
 from app.schemas.common import OkResponse
 from app.services.backup import (
+    BackupBusy,
     BackupService,
     read_restore_status,
     run_backup_in_background,
@@ -45,14 +46,19 @@ def test_backup_connection(db: Session = Depends(get_db, scope="function")) -> B
 
 
 @router.post("/run", response_model=BackupRunStartResponse, summary="Backup jetzt starten")
-def run_backup_now(db: Session = Depends(get_db, scope="function")) -> BackupRunStartResponse:
+def run_backup_now() -> BackupRunStartResponse:
     restore = read_restore_status() or {}
     if restore.get("status") in {"starting", "running"}:
         return BackupRunStartResponse(started=False, message="Eine Wiederherstellung läuft gerade.")
-    status = BackupService(db).get_status()
-    if status.get("is_running"):
-        return BackupRunStartResponse(started=False, message="Ein Backup läuft bereits.")
-    threading.Thread(target=run_backup_in_background, kwargs={"kind": "manual"}, daemon=True).start()
+    try:
+        admission = BackupService.acquire_operation()
+    except BackupBusy as error:
+        return BackupRunStartResponse(started=False, message=str(error))
+    try:
+        threading.Thread(target=run_backup_in_background, args=(admission,), daemon=True).start()
+    except BaseException:
+        admission.close()
+        raise
     return BackupRunStartResponse(started=True, message="Backup gestartet.")
 
 
