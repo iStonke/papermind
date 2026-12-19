@@ -1,6 +1,6 @@
 # Bereich „Fakten“ im Dossier – Plan
 
-Stand: 19.12.2026 · Status: **Etappe 1 umgesetzt (d7e7f64), Etappe 2 umgesetzt (ea2c236)**
+Stand: 19.12.2026 · Status: **Etappe 1 umgesetzt (d7e7f64), Etappe 2 umgesetzt (37848fc)**
 
 Ziel: Im Dossier sehe ich die **wichtigsten Fakten aller seiner Dokumente auf
 einen Blick**: Beträge, Termine, Nummern, Vertragsinhalte. Jeder Fakt trägt
