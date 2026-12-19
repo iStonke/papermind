@@ -14,7 +14,6 @@ import {
   deleteDocument as apiDeleteDocument,
   getDocument,
   listDocuments,
-  listSmartFolderDocuments,
   markDocumentViewed,
   markDocumentUnread,
   patchDocument as apiPatchDocument,
@@ -46,14 +45,11 @@ export const useDocumentStore = defineStore('documents', () => {
   /**
    * Lädt die Dokumentenliste.
    * @param {string} queryString - fertig gebauter Query-String
-   * @param {string|null} [smartFolderId] - wenn gesetzt, Ordner-Endpoint
    */
-  async function fetchDocuments(queryString, smartFolderId = null) {
+  async function fetchDocuments(queryString) {
     isLoadingDocuments.value = true;
     try {
-      const payload = smartFolderId
-        ? await listSmartFolderDocuments(smartFolderId, queryString)
-        : await listDocuments(queryString);
+      const payload = await listDocuments(queryString);
       documents.value = payload?.items ?? [];
     } catch (error) {
       const message = mapApiError(error, 'Dokumente konnten nicht geladen werden.');

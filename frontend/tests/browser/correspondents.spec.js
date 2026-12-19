@@ -129,7 +129,7 @@ async function prepareWorkspace(page, { failUtilityOnce = false, themeMode = 'li
       return mutateDocumentTypes({ route, request, path, documents });
     }
     if (path === '/api/document-types') return json({ items: documentTypes });
-    if (path.startsWith('/api/notes') || ['/api/tags', '/api/saved-searches', '/api/smart-folders', '/api/scanners'].includes(path)) return json([]);
+    if (path.startsWith('/api/notes') || ['/api/tags', '/api/saved-searches', '/api/scanners'].includes(path)) return json([]);
     if (path.includes('/annotations')) return json([]);
     if (path.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' });
     return json({});

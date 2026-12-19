@@ -1,15 +1,15 @@
+import json
 import unittest
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 
 from app.core.errors import BadRequestError, ConflictError
 from app.db.session import SessionLocal
 from app.models.document import Document
 from app.models.document_type import DocumentType
-from app.models.smart_folder import SmartFolder
 from app.models.user import User
 from app.schemas.document_types import DocumentTypeAssignmentRequest, DocumentTypeCreateRequest, DocumentTypeUpdateRequest
 from app.services.document_types import DocumentTypeService
@@ -72,21 +72,29 @@ class DocumentTypeAssignmentTest(unittest.TestCase):
             self.service.assign_documents(payload)
         self.db.commit.assert_not_called()
 
-    def test_rename_updates_exact_folder_rules_in_the_same_transaction(self):
+    def test_rename_updates_exact_dossier_rules_in_the_same_transaction(self):
         self.target.name = "Altbeleg"
         nested_in = {"field": "category", "op": "in", "value": ["altbeleg", "Vertrag", "BELEG"]}
         nested_not_in = {"field": "document_type", "op": "not_in", "value": ["Altbeleg"]}
         contains = {"field": "document_type", "op": "contains", "value": "Altbeleg"}
         title = {"field": "title", "op": "equals", "value": "Altbeleg"}
-        folder = SimpleNamespace(query_json={"version": 1, "group": {"op": "AND", "rules": [
+        rules = {"version": 1, "group": {"op": "AND", "rules": [
             {"field": "document_type", "op": "equals", "value": "ALTBELEG"},
             {"type": "group", "group": {"op": "OR", "rules": [nested_in, nested_not_in, contains, title]}},
-        ]}})
-        self.db.scalars.return_value = [folder]
+        ]}}
+        file_id = uuid.uuid4()
+        self.db.execute.return_value.all.return_value = [(file_id, rules)]
 
         self.service.update_document_type(self.target.id, DocumentTypeUpdateRequest(name="Beleg"))
 
-        exact, nested = folder.query_json["group"]["rules"]
+        statements = [(str(call.args[0]), call.args[1] if len(call.args) > 1 else {})
+                      for call in self.db.execute.call_args_list]
+        rename_query = next(sql for sql, _ in statements if "documents.owner_id" in sql)
+        # Dossierregeln desselben Besitzers werden im selben Zug mit angepasst.
+        self.assertTrue(any("FROM case_files WHERE owner_id = :owner" in sql for sql, _ in statements))
+        update = next(params for sql, params in statements if sql.startswith("UPDATE case_files"))
+        self.assertEqual(update["id"], file_id)
+        exact, nested = json.loads(update["rules"])["group"]["rules"]
         self.assertEqual(exact["value"], "Beleg")
         self.assertEqual(nested["group"]["rules"], [
             {**nested_in, "value": ["Beleg", "Vertrag"]},
@@ -94,11 +102,6 @@ class DocumentTypeAssignmentTest(unittest.TestCase):
             contains,
             title,
         ])
-        self.assertIn("smart_folders.owner_id", str(self.db.scalars.call_args.args[0]))
-        rename_query, case_file_query = (str(call.args[0]) for call in self.db.execute.call_args_list[-2:])
-        self.assertIn("documents.owner_id", rename_query)
-        # Dossierregeln desselben Besitzers werden im selben Zug mit angepasst.
-        self.assertIn("FROM case_files WHERE owner_id = :owner", case_file_query)
         self.assertIn("lower(trim(documents.document_type))", rename_query)
         self.db.commit.assert_called_once()
 
@@ -172,10 +175,20 @@ class DocumentTypeAssignmentIntegrationTest(unittest.TestCase):
                 query = {"version": 1, "group": {"op": "AND", "rules": [
                     {"field": "document_type", "op": "equals", "value": "rechnung"}
                 ]}}
-                own_folder = SmartFolder(owner_id=owner.id, name="Eigene Rechnungen", query_json=query)
-                other_folder = SmartFolder(owner_id=other.id, name="Andere Rechnungen", query_json=query)
-                db.add_all([first, second, foreign, trashed, trash_only, source, unused, own_folder, other_folder])
+                db.add_all([first, second, foreign, trashed, trash_only, source, unused])
+                file_ids = {}
+                for user, title in ((owner, "Eigene Rechnungen"), (other, "Andere Rechnungen")):
+                    file_ids[user.id] = db.execute(text(
+                        "INSERT INTO case_files (id, owner_id, title, category, icon, color, rules_enabled, rules_json) "
+                        "VALUES (gen_random_uuid(), :owner, :title, 'general', 'mdi-folder-outline', '#5B6E9A', true, "
+                        "CAST(:rules AS jsonb)) RETURNING id"
+                    ), {"owner": user.id, "title": title, "rules": json.dumps(query)}).scalar_one()
                 db.commit()
+
+                def rule_value(user):
+                    rules = db.execute(text("SELECT rules_json FROM case_files WHERE id = :id"),
+                                       {"id": file_ids[user.id]}).scalar_one()
+                    return rules["group"]["rules"][0]["value"]
 
                 payload = DocumentTypeAssignmentRequest(
                     document_ids=[first.id, foreign.id], source_document_type=None, target_id=source.id
@@ -194,8 +207,8 @@ class DocumentTypeAssignmentIntegrationTest(unittest.TestCase):
                 self.assertEqual(first.document_type, "Zahlungsbeleg")
                 self.assertEqual(second.document_type, "Zahlungsbeleg")
                 self.assertEqual(foreign.document_type, "Rechnung")
-                self.assertEqual(own_folder.query_json["group"]["rules"][0]["value"], "Zahlungsbeleg")
-                self.assertEqual(other_folder.query_json["group"]["rules"][0]["value"], "rechnung")
+                self.assertEqual(rule_value(owner), "Zahlungsbeleg")
+                self.assertEqual(rule_value(other), "rechnung")
 
                 with self.assertRaises(ConflictError):
                     service.delete_document_type(source.id)

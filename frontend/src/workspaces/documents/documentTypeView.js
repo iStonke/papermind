@@ -32,7 +32,7 @@ export function documentTypeRequestPath(queryPath, { group, offset = 0 } = {}) {
     params.delete('include_document_type_groups');
     if (group.document_type) params.set('document_type', group.document_type);
     else params.set('without_document_type', 'true');
-    params.set('sort', path.startsWith('/api/smart-folders/') ? 'doc_date_desc' : 'correspondent_date');
+    params.set('sort', 'correspondent_date');
     params.set('order', 'desc');
   }
   return `${path}?${params}`;

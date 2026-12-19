@@ -41,15 +41,6 @@ test('group pagination keeps filters and uses document dates, including the unas
   assert.equal(unassigned.get('date_to'), '2026-12-31');
 });
 
-test('smart folder requests preserve the folder and its field search', () => {
-  const path = correspondentRequestPath('/api/smart-folders/folder-1/documents?q=KMTV&search_scope=correspondent', { group: { correspondent_id: 'corr-1' } });
-  assert.ok(path.startsWith('/api/smart-folders/folder-1/documents?'));
-  const params = new URLSearchParams(path.split('?')[1]);
-  assert.equal(params.get('q'), 'KMTV');
-  assert.equal(params.get('search_scope'), 'correspondent');
-  assert.equal(params.get('sort'), 'doc_date_desc');
-});
-
 test('initials support abbreviations and names', () => {
   assert.equal(correspondentInitials('KMTV'), 'KMTV');
   assert.equal(correspondentInitials('Techniker Krankenkasse'), 'TK');

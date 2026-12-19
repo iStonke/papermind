@@ -150,7 +150,6 @@ function createDefaultSettings() {
       correspondent_duplicate_dismissals: [],
       dashboard_show_import_action: true,
       dashboard_show_note_action: true,
-      sidebar_max_folders: 5,
       sidebar_max_tags: 5,
       sidebar_max_categories: 5,
       notes_default_view: 'remember',
@@ -473,7 +472,6 @@ export const useSettingsStore = defineStore('settings', {
         tag_drawer_remember_state: false,
         sidebar_primary_order: false,
         sidebar_sections: false,
-        sidebar_max_folders: false,
         sidebar_max_tags: false,
         sidebar_max_categories: false,
         notes_default_view: false,
@@ -652,7 +650,6 @@ export const useSettingsStore = defineStore('settings', {
             typeof payload?.ui?.dashboard_show_note_action === 'boolean'
               ? payload.ui.dashboard_show_note_action
               : defaults.ui.dashboard_show_note_action,
-          sidebar_max_folders: clampInt(payload?.ui?.sidebar_max_folders, 0, 50, defaults.ui.sidebar_max_folders),
           sidebar_max_tags: clampInt(payload?.ui?.sidebar_max_tags, 0, 50, defaults.ui.sidebar_max_tags),
           sidebar_max_categories: clampInt(payload?.ui?.sidebar_max_categories, 0, 50, defaults.ui.sidebar_max_categories),
           notes_default_view: NOTES_DEFAULT_VIEW_VALUES.has(rawNotesDefaultView)

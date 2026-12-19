@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.db import get_db
 from app.core.errors import BadRequestError
-from app.services import smart_folder_adoption
 from app.services.case_file_discovery import discover
 from app.services.case_file_rules import (
     attach_statistics, member_documents, member_ids, normalize_rules, origin, preview,
@@ -208,36 +207,6 @@ def reorder(body: OrderInput, files: Files = Depends()):
         WHERE f.id=o.id AND f.owner_id=:owner""", ids=[str(item) for item in body.ids])
     files.db.commit()
     return Response(status_code=204)
-
-
-# ── Übernahme der intelligenten Ordner (vor den /{file_id}-Routen registriert) ──
-@router.get("/adoption")
-def adoption_status(files: Files = Depends()):
-    """Per folder: documents of the folder vs. documents of its dossier."""
-    return smart_folder_adoption.status(files.db, files.owner)
-
-
-@router.post("/adoption/adopt")
-def adoption_adopt(files: Files = Depends()):
-    """Create dossiers for folders that have none yet (new or dossier deleted)."""
-    smart_folder_adoption.adopt(files.db, files.owner)
-    files.db.commit()
-    return smart_folder_adoption.status(files.db, files.owner)
-
-
-@router.post("/adoption/retire")
-def adoption_retire(files: Files = Depends()):
-    """Hide the folder area; refused unless every folder matches its dossier."""
-    result = smart_folder_adoption.retire(files.db, files.owner)
-    files.db.commit()
-    return result
-
-
-@router.post("/adoption/restore")
-def adoption_restore(files: Files = Depends()):
-    result = smart_folder_adoption.restore(files.db, files.owner)
-    files.db.commit()
-    return result
 
 
 @router.patch("/{file_id}")

@@ -21,5 +21,4 @@ class SidebarCountsResponse(BaseModel):
     trash_count: int = 0
     imports: SidebarImportsCounts = Field(default_factory=SidebarImportsCounts)
     tags: dict[str, int] = Field(default_factory=dict)
-    smart_folders: dict[str, int] = Field(default_factory=dict)
     saved_searches: dict[str, int] = Field(default_factory=dict)

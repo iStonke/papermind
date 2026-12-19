@@ -95,10 +95,9 @@ export function buildSidebarPrimaryOrderPatch(order) {
 
 // Konfigurierbare Seitenleisten-Sektionen (Reihenfolge + harte Sichtbarkeit).
 // Reihenfolge entspricht der Standard-Anzeigereihenfolge in der Seitenleiste.
-export const SIDEBAR_SECTION_KEYS = Object.freeze(['ordner', 'tags', 'kategorien']);
+export const SIDEBAR_SECTION_KEYS = Object.freeze(['tags', 'kategorien']);
 
 const SIDEBAR_SECTION_LABELS = Object.freeze({
-  ordner: 'Ordner',
   tags: 'Tags',
   kategorien: 'Dokumenttypen'
 });
@@ -187,10 +186,6 @@ function clampSidebarMax(value) {
 
 export function buildSidebarMaxTagsPatch(count) {
   return { ui: { sidebar_max_tags: clampSidebarMax(count) } };
-}
-
-export function buildSidebarMaxFoldersPatch(count) {
-  return { ui: { sidebar_max_folders: clampSidebarMax(count) } };
 }
 
 export function buildSidebarMaxCategoriesPatch(count) {

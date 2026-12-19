@@ -129,8 +129,6 @@ function statusFromView(_viewKey) {
  * @param {import('vue').Reactive} options.documentListQuery       – Reaktives Query-Objekt
  * @param {import('vue').ComputedRef} options.documentListQueryReloadKey – Triggert den debounced Fetch
  * @param {import('vue').Ref}      options.activeView             – Aktive View-ID
- * @param {import('vue').Ref}      options.activeSavedSearchId    – ID des aktiven gespeicherten Ordners
- * @param {import('vue').ComputedRef} options.activeSavedSearchName – Name des aktiven gespeicherten Ordners
  * @param {import('vue').ComputedRef} options.activeTagId         – Aktiv gefilterter Tag
  * @param {import('vue').Ref}      options.tags                   – Alle Tags aus dem Store
  * @param {import('vue').ComputedRef} options.isTagView           – Ob die Tag-Verwaltungsansicht aktiv ist
@@ -143,8 +141,6 @@ export function useSearch({
   documentListQuery,
   documentListQueryReloadKey,
   activeView,
-  activeSavedSearchId,
-  activeSavedSearchName,
   activeTagId,
   tags,
   isTagView,

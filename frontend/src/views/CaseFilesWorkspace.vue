@@ -31,11 +31,6 @@
             <v-select v-model="filters.sort" :items="sorts" label="Sortierung" density="compact" variant="outlined" hide-details />
             <v-select v-model="filters.grouped" :items="groupings" label="Gruppierung" density="compact" variant="outlined" hide-details />
             <v-switch v-model="filters.favorites" label="Nur Favoriten" color="primary" density="compact" hide-details />
-            <template v-if="adoption?.retired && !adoption.active">
-              <v-divider />
-              <v-btn variant="text" size="small" prepend-icon="mdi-folder-arrow-right-outline" class="justify-start"
-                @click="adoptionRef?.restore()">Alte Ordner wieder einblenden</v-btn>
-            </template>
           </v-card>
         </v-menu>
       </template>
@@ -45,7 +40,6 @@
       </template>
     </PmListHeader>
     <div ref="directory" class="directory">
-      <CaseFileAdoption ref="adoptionRef" />
       <div v-if="loading" class="center" role="status"><v-progress-circular indeterminate size="24" aria-label="Laden" /></div>
       <PmEmptyState v-else-if="loadError" icon="mdi-information-outline" title="Dossiers nicht verfügbar" :subtitle="loadError">
         <v-btn variant="text" color="primary" @click="load">Erneut versuchen</v-btn>
@@ -237,7 +231,6 @@ import { storeToRefs } from 'pinia';
 import { useCaseFileStore } from '../stores/caseFiles.js';
 import { useNotifications } from '../stores/notifications.js';
 import CaseFilePaper from '../components/CaseFilePaper.vue';
-import CaseFileAdoption from '../components/CaseFileAdoption.vue';
 import CaseFileWelcome from '../components/CaseFileWelcome.vue';
 import CaseFileCreate from '../components/CaseFileCreate.vue';
 import CaseFileDetail from '../components/CaseFileDetail.vue';
@@ -254,8 +247,7 @@ function openFile(id) {
   router.push({ name: 'case-files', params: { fileId: id || '' } });
 }
 const store = useCaseFileStore();
-const { items, categories, adoption } = storeToRefs(store);
-const adoptionRef = ref(null);
+const { items, categories } = storeToRefs(store);
 const { notify } = useNotifications();
 function syncRow({ links, events, exclusions, documents_truncated, ...row }) {
   store.upsert(row);

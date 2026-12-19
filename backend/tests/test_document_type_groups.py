@@ -6,9 +6,8 @@ from sqlalchemy import Boolean, Column, MetaData, Table, Text, Uuid, create_engi
 from sqlalchemy.orm import Session
 
 from app.models.document import Document
-from app.schemas.documents import DocumentSortField, DocumentSearchScope, SortOrder
+from app.schemas.documents import DocumentSortField, SortOrder
 from app.services.document_query_service import DocumentQueryService
-from app.services.smart_folders import SmartFolderService
 
 
 class DocumentTypeGroupsTest(unittest.TestCase):
@@ -51,21 +50,6 @@ class DocumentTypeGroupsTest(unittest.TestCase):
         self.assertNotIn('OFFSET', statements[0])
         self.assertIn('GROUP BY lower', statements[0])
         self.assertIn('documents.document_date DESC NULLS LAST', statements[1])
-
-    def test_type_group_filter_preserves_folder_expression_and_search(self):
-        service = SmartFolderService(MagicMock(), uuid.uuid4())
-        service.get_smart_folder_or_404 = MagicMock(return_value=MagicMock(query_json={}))
-        service.compiler.compile = MagicMock(return_value=Document.is_favorite.is_(True))
-        service._list_documents = MagicMock()
-        service.list_folder_documents(uuid.uuid4(), q='Strom', search_scope=DocumentSearchScope.title,
-                                      document_type='Rechnung', include_document_type_groups=True)
-        sql = str(service._list_documents.call_args.args[0])
-        self.assertIn('documents.is_favorite', sql)
-        self.assertIn('lower(trim(documents.document_type))', sql)
-        self.assertIn('display_name', sql)
-        self.assertTrue(service._list_documents.call_args.kwargs['include_document_type_groups'])
-        service.list_folder_documents(uuid.uuid4(), without_document_type=True)
-        self.assertIn('coalesce(trim(documents.document_type)', str(service._list_documents.call_args.args[0]))
 
 
 if __name__ == '__main__':

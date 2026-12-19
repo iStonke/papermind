@@ -38,7 +38,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "sidebar_show_lernraum": True,
         "sidebar_primary_order": "notes_first",
         "sidebar_sections": [
-            {"key": "ordner", "visible": True},
             {"key": "tags", "visible": True},
             {"key": "kategorien", "visible": True},
         ],
@@ -50,7 +49,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "correspondent_duplicate_dismissals": [],
         "dashboard_show_import_action": True,
         "dashboard_show_note_action": True,
-        "sidebar_max_folders": 5,
         "sidebar_max_tags": 5,
         "sidebar_max_categories": 5,
         "notes_default_view": "remember",

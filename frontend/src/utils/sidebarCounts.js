@@ -4,7 +4,7 @@ export function createEmptyCounts() {
     pending_import_inbox_count: 0,
     favorites_count: 0, no_text_count: 0, trash_count: 0,
     imports: { imported: 0, processing: 0, ready: 0, failed: 0, recent_total: 0 },
-    tags: {}, smart_folders: {}, saved_searches: {}
+    tags: {}, saved_searches: {}
   };
 }
 
@@ -28,7 +28,6 @@ export function normalizeCounts(payload) {
       recent_total: Number(imp.recent_total || 0),
     },
     tags:          toCountMap(payload?.tags),
-    smart_folders: toCountMap(payload?.smart_folders),
     saved_searches:toCountMap(payload?.saved_searches),
   };
 }

@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session, load_only, noload
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.models.document import Document
 from app.models.document_type import DocumentType
-from app.models.smart_folder import SmartFolder
 from app.schemas.document_types import (
     DocumentTypeAssignmentRequest,
     DocumentTypeCreateRequest,
@@ -278,14 +277,7 @@ class DocumentTypeService:
         return document_type
 
     def _rename_folder_filters(self, owner_id: uuid.UUID, old_name: str, new_name: str) -> None:
-        folders = self.db.scalars(
-            select(SmartFolder).where(SmartFolder.owner_id == owner_id).order_by(SmartFolder.id).with_for_update()
-        )
-        for folder in folders:
-            query = _replace_folder_type(folder.query_json, old_name.lower(), new_name)
-            if query != folder.query_json:
-                folder.query_json = query
-        # Dossierregeln verwenden dasselbe Format und folgen der Umbenennung ebenso.
+        """Dossierregeln, die den Typ beim Namen nennen, folgen der Umbenennung."""
         rows = self.db.execute(text(
             "SELECT id, rules_json FROM case_files WHERE owner_id = :owner AND rules_json IS NOT NULL "
             "ORDER BY id FOR UPDATE"

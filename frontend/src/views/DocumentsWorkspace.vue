@@ -170,19 +170,6 @@
 
       <RenameDocumentDialog ref="renameDocumentDialogRef" :api-base-url="apiBaseUrl" @saved="onDocumentRenamed" />
 
-      <SmartFolderEditor
-        v-model="isSmartFolderEditorOpen"
-        :loading="isSavingSavedSearch"
-        :mode="smartFolderEditorMode"
-        :folder="smartFolderEditorTarget"
-        :tags="tags"
-        :categories="categoryNames"
-        :correspondents="correspondentStore.correspondents"
-        :api-base-url="apiBaseUrl"
-        @save="handleSmartFolderSave"
-        @close="closeSmartFolderEditor"
-      />
-
       <div
         class="workspace"
         :style="{ '--document-preview-width': `${documentPreviewWidth}%` }"
@@ -211,17 +198,12 @@
           :active-view="activeView"
           :active-note-view="activeNoteView"
           :all-documents-pulse-key="allDocumentsPulseKey"
-          :active-saved-search-id="activeSavedSearchId"
           :active-tag-id="activeView === 'tag' ? tagViewTagId : activeTagId"
           :is-tag-view="isTagView"
           :active-category-name="activeCategoryName"
           :is-category-view="isCategoryView"
           @select-view="handleSidebarViewSelect"
           @open-chat="handleSidebarOpenAiView"
-          @open-saved-search="handleSidebarSavedSearch"
-          @create-folder="openCreateSavedSearchDialog"
-          @edit-folder="openEditSavedSearchDialog"
-          @delete-folder="deleteSavedSearch"
           @open-tags-view="handleSidebarTagsView"
           @apply-tag-filter="handleSidebarTagFilter"
           @open-categories-view="handleSidebarCategoriesView"
@@ -385,7 +367,6 @@
           :categories="categories"
           :selected-result="selectedGlobalResult"
           @select-result="selectedGlobalResult = $event"
-          @save-as-folder="openSaveGlobalSearchAsFolder"
           @close="clearGlobalSearch"
         />
 
@@ -667,34 +648,6 @@
                 <v-icon size="20">mdi-view-carousel-outline</v-icon>
                 <span>Cover</span>
               </v-btn>
-              <v-menu v-if="activeSavedSearch" location="bottom end" :offset="8" transition="fade-transition">
-                <template #activator="{ props: menuProps }">
-                  <v-btn
-                    v-bind="menuProps"
-                    class="list-header-viewmode pm-header-icon-btn panel-middle__folder-menu-btn"
-                    variant="flat"
-                    icon
-                    :aria-label="`Ordner ${activeSavedSearchName} bearbeiten`"
-                    title="Ordner bearbeiten"
-                  >
-                    <v-icon size="20">mdi-folder-edit-outline</v-icon>
-                  </v-btn>
-                </template>
-                <v-list class="pm-menu" density="compact" min-width="180">
-                  <v-list-item @click="openEditSavedSearchDialog(activeSavedSearch)">
-                    <template #prepend>
-                      <v-icon size="16">mdi-pencil-outline</v-icon>
-                    </template>
-                    <v-list-item-title>Bearbeiten</v-list-item-title>
-                  </v-list-item>
-                  <v-list-item class="menu-item--danger" @click="deleteSavedSearch(activeSavedSearch)">
-                    <template #prepend>
-                      <v-icon size="16">mdi-trash-can-outline</v-icon>
-                    </template>
-                    <v-list-item-title>Löschen…</v-list-item-title>
-                  </v-list-item>
-                </v-list>
-              </v-menu>
 
               <v-menu location="bottom end" :offset="8" transition="fade-transition">
                 <template #activator="{ props: menuProps }">
@@ -1619,13 +1572,12 @@ import RenameDocumentDialog from '../components/RenameDocumentDialog.vue';
 import RetentionStatusBar from '../components/RetentionStatusBar.vue';
 
 // Boolean-gesteuerte Dialoge (öffnen über v-model). Erst bei Bedarf gebraucht
-// und teils sehr groß (ImportStagingDialog/SmartFolderEditor) → eigene Chunks,
+// und teils sehr groß (ImportStagingDialog) → eigene Chunks,
 // damit sie nicht den kritischen Boot-Pfad von DocumentsView blockieren.
 const DeleteDocumentDialog = defineAsyncComponent(() => import('../components/DeleteDocumentDialog.vue'));
 const mailNews = useMailNews();
 const ImportStagingDialog = defineAsyncComponent(() => import('../components/ImportStagingDialog.vue'));
 const BatchTagDialog = defineAsyncComponent(() => import('../components/BatchTagDialog.vue'));
-const SmartFolderEditor = defineAsyncComponent(() => import('../components/SmartFolderEditor.vue'));
 const DashboardView = defineAsyncComponent(() => import('./DashboardView.vue'));
 const CorrespondentsWorkspace = defineAsyncComponent(() => import('./CorrespondentsWorkspace.vue'));
 const DocumentTypesWorkspace = defineAsyncComponent(() => import('./DocumentTypesWorkspace.vue'));
@@ -2538,7 +2490,7 @@ function onFollowLink(annotation) {
   readerStartPage.value = null;
   selectDocument(targetId);
 }
-const { sidebarCounts, isLoadingSidebarCounts, savedSearches, isLoadingSavedSearches } = storeToRefs(sidebarStore);
+const { sidebarCounts, isLoadingSidebarCounts } = storeToRefs(sidebarStore);
 const sidebarMoreMenuOpen = ref(false);
 const trashFootLabel = computed(() => {
   const count = Number(sidebarCounts.value.trash_count || 0);
@@ -2579,8 +2531,6 @@ watch(activeView, (nextView, previousView) => {
     selectedTrashNoteId.value = null;
   }
 });
-const activeSavedSearchId = ref(null);
-const activeSavedSearchQuery = ref(null);
 const documentToolbarState = reactive(readDocumentToolbarState());
 const initialDocumentToolbarState = documentToolbarState.views.all || {};
 const initialDocumentSort = SETTINGS_SORT_TO_QUERY[normalizeDocumentSortKey(initialDocumentToolbarState.sort) || 'newest'];
@@ -2606,7 +2556,7 @@ const documentListQuery = reactive({
 const documentListTotal = ref(0);
 const groupedDocumentRefreshKey = ref(0);
 const groupedDocumentSelectionQuery = ref('');
-// Reichweite der aktuellen Suche, wenn ein Bereich (Ordner/Tag/Typ …) aktiv ist:
+// Reichweite der aktuellen Suche, wenn ein Bereich (Tag/Typ …) aktiv ist:
 // 'current' = innerhalb des Bereichs, 'all' = über alle Dokumente. Startet bei
 // jeder neuen Suche aus der Einstellung ui.search_scope_default und ist pro Suche
 // direkt an den Treffern umschaltbar.
@@ -2675,10 +2625,6 @@ const isBatchTagMerging = ref(false);
 const isBatchTagDeleting = ref(false);
 
 const tagSearchField = ref(null);
-const isSavingSavedSearch = ref(false);
-const isSmartFolderEditorOpen = ref(false);
-const smartFolderEditorMode = ref('create');
-const smartFolderEditorTarget = ref(null);
 
 const tagDialogsRef = ref(null);
 
@@ -2694,7 +2640,6 @@ const previousRetentionType = computed(() => {
 
 const previewTargetPage    = ref(null);
 const previewHighlightText = ref('');
-
 
 const importStagingDialogRef = ref(null);
 const documentListPanelRef = ref(null);
@@ -2821,9 +2766,6 @@ const currentSort = computed(() => {
 });
 
 const currentDateRange = computed(() => {
-  if (activeSavedSearchId.value) {
-    return '';
-  }
   return resolveDocumentToolbarState(activeView.value).dateRange || '';
 });
 
@@ -2887,9 +2829,6 @@ function resolveDocumentToolbarState(viewKey = activeView.value) {
 }
 
 function resolveToolbarStatus(viewKey = activeView.value) {
-  if (activeSavedSearchId.value) {
-    return null;
-  }
   return resolveDocumentToolbarState(viewKey).status;
 }
 
@@ -3610,9 +3549,6 @@ const currentSidebarSelection = computed(() => {
   if (isCaseFilesRoute.value) return { kind: 'route', value: 'case-files' };
   if (isWikiRoute.value) return { kind: 'route', value: 'wiki' };
   if (isLernraumRoute.value) return { kind: 'route', value: 'lernraum' };
-  if (activeView.value === 'all' && activeSavedSearchId.value) {
-    return { kind: 'saved-search', value: activeSavedSearchId.value };
-  }
   if (activeView.value === 'all' && activeTagId.value) return { kind: 'tag', value: activeTagId.value };
   if (activeView.value === 'all' && activeCategoryName.value) {
     return { kind: 'category', value: activeCategoryName.value };
@@ -3639,7 +3575,6 @@ const visibleTrashedNotes = computed(() => {
   );
 });
 
-
 // ── Darstellungs-Modus der Dokumentliste ───────────────────────────────────
 const DOCUMENT_VIEW_MODES = ['list', 'flow', 'timeline', 'correspondents', 'document_types'];
 const DOCUMENT_VIEW_MODE_KEY = 'pm.documentViewMode';
@@ -3656,7 +3591,7 @@ const documentViewMode = ref(loadDocumentViewMode());
 const showViewModeSwitcher = computed(() =>
   !isChatView.value && !isTagView.value && !isCategoryView.value && !isTrashView.value && !isFavoritesView.value
 );
-const canShowDocumentFlow = computed(() => activeView.value === 'all' && !activeSavedSearchId.value && !isSelectionMode.value);
+const canShowDocumentFlow = computed(() => activeView.value === 'all' && !isSelectionMode.value);
 const baseDocumentViewModeOptions = [
   { value: 'list', label: 'Liste', icon: 'mdi-format-list-bulleted' },
   { value: 'flow', label: 'Cover-Ansicht', icon: 'mdi-view-carousel-outline' },
@@ -3698,9 +3633,7 @@ function setDocumentViewMode(mode) {
 
 const groupedDocumentQueryPath = computed(() => {
   const options = { limit: 1, offset: 0, includeTotal: false };
-  return activeSavedSearchId.value && !globalSearchActive.value
-    ? `/api/smart-folders/${activeSavedSearchId.value}/documents?${buildSmartFolderDocumentsQuery(options)}`
-    : `/api/documents?${buildDocumentListQuery(options)}`;
+  return `/api/documents?${buildDocumentListQuery(options)}`;
 });
 async function selectGroupedDocument(documentId) {
   await selectDocument(documentId);
@@ -3928,7 +3861,6 @@ const activeDocumentTypeFilterName = computed(() => String(documentListQuery.doc
 const activeDocumentTypeFilterCount = computed(() => activeDocumentTypeFilterName.value ? 1 : 0);
 const showDocumentTypeFilterDrawer = computed(() =>
   activeView.value === 'all' &&
-  !activeSavedSearchId.value &&
   !isSelectionMode.value &&
   !isTagSelectionMode.value &&
   activeCategoriesForView.value.length > 0
@@ -3950,7 +3882,6 @@ const activeTagFilterIdsSet = computed(() => new Set(activeTagFilterIds.value));
 const activeTagFilterCount = computed(() => activeTagFilterIds.value.length);
 const showTagFilterDrawer = computed(() =>
   activeView.value === 'all' &&
-  !activeSavedSearchId.value &&
   !isSelectionMode.value &&
   !isTagSelectionMode.value &&
   sortedTagsByName.value.length > 0
@@ -4013,14 +3944,6 @@ const activeStatusFilterLabel = computed(() => {
       return '';
   }
 });
-const activeSavedSearch = computed(() => {
-  if (!activeSavedSearchId.value) {
-    return null;
-  }
-  return savedSearches.value.find((item) => item.id === activeSavedSearchId.value) || null;
-});
-const activeSavedSearchName = computed(() => activeSavedSearch.value?.name || '');
-
 const previewDocument = computed(() => {
   const id = selectedDocumentId.value;
   return selectedDocumentDetail.value?.id === id
@@ -4089,8 +4012,7 @@ watch(
 );
 const hasActiveListFilter = computed(() => {
   return Boolean(
-    activeSavedSearchId.value ||
-      (documentListQuery.q || '').trim() ||
+    (documentListQuery.q || '').trim() ||
       documentListQuery.tagId ||
       activeTagFilterCount.value > 0 ||
       documentListQuery.documentType ||
@@ -4134,14 +4056,6 @@ const knownSectionDocumentCount = computed(() => {
 
   const counts = sidebarCounts.value;
   if (!counts) return null;
-
-  if (activeSavedSearchId.value) {
-    const folder = counts.smart_folders?.[activeSavedSearchId.value];
-    const saved = counts.saved_searches?.[activeSavedSearchId.value];
-    if (typeof folder === 'number') return folder;
-    if (typeof saved === 'number') return saved;
-    return null;
-  }
 
   // Einzel-Tag-Bereich: owner-scoped Zähler aus den Sidebar-Counts.
   if (singleTagId) {
@@ -4245,21 +4159,6 @@ const documentListEmptyState = computed(() => {
     subtitle: 'Importiere dein erstes PDF, um loszulegen.'
   };
 });
-// Hinweis: bewusst OHNE `q` – eine Freitextsuche verlässt einen geöffneten
-// Ordner nicht mehr, sondern sucht (je nach Reichweite) in ihm oder global.
-// Andere ad-hoc-Filter (Tags, Zeitraum, Status …) lösen den Ordner weiterhin.
-const documentListSavedQueryKey = computed(() =>
-  JSON.stringify({
-    tagId: documentListQuery.tagId,
-    tagIds: activeTagFilterIds.value,
-    untagged: documentListQuery.untagged,
-    attention: activeView.value === 'attention' ? activeAttention.value : null,
-    documentType: documentListQuery.documentType,
-    status: documentListQuery.status,
-    dateFrom: documentListQuery.dateFrom,
-    dateTo: documentListQuery.dateTo
-  })
-);
 const documentListQueryReloadKey = computed(() =>
   JSON.stringify({
     q: documentListQuery.q,
@@ -4346,7 +4245,6 @@ const IMPORT_INBOX_DISCARD_SUPPRESSION_RELEASE_MS = 10000;
 // sidebarCountsRefreshTimer → jetzt in useSidebarStore verwaltet
 let shouldSkipTagAutosave = false;
 let shouldSkipMetadataAutosave = false;
-let isApplyingSavedSearchQuery = false;
 let shouldSkipTagNameSync = false;
 let isDocumentTagSaveRunning = false;
 const queuedDocumentTagSaves = new Map();
@@ -4456,7 +4354,7 @@ const documentCorrespondentLabel = (document) => resolveDocumentCorrespondent(
 // Aktiver Korrespondentenfilter mit Hierarchie-Kontext für das Suchfeld.
 const activeCorrespondentFilter = computed(() => {
   const id = documentListQuery.correspondentId;
-  if (!id || activeSavedSearchId.value) return null;
+  if (!id) return null;
   const correspondent = correspondentStore.findById(id);
   const memberCount = correspondentStore.membersOf(id).length;
   return {
@@ -4493,7 +4391,6 @@ function widenCorrespondentFilterToOrganization() {
 
 // Titel der mittleren Spalte (aktueller View/Filter) für die Kopfzeile.
 const panelHeading = computed(() => {
-  if (activeSavedSearchId.value) return activeSavedSearchName.value || 'Ordner';
   if (isTagView.value) return 'Tags';
   if (isCategoryView.value) return 'Dokumenttypen';
   if (activeCategoryName.value) return activeCategoryName.value;
@@ -4536,13 +4433,10 @@ const defaultSearchScopeMode = computed(() =>
   settingsStore.settings?.ui?.search_scope_default === 'all' ? 'all' : 'current'
 );
 
-// Beschreibt den aktuell aktiven engeren Bereich (Ordner/Tag/Typ/…), in dem eine
+// Beschreibt den aktuell aktiven engeren Bereich (Tag/Typ/…), in dem eine
 // Suche eingeschränkt werden könnte – oder null, wenn ohnehin „Alle Dokumente".
 const searchScopeContext = computed(() => {
   if (isChatView.value || isTagView.value || isCategoryView.value || isTrashView.value) return null;
-  if (activeSavedSearchId.value) {
-    return { kind: 'folder', label: activeSavedSearchName.value || 'Ordner' };
-  }
   const tagIds = activeTagFilterIds.value;
   if (tagIds.length === 1) {
     const tag = tags.value.find((t) => String(t.id) === String(tagIds[0]));
@@ -4581,7 +4475,6 @@ const documentSearchPlaceholder = computed(() => {
 // Identität des aktiven Bereichs – wechselt sie, startet die Reichweite neu.
 const searchScopeContextKey = computed(() =>
   JSON.stringify({
-    folder: activeSavedSearchId.value || null,
     tagId: documentListQuery.tagId || null,
     tagIds: activeTagFilterIds.value,
     type: activeDocumentTypeFilterName.value || null,
@@ -4640,9 +4533,6 @@ function oppositeScopeCountEndpoint() {
   // Aktuell eingeengt → Gegenwert ist global; aktuell global → Gegenwert ist Bereich.
   const oppositeIsGlobal = !globalSearchActive.value;
   const opts = { limit: 1, offset: 0, includeTotal: true };
-  if (activeSavedSearchId.value && !oppositeIsGlobal) {
-    return `${apiBaseUrl}/api/smart-folders/${activeSavedSearchId.value}/documents?${buildSmartFolderDocumentsQuery(opts)}`;
-  }
   return `${apiBaseUrl}/api/documents?${buildDocumentListQuery({ ...opts, dropScopeFilters: oppositeIsGlobal })}`;
 }
 
@@ -5355,11 +5245,6 @@ function handleSidebarOpenAiView() {
   openAiView();
 }
 
-function handleSidebarSavedSearch(savedSearchId) {
-  leaveDossierRoute();
-  void openSavedSearch(savedSearchId);
-}
-
 function handleSidebarTagsView() {
   leaveDossierRoute();
   openTagsView();
@@ -5373,7 +5258,6 @@ function handleSidebarTagFilter(tagId) {
 // Öffnet die kombinierte Tag-Trefferseite (Dokumente + Notizen, T3).
 function openTagView(tagId) {
   if (!tagId) return;
-  leaveActiveSavedSearch();
   searchText.value = '';
   activeAttention.value = null;
   tagViewTagId.value = String(tagId);
@@ -5435,14 +5319,6 @@ async function restoreSidebarSelection(selection, { isStartView = false } = {}) 
     return true;
   }
 
-  if (selection.kind === 'saved-search') {
-    if (!isSidebarSectionVisible('ordner')) return false;
-    const exists = savedSearches.value.some((item) => String(item.id) === selection.value);
-    if (!exists) return false;
-    await openSavedSearch(selection.value, { skipFetch: true });
-    return true;
-  }
-
   if (selection.kind === 'tag') {
     if (!isSidebarSectionVisible('tags')) return false;
     const exists = tags.value.some((tag) => String(tag.id) === selection.value);
@@ -5463,7 +5339,6 @@ async function restoreSidebarSelection(selection, { isStartView = false } = {}) 
 }
 
 function openLibraryView() {
-  leaveActiveSavedSearch();
   selectView('all');
 }
 
@@ -5644,8 +5519,7 @@ async function persistMetadataCategory(documentId, value) {
     await docStore.patchDocument(documentId, { document_type: value });
     scheduleSidebarCountsRefresh();
     if (
-      activeSavedSearchId.value
-      || isCategoryView.value
+      isCategoryView.value
       || documentListQuery.documentType
       || (documentListQuery.q && ['all', 'document_type'].includes(documentListQuery.searchScope))
     ) {
@@ -5968,7 +5842,7 @@ function applyDefaultSortToQuery(options = {}) {
 
 function syncUiFromSettings(options = {}) {
   applyThemeFromSettings();
-  if (options.applyDefaultSort !== false && !activeSavedSearchId.value && !isImportsView.value) {
+  if (options.applyDefaultSort !== false && !isImportsView.value) {
     applyDefaultSortToQuery({ resetOffset: false });
   }
 }
@@ -5985,7 +5859,6 @@ async function fetchAppSettings(options = {}) {
     }
   }
 }
-
 
 function openShortcutsHelp() {
   uiStore.openShortcuts();
@@ -6029,7 +5902,6 @@ function getDocumentNameDraft(document) {
   return normalizeDocumentName(stripPdfSuffix(getDocumentTitle(document)));
 }
 
-
 async function openCitation(citation) {
   const documentId = citation?.doc_id;
   if (!documentId) {
@@ -6063,7 +5935,6 @@ async function openCitation(citation) {
     return;
   }
 
-  leaveActiveSavedSearch();
   activeView.value = 'all';
   if (isDocumentFlowActive.value) isDocumentFlowPreviewOpen.value = true;
   searchText.value = '';
@@ -6366,10 +6237,10 @@ async function persistDocumentTags(documentId, tagIds, draftRevision) {
     // nur die Combobox/Liste neu sortieren und rendern (die optische Unruhe).
     scheduleSidebarCountsRefresh();
     // Die Dokumentliste nur dann neu laden, wenn ihre Zusammensetzung tatsächlich
-    // von Tags abhängt (aktiver Tag-Filter oder gespeicherte/Smart-Suche). Sonst
+    // von Tags abhängt (aktiver Tag-Filter). Sonst
     // genügt die bereits in-place aktualisierte Zeile (patchDocumentInList) –
     // kein Komplett-Reload von Liste und Vorschau.
-    if (activeTagFilterCount.value > 0 || activeSavedSearchId.value) {
+    if (activeTagFilterCount.value > 0) {
       await fetchDocuments(documentId, { autoSelectFirst: false, allowPreferredOutsideList: true });
     }
   } catch (error) {
@@ -6437,7 +6308,7 @@ async function saveKnowledgeChanges(documentId, patch) {
     }
     window.setTimeout(() => { shouldSkipMetadataAutosave = false; }, 0);
     scheduleSidebarCountsRefresh();
-    if (activeSavedSearchId.value || isCategoryView.value || documentListQuery.q || documentListQuery.documentType || documentListQuery.correspondentId) {
+    if (isCategoryView.value || documentListQuery.q || documentListQuery.documentType || documentListQuery.correspondentId) {
       void fetchDocuments(documentId, { autoSelectFirst: false, allowPreferredOutsideList: true }).catch(error => logDevError(error, 'knowledge-list-refresh'));
     }
   } finally { isSavingKnowledge.value = false; }
@@ -6885,55 +6756,6 @@ function buildDocumentListQuery(options = {}) {
   return params.toString();
 }
 
-function mapDocumentSortToSmartFolderSort() {
-  if (isFavoriteSortQuery()) {
-    return 'created_desc';
-  }
-  if (documentListQuery.sort === 'name' && documentListQuery.order === 'asc') {
-    return 'title_asc';
-  }
-  if (
-    (documentListQuery.sort === 'doc_date' || documentListQuery.sort === 'document_date') &&
-    documentListQuery.order === 'desc'
-  ) {
-    return 'doc_date_desc';
-  }
-  if (
-    (documentListQuery.sort === 'doc_date' || documentListQuery.sort === 'document_date') &&
-    documentListQuery.order === 'asc'
-  ) {
-    return 'doc_date_asc';
-  }
-  if (documentListQuery.sort === 'is_unread' && documentListQuery.order === 'desc') {
-    return 'unread_desc';
-  }
-  return 'created_desc';
-}
-
-function buildSmartFolderDocumentsQuery(options = {}) {
-  const limit = options.limit ?? documentListQuery.limit;
-  const offset = options.offset ?? documentListQuery.offset;
-  const includeTotal = options.includeTotal !== false;
-  const params = new URLSearchParams();
-  params.set('limit', String(limit));
-  params.set('offset', String(offset));
-  if (!includeTotal) {
-    params.set('include_total', 'false');
-  }
-  params.set('sort', mapDocumentSortToSmartFolderSort());
-
-  // Freitextsuche innerhalb des Ordners (nur im Bereichs-Modus relevant – bei
-  // globaler Suche wird ohnehin der reguläre /documents-Endpoint verwendet).
-  if (documentListQuery.q) {
-    params.set('q', documentListQuery.q);
-    if (documentListQuery.searchScope && documentListQuery.searchScope !== 'all') {
-      params.set('search_scope', documentListQuery.searchScope);
-    }
-  }
-
-  return params.toString();
-}
-
 function sortDocumentsForCurrentView(items) {
   const normalizedItems = Array.isArray(items) ? [...items] : [];
   if (!isFavoriteSortQuery()) {
@@ -7058,253 +6880,6 @@ function onPreviewFrameLoad(documentId) {
     window.setTimeout(() => {
       previewTargetPage.value = null;
     }, 250);
-  }
-}
-
-function leaveActiveSavedSearch() {
-  activeSavedSearchId.value = null;
-  activeSavedSearchQuery.value = null;
-}
-
-function onActiveSavedSearchChipClose() {
-  const hadActiveSavedSearch = Boolean(activeSavedSearchId.value);
-  leaveActiveSavedSearch();
-  if (!hadActiveSavedSearch) {
-    return;
-  }
-  activeView.value = 'all';
-  searchText.value = '';
-  const toolbarState = resolveDocumentToolbarState('all');
-  patchDocumentListQuery(
-    {
-      q: null,
-      tagId: null,
-      untagged: null,
-      status: toolbarState.status,
-      dateFrom: null,
-      dateTo: null,
-      sort: toolbarState.sort,
-      order: toolbarState.order,
-      limit: 100,
-      offset: 0
-    },
-    { resetOffset: false }
-  );
-  syncSearchStateToQuery({ resetOffset: false });
-  void fetchDocuments(selectedDocumentId.value);
-}
-
-async function fetchSavedSearches() {
-  await sidebarStore.fetchSavedSearches();
-  // Falls aktiver Ordner nicht mehr existiert: zurückfallen
-  if (activeSavedSearchId.value && !savedSearches.value.some((s) => s.id === activeSavedSearchId.value)) {
-    leaveActiveSavedSearch();
-    void fetchDocuments(selectedDocumentId.value);
-  }
-}
-
-const fetchSavedSearchDetail = (id) => sidebarStore.fetchSavedSearchDetail(id);
-
-function openCreateSavedSearchDialog() {
-  void correspondentStore.ensureLoaded();
-  smartFolderEditorMode.value = 'create';
-  smartFolderEditorTarget.value = null;
-  isSmartFolderEditorOpen.value = true;
-}
-
-// Globale Suche als Ordner: Ordner sind gespeicherte Dokumentsuchen, daher
-// übernimmt die Vorlage die Dokumenttreffer so, wie die globale Suche sie
-// findet – Titel ODER OCR-Text enthält den Begriff. Name = Suchbegriff.
-function openSaveGlobalSearchAsFolder(query) {
-  const term = String(query || '').trim();
-  if (!term) return;
-  void correspondentStore.ensureLoaded();
-  smartFolderEditorMode.value = 'create';
-  smartFolderEditorTarget.value = {
-    name: term,
-    query_json: {
-      version: 1,
-      group: {
-        op: 'OR',
-        rules: [
-          { field: 'title', op: 'contains', value: term },
-          { field: 'ocr_text', op: 'contains', value: term }
-        ]
-      }
-    }
-  };
-  isSmartFolderEditorOpen.value = true;
-}
-
-async function openEditSavedSearchDialog(savedSearch) {
-  if (!savedSearch?.id) {
-    return;
-  }
-  try {
-    void correspondentStore.ensureLoaded();
-    const detail = await fetchSavedSearchDetail(savedSearch.id);
-    smartFolderEditorMode.value = 'edit';
-    smartFolderEditorTarget.value = detail;
-    isSmartFolderEditorOpen.value = true;
-  } catch (error) {
-    notifyError(error, 'Ordner konnte nicht geladen werden.');
-  }
-}
-
-function closeSmartFolderEditor() {
-  isSmartFolderEditorOpen.value = false;
-  smartFolderEditorTarget.value = null;
-  smartFolderEditorMode.value = 'create';
-}
-
-async function handleSmartFolderSave(payload) {
-  if (!payload || typeof payload !== 'object') {
-    return;
-  }
-  const normalizedName = normalizeTagInput(payload.name);
-  if (!normalizedName) {
-    return;
-  }
-
-  isSavingSavedSearch.value = true;
-  try {
-    const isEdit = smartFolderEditorMode.value === 'edit' && Boolean(smartFolderEditorTarget.value?.id);
-    const endpoint = isEdit
-      ? `${apiBaseUrl}/api/smart-folders/${smartFolderEditorTarget.value.id}`
-      : `${apiBaseUrl}/api/smart-folders`;
-    const method = isEdit ? 'PUT' : 'POST';
-    const response = await fetch(endpoint, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: normalizedName,
-        query_json: payload.query_json
-      })
-    });
-    if (!response.ok) {
-      throw new Error(await parseResponseError(response));
-    }
-
-    const savedFolder = await response.json();
-    isApplyingSavedSearchQuery = true;
-    activeView.value = 'all';
-    activeSavedSearchId.value = savedFolder.id;
-    activeSavedSearchQuery.value = savedFolder.query_json || null;
-    searchText.value = '';
-    const defaultSort = resolveDefaultSortQuery();
-    patchDocumentListQuery(
-      {
-        q: null,
-        tagId: null,
-        untagged: null,
-        status: null,
-        dateFrom: null,
-        dateTo: null,
-        sort: defaultSort.sort,
-        order: defaultSort.order,
-        limit: 100,
-        offset: 0
-      },
-      { resetOffset: false }
-    );
-    syncSearchStateToQuery({ resetOffset: false });
-    window.setTimeout(() => {
-      isApplyingSavedSearchQuery = false;
-    }, 0);
-    await fetchSavedSearches();
-    scheduleSidebarCountsRefresh();
-    closeSmartFolderEditor();
-    await fetchDocuments(selectedDocumentId.value);
-    notify({
-      type: 'success',
-      message: isEdit ? 'Ordner gespeichert.' : 'Ordner erstellt.'
-    });
-  } catch (error) {
-    notifyError(error, 'Ordner konnte nicht gespeichert werden.');
-    isApplyingSavedSearchQuery = false;
-  } finally {
-    isSavingSavedSearch.value = false;
-  }
-}
-
-function deleteSavedSearch(savedSearch) {
-  if (!savedSearch?.id) {
-    return;
-  }
-  openDestructiveConfirm({
-    title: 'Ordner löschen?',
-    headerSubtitle: savedSearch.name || 'Unbenannter Ordner',
-    body: 'Der gespeicherte Filter wird entfernt. Dokumente bleiben erhalten.',
-    primaryText: 'Ordner löschen',
-    icon: 'mdi-folder-outline',
-    onConfirm: () => executeDeleteSavedSearch(savedSearch)
-  });
-}
-
-async function executeDeleteSavedSearch(savedSearch) {
-  isSavingSavedSearch.value = true;
-  try {
-    const response = await fetch(`${apiBaseUrl}/api/smart-folders/${savedSearch.id}`, {
-      method: 'DELETE'
-    });
-    if (!response.ok) {
-      throw new Error(await parseResponseError(response));
-    }
-
-    const deletedActiveFolder = activeSavedSearchId.value === savedSearch.id;
-    if (activeSavedSearchId.value === savedSearch.id) {
-      leaveActiveSavedSearch();
-    }
-    await fetchSavedSearches();
-    scheduleSidebarCountsRefresh();
-    if (deletedActiveFolder) {
-      await fetchDocuments(selectedDocumentId.value);
-    }
-  } catch (error) {
-    notifyError(error, 'Ordner konnte nicht gelöscht werden.');
-  } finally {
-    isSavingSavedSearch.value = false;
-  }
-}
-
-async function openSavedSearch(savedSearchId, options = {}) {
-  if (!closeDetailsDrawerWithGuard({ preserveRememberedState: true })) {
-    return;
-  }
-
-  try {
-    const detail = await fetchSavedSearchDetail(savedSearchId);
-
-    isApplyingSavedSearchQuery = true;
-    activeView.value = 'all';
-    activeSavedSearchId.value = detail.id;
-    activeSavedSearchQuery.value = detail.query_json || null;
-    searchText.value = '';
-
-    const defaultSort = resolveDefaultSortQuery();
-    patchDocumentListQuery({
-      q: null,
-      tagId: null,
-      untagged: null,
-      status: null,
-      dateFrom: null,
-      dateTo: null,
-      sort: defaultSort.sort,
-      order: defaultSort.order,
-      limit: 100,
-      offset: 0
-    });
-    syncSearchStateToQuery({ resetOffset: false });
-
-    window.setTimeout(() => {
-      isApplyingSavedSearchQuery = false;
-    }, 0);
-    if (options.skipFetch !== true) {
-      await fetchDocuments(selectedDocumentId.value);
-    }
-  } catch (error) {
-    notifyError(error, 'Ordner konnte nicht geöffnet werden.');
-    isApplyingSavedSearchQuery = false;
   }
 }
 
@@ -7475,16 +7050,7 @@ function finishDocumentListSettle() {
 }
 
 function documentListEndpoint({ offset = 0, includeTotal = true, limit = documentListQuery.limit } = {}) {
-  const queryOptions = { limit, offset, includeTotal };
-  // Bei globaler Suche verlässt die Reichweite den Ordner: regulärer Endpoint,
-  // ohne activeSavedSearchId aufzugeben (Umschalten zurück bleibt möglich).
-  const useFolderEndpoint = Boolean(activeSavedSearchId.value) && !globalSearchActive.value;
-  const query = useFolderEndpoint
-    ? buildSmartFolderDocumentsQuery(queryOptions)
-    : buildDocumentListQuery(queryOptions);
-  return useFolderEndpoint
-    ? `${apiBaseUrl}/api/smart-folders/${activeSavedSearchId.value}/documents?${query}`
-    : `${apiBaseUrl}/api/documents?${query}`;
+  return `${apiBaseUrl}/api/documents?${buildDocumentListQuery({ limit, offset, includeTotal })}`;
 }
 
 async function loadMoreDocuments() {
@@ -8102,40 +7668,34 @@ function selectView(viewKey, options = {}) {
 
   if (viewKey === 'dashboard') {
     activeView.value = 'dashboard';
-    leaveActiveSavedSearch();
     return;
   }
 
   if (viewKey === 'correspondents') {
     activeView.value = 'correspondents';
-    leaveActiveSavedSearch();
     return;
   }
 
   if (viewKey === 'chat') {
     activeView.value = 'chat';
-    leaveActiveSavedSearch();
     return;
   }
 
   if (viewKey === 'notes') {
     activeNoteView.value = 'all';
     activeView.value = 'notes';
-    leaveActiveSavedSearch();
     return;
   }
 
   if (['notes_recent', 'notes_pinned', 'notes_thoughts'].includes(viewKey)) {
     activeNoteView.value = { notes_recent: 'recent', notes_pinned: 'pinned', notes_thoughts: 'thoughts' }[viewKey];
     activeView.value = 'notes';
-    leaveActiveSavedSearch();
     return;
   }
 
   if (viewKey === 'all') {
     const toolbarState = resolveDocumentToolbarState('all');
     activeView.value = 'all';
-    leaveActiveSavedSearch();
     patchDocumentListQuery({
       tagId: null,
       tagIds: [],
@@ -8149,10 +7709,8 @@ function selectView(viewKey, options = {}) {
       order: toolbarState.order
     });
     syncSearchStateToQuery({ resetOffset: false });
-    // Ein expliziter Wechsel zu „Alle Dokumente“ ist immer ein Wechsel auf den
-    // regulären Endpoint. Der zuvor aktive Ordner kann bereits durch einen
-    // anderen Filter- oder Navigationsschritt intern verlassen worden sein;
-    // ohne Reload blieben dessen zwischengespeicherte Treffer dann sichtbar.
+    // Ein expliziter Wechsel zu „Alle Dokumente“ lädt die Liste immer neu;
+    // ohne Reload blieben zwischengespeicherte Treffer eines anderen Bereichs sichtbar.
     // skipFetch: Der Aufrufer lädt gleich selbst gezielt (z. B. beim Öffnen
     // eines bestimmten Dokuments aus der Befehlspalette) und vermeidet so einen
     // konkurrierenden, ungezielten Reload.
@@ -8165,7 +7723,6 @@ function selectView(viewKey, options = {}) {
   if (viewKey === 'imports') {
     const toolbarState = resolveDocumentToolbarState('imports');
     activeView.value = 'imports';
-    leaveActiveSavedSearch();
     patchDocumentListQuery({
       tagId: null,
       untagged: null,
@@ -8185,7 +7742,6 @@ function selectView(viewKey, options = {}) {
   if (viewKey === 'untagged') {
     const toolbarState = resolveDocumentToolbarState('untagged');
     activeView.value = 'untagged';
-    leaveActiveSavedSearch();
     patchDocumentListQuery({
       tagId: null,
       tagIds: [],
@@ -8204,7 +7760,6 @@ function selectView(viewKey, options = {}) {
   if (viewKey === 'favorites') {
     const toolbarState = resolveDocumentToolbarState('favorites');
     activeView.value = 'favorites';
-    leaveActiveSavedSearch();
     patchDocumentListQuery({
       tagId: null,
       tagIds: [],
@@ -8223,7 +7778,6 @@ function selectView(viewKey, options = {}) {
   if (viewKey === 'no_text') {
     const toolbarState = resolveDocumentToolbarState('no_text');
     activeView.value = 'no_text';
-    leaveActiveSavedSearch();
     patchDocumentListQuery({
       tagId: null,
       tagIds: [],
@@ -8242,7 +7796,6 @@ function selectView(viewKey, options = {}) {
   if (viewKey === 'trash') {
     const toolbarState = resolveDocumentToolbarState('trash');
     activeView.value = 'trash';
-    leaveActiveSavedSearch();
     patchDocumentListQuery({
       tagId: null,
       tagIds: [],
@@ -8262,7 +7815,6 @@ function selectView(viewKey, options = {}) {
     activeDocumentTypeId.value = options.documentTypeId;
   }
   if (viewKey === 'tags' || viewKey === 'categories') {
-    leaveActiveSavedSearch();
   }
   activeView.value = viewKey;
 }
@@ -8347,7 +7899,6 @@ function showDocumentsFromDashboardYear(payload) {
   const toolbarState = resolveDocumentToolbarState('all');
   activeAttention.value = null;
   activeView.value = 'all';
-  leaveActiveSavedSearch();
   searchText.value = clipped ? `bis:${numericYear}` : `jahr:${numericYear}`;
   searchScope.value = 'all';
   patchDocumentListQuery({
@@ -8395,7 +7946,6 @@ function openAttentionView(key) {
   const toolbarState = resolveDocumentToolbarState('all');
   activeAttention.value = key;
   activeView.value = 'attention';
-  leaveActiveSavedSearch();
   patchDocumentListQuery({
     tagId: null,
     tagIds: [],
@@ -8615,7 +8165,6 @@ function selectTagFilter(tagId) {
 }
 
 function clearTagFilter() {
-  leaveActiveSavedSearch();
   patchDocumentListQuery({
     tagId: null,
     tagIds: []
@@ -8659,7 +8208,6 @@ function ensureActiveTagFilterIsValid() {
 
 function applyTagFilterFromSidebar(tagId) {
   activeView.value = 'all';
-  leaveActiveSavedSearch();
   searchText.value = '';
   patchDocumentListQuery({
     q: null,
@@ -8677,7 +8225,6 @@ function applyTagFilterFromSidebar(tagId) {
 function openTagDocuments(tagId) {
   clearTagFeedbackMessages();
   activeView.value = 'all';
-  leaveActiveSavedSearch();
   searchText.value = '';
   patchDocumentListQuery({
     q: null,
@@ -8701,7 +8248,6 @@ function openCategoryDocuments(categoryName) {
   const name = String(categoryName || '').trim();
   if (!name) return;
   activeView.value = 'all';
-  leaveActiveSavedSearch();
   searchText.value = '';
   patchDocumentListQuery({
     q: null,
@@ -8725,7 +8271,6 @@ function applyCorrespondentFilter(correspondentId) {
   const id = String(correspondentId || '').trim();
   if (!id) return;
   activeView.value = 'all';
-  leaveActiveSavedSearch();
   searchText.value = '';
   patchDocumentListQuery({
     q: null,
@@ -8917,7 +8462,6 @@ function documentTypeFilterOptionCount(category) {
 function applyDocumentTypeFilter(categoryName) {
   const name = normalizeDocumentTypeFilterName(categoryName);
   activeView.value = 'all';
-  leaveActiveSavedSearch();
   patchDocumentListQuery({
     documentType: name || null,
     untagged: null,
@@ -8961,7 +8505,6 @@ function ensureActiveDocumentTypeFilterIsValid() {
 function applyTagFilters(tagIds) {
   const normalized = normalizeTagIds(tagIds);
   activeView.value = 'all';
-  leaveActiveSavedSearch();
   patchDocumentListQuery({
     tagId: normalized.length === 1 ? normalized[0] : null,
     tagIds: normalized,
@@ -9224,7 +8767,6 @@ function openImport() {
   if (dialog?.openStartScreen) dialog.openStartScreen();
   else isUploadDialogOpen.value = true;
 }
-
 
 async function onImportPdfInputChange(event) {
   const selection = selectPdfFiles(event.target?.files || [], 'file');
@@ -9645,18 +9187,6 @@ watch(isDetailsDrawerOpen, (open) => {
   void fetchTags();
 });
 
-watch(documentListSavedQueryKey, (nextKey) => {
-  if (!activeSavedSearchId.value || !activeSavedSearchQuery.value) {
-    return;
-  }
-  if (isApplyingSavedSearchQuery) {
-    return;
-  }
-  if (nextKey) {
-    leaveActiveSavedSearch();
-  }
-});
-
 // ── Composables ──────────────────────────────────────────────────────────────
 
 const {
@@ -9675,8 +9205,6 @@ const {
   documentListQuery,
   documentListQueryReloadKey,
   activeView,
-  activeSavedSearchId,
-  activeSavedSearchName,
   activeTagId,
   tags,
   isTagView,
@@ -9825,7 +9353,6 @@ watch(documentListQueryReloadKey, () => {
 const documentViewContextKey = computed(() =>
   [
     activeView.value,
-    activeSavedSearchId.value || '',
     activeTagId.value || '',
     activeCategoryName.value || ''
   ].join('|')
@@ -9875,7 +9402,7 @@ onMounted(async () => {
     ? settingsStore.readStoredTagDrawerExpanded()
     : false;
 
-  await Promise.all([fetchTags(), fetchSavedSearches(), fetchSidebarCounts(), categoryStore.ensureLoaded()]);
+  await Promise.all([fetchTags(), fetchSidebarCounts(), categoryStore.ensureLoaded()]);
   ensureActiveDocumentTypeFilterIsValid();
 
   sidebarSelectionRestorePending = false;

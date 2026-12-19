@@ -1,5 +1,5 @@
-// Regelwerk der intelligenten Ordner (query_json, version 1), geteilt von
-// SmartFolderEditor und der automatischen Zuordnung der Dossiers.
+// Regelwerk für die automatische Zuordnung der Dossiers (rules_json, version 1;
+// Format der früheren intelligenten Ordner).
 export const FIELD_OPTIONS = [
   { value: 'title', label: 'Titel' },
   { value: 'filename', label: 'Dateiname' },

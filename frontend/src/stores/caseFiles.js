@@ -6,7 +6,7 @@
  */
 import { defineSessionStore as defineStore } from './sessionStores.js';
 import { ref } from 'vue';
-import { apiGet, apiPatch, apiPost } from '../api/client.js';
+import { apiGet, apiPatch } from '../api/client.js';
 
 const BASE = '/api/case-files';
 
@@ -75,32 +75,7 @@ export const useCaseFileStore = defineStore('caseFiles', () => {
     }
   }
 
-  // ── Übernahme der intelligenten Ordner ───────────────────────────────────
-  // { items, active, retired, matching, complete } vom Server; null = noch nicht geladen.
-  const adoption = ref(null);
-  const adoptionBusy = ref(false);
-  async function adoptionCall(path = '', method = 'get') {
-    adoptionBusy.value = true;
-    try {
-      adoption.value = method === 'post' ? await apiPost(BASE + '/adoption' + path, {}) : await apiGet(BASE + '/adoption');
-      return adoption.value;
-    } finally {
-      adoptionBusy.value = false;
-    }
-  }
-  const loadAdoption = () => adoptionCall();
-  // Übernahme, Ausblenden und Wiederherstellen ändern Dossiers und Ordnerliste.
-  async function changeAdoption(path) {
-    const result = await adoptionCall(path, 'post');
-    await load().catch(() => {});
-    return result;
-  }
-
   return {
     items, categories, loaded, loading, error, load, ensureLoaded, scheduleRefresh, upsert, remove, setFavorite,
-    adoption, adoptionBusy, loadAdoption,
-    adoptMissing: () => changeAdoption('/adopt'),
-    retireFolders: () => changeAdoption('/retire'),
-    restoreFolders: () => changeAdoption('/restore'),
   };
 });

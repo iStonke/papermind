@@ -14,18 +14,6 @@
             color="primary"
             variant="tonal"
             icon
-            :disabled="!normalizedQuery"
-            aria-label="Als Ordner speichern (nur Dokumenttreffer)"
-            title="Als Ordner speichern – übernimmt die Dokumenttreffer (Titel oder OCR-Text)"
-            @click="emit('save-as-folder', normalizedQuery)"
-          >
-            <v-icon size="20">mdi-folder-plus-outline</v-icon>
-          </v-btn>
-          <v-btn
-            class="pm-header-icon-btn"
-            color="primary"
-            variant="tonal"
-            icon
             aria-label="Suche beenden"
             title="Suche beenden"
             @click="emit('close')"
@@ -209,7 +197,7 @@ const props = defineProps({
   categories: { type: Array, default: () => [] },
   selectedResult: { type: Object, default: null },
 });
-const emit = defineEmits(['select-result', 'save-as-folder', 'close']);
+const emit = defineEmits(['select-result', 'close']);
 const normalizedQuery = computed(() => String(props.query || '').trim().slice(0, 256));
 const documents = ref([]);
 const documentTotal = ref(0);

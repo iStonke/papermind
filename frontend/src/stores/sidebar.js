@@ -1,19 +1,11 @@
 /**
  * useSidebarStore
  *
- * Verwaltet Sidebar-Counts, gespeicherte Suchen (Smart Folders)
- * und die Sichtbarkeit der Sidebar-Sektionen.
+ * Verwaltet Sidebar-Counts und die Sichtbarkeit der Sidebar-Sektionen.
  */
 import { defineSessionStore as defineStore } from './sessionStores.js';
 import { ref } from 'vue';
 import { getSidebarCounts } from '../api/sidebar.js';
-import {
-  createSmartFolder,
-  deleteSmartFolder,
-  getSmartFolder,
-  listSmartFolders,
-  updateSmartFolder,
-} from '../api/smartFolders.js';
 import { mapApiError, useNotifications } from './notifications.js';
 import { createEmptyCounts, normalizeCounts } from '../utils/sidebarCounts.js';
 
@@ -35,8 +27,6 @@ export const useSidebarStore = defineStore('sidebar', () => {
   // ── State ──────────────────────────────────────────────────────────────
   const sidebarCounts          = ref(createEmptyCounts());
   const isLoadingSidebarCounts = ref(false);
-  const savedSearches          = ref([]);
-  const isLoadingSavedSearches = ref(false);
   const sectionVisibility      = ref(loadSectionVisibility());
 
   let countsRefreshTimer = null;
@@ -83,42 +73,6 @@ export const useSidebarStore = defineStore('sidebar', () => {
   const tagCount          = (tagId, fallback = 0) =>
     Number(sidebarCounts.value.tags?.[tagId] ?? fallback);
 
-  const savedSearchCount  = (id) =>
-    Number(sidebarCounts.value.saved_searches?.[id] ?? 0);
-
-  // ── Smart Folders / Saved Searches ─────────────────────────────────────
-
-  async function fetchSavedSearches() {
-    isLoadingSavedSearches.value = true;
-    try {
-      const payload = await listSmartFolders();
-      savedSearches.value = Array.isArray(payload?.items) ? payload.items : [];
-    } catch (error) {
-      notify({ type: 'error', message: mapApiError(error, 'Ordner konnten nicht geladen werden.') });
-    } finally {
-      isLoadingSavedSearches.value = false;
-    }
-  }
-
-  async function fetchSavedSearchDetail(id) {
-    return getSmartFolder(id);
-  }
-
-  async function saveSavedSearch(id, body) {
-    const result = id
-      ? await updateSmartFolder(id, body)
-      : await createSmartFolder(body);
-    await fetchSavedSearches();
-    scheduleCounts();
-    return result;
-  }
-
-  async function removeSavedSearch(id) {
-    await deleteSmartFolder(id);
-    savedSearches.value = savedSearches.value.filter((s) => s.id !== id);
-    scheduleCounts();
-  }
-
   // ── Section visibility ─────────────────────────────────────────────────
 
   function isSectionVisible(key) {
@@ -138,19 +92,11 @@ export const useSidebarStore = defineStore('sidebar', () => {
     // State
     sidebarCounts,
     isLoadingSidebarCounts,
-    savedSearches,
-    isLoadingSavedSearches,
     sectionVisibility,
     // Counts
     fetchCounts,
     scheduleCounts,
     tagCount,
-    savedSearchCount,
-    // Smart Folders
-    fetchSavedSearches,
-    fetchSavedSearchDetail,
-    saveSavedSearch,
-    removeSavedSearch,
     // Section visibility
     isSectionVisible,
     toggleSection,

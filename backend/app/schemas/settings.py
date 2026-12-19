@@ -252,13 +252,20 @@ class OCREngine(str, Enum):
 
 
 class SidebarSectionKey(str, Enum):
-    ordner = "ordner"
     tags = "tags"
     kategorien = "kategorien"
 
 
 # Reihenfolge entspricht der Standard-Anzeigereihenfolge in der Seitenleiste.
-SIDEBAR_SECTION_KEYS: tuple[str, ...] = ("ordner", "tags", "kategorien")
+SIDEBAR_SECTION_KEYS: tuple[str, ...] = ("tags", "kategorien")
+
+
+def _known_sidebar_sections(value):
+    """Verwirft Sektionen, die es nicht mehr gibt (z. B. „ordner“ seit den Dossiers)."""
+    if not isinstance(value, list):
+        return value
+    return [item for item in value
+            if not isinstance(item, dict) or str(item.get("key", "")) in SIDEBAR_SECTION_KEYS]
 
 
 class SidebarSectionConfig(BaseModel):
@@ -393,7 +400,6 @@ class UISettingsRead(BaseModel):
     dashboard_show_import_action: bool = True
     dashboard_show_note_action: bool = True
     # Max. Anzahl der Quicklinks pro Sektion in der Seitenleiste (0 = nur die Kopfaktion).
-    sidebar_max_folders: int = Field(default=5, ge=0, le=50)
     sidebar_max_tags: int = Field(default=5, ge=0, le=50)
     sidebar_max_categories: int = Field(default=5, ge=0, le=50)
     notes_default_view: NotesDefaultView = NotesDefaultView.remember
@@ -412,6 +418,11 @@ class UISettingsRead(BaseModel):
     notes_tts_options: SpeechOptions = Field(default_factory=SpeechOptions)
     notes_tts_voice: NotesTTSVoice = NotesTTSVoice.standard
     notes_text_replacements: list[NoteTextReplacement] = Field(default_factory=list, max_length=100)
+
+    @field_validator("sidebar_sections", mode="before")
+    @classmethod
+    def drop_unknown_sidebar_sections(cls, value):
+        return _known_sidebar_sections(value)
 
     @model_validator(mode="after")
     def normalize_sidebar_sections(self) -> "UISettingsRead":
@@ -665,7 +676,6 @@ class UISettingsPatch(BaseModel):
     correspondent_duplicate_dismissals: list[str] | None = Field(default=None, max_length=2000)
     dashboard_show_import_action: bool | None = None
     dashboard_show_note_action: bool | None = None
-    sidebar_max_folders: int | None = Field(default=None, ge=0, le=50)
     sidebar_max_tags: int | None = Field(default=None, ge=0, le=50)
     sidebar_max_categories: int | None = Field(default=None, ge=0, le=50)
     notes_default_view: NotesDefaultView | None = None
@@ -684,6 +694,11 @@ class UISettingsPatch(BaseModel):
     notes_tts_options: SpeechOptions | None = None
     notes_tts_voice: NotesTTSVoice | None = None
     notes_text_replacements: list[NoteTextReplacement] | None = Field(default=None, max_length=100)
+
+    @field_validator("sidebar_sections", mode="before")
+    @classmethod
+    def drop_unknown_sidebar_sections(cls, value):
+        return _known_sidebar_sections(value)
 
     @field_validator("sidebar_sections")
     @classmethod

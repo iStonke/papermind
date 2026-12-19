@@ -81,7 +81,7 @@ async function mockApi(page, { rememberDetails = true, initialDrawerExpanded = t
     if (path === '/api/import/inbox') return json({ items: [], pending_count: 0, scanner_jobs: [] });
     if (path === '/api/sidebar/counts') return json({ total_count: 1, all_count: 1 });
     if (path === '/api/correspondents') return json({ items: correspondents });
-    if (path.startsWith('/api/notes') || ['/api/tags', '/api/document-types', '/api/saved-searches', '/api/smart-folders', '/api/scanners'].includes(path)) return json([]);
+    if (path.startsWith('/api/notes') || ['/api/tags', '/api/document-types', '/api/saved-searches', '/api/scanners'].includes(path)) return json([]);
     if (path.includes('/annotations')) return json([]);
     if (path === '/api/documents/statuses') return json({ items: [] });
     return json({});

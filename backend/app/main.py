@@ -38,7 +38,6 @@ from app.routers import (
     search_events_router,
     settings_router,
     sidebar_router,
-    smart_folders_router,
     system_router,
     tags_router,
     tts_router,
@@ -198,7 +197,6 @@ app.include_router(backup_router)
 app.include_router(saved_searches_router)
 app.include_router(scanners_router)
 app.include_router(search_events_router)
-app.include_router(smart_folders_router)
 app.include_router(settings_router)
 app.include_router(sidebar_router)
 app.include_router(dashboard_router)

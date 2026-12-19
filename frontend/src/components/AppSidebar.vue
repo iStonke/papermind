@@ -265,118 +265,6 @@
       </div>
     </v-list>
 
-    <!-- Ordner -->
-    <v-list v-else-if="section.key === 'ordner'" nav density="compact" class="views-list" @mouseenter="onRailSectionEnter('ordner', $event)">
-      <div
-        class="sidebar-section-header sidebar-section-header--title-action"
-        :class="{ 'sidebar-section-header--collapsed': ordnerCollapsed }"
-      >
-        <v-menu location="bottom start" :offset="6">
-          <template #activator="{ props: menuProps }">
-            <button
-              v-bind="menuProps"
-              type="button"
-              class="sidebar-section-label sidebar-section-label--action"
-              aria-label="Alle Ordner anzeigen"
-              title="Alle Ordner anzeigen"
-            >
-              Ordner
-            </button>
-          </template>
-          <v-list class="pm-menu sidebar-all-folders-menu" density="compact" min-width="250" max-width="340">
-            <v-list-subheader>Alle Ordner</v-list-subheader>
-            <v-list-item v-if="!sortedFolderItems.length" title="Noch keine Ordner" />
-            <v-list-item
-              v-for="savedSearch in sortedFolderItems"
-              v-else
-              :key="`all-folder-${savedSearch.id}`"
-              :active="!dossiersActive && !chatActive && activeSavedSearchId === savedSearch.id"
-              :title="savedSearch.name"
-              @click="emit('open-saved-search', savedSearch.id)"
-            >
-              <template #prepend>
-                <v-icon size="17">{{ folderSidebarIcon(savedSearch, activeSavedSearchId === savedSearch.id) }}</v-icon>
-              </template>
-              <template #append>
-                <span class="sidebar-rail-flyout__count">{{ sidebarStore.savedSearchCount(savedSearch.id) }}</span>
-              </template>
-            </v-list-item>
-          </v-list>
-        </v-menu>
-        <div class="sidebar-section-header-actions sidebar-section-header-actions--folders">
-          <button
-            type="button"
-            class="sidebar-section-toggle"
-            :aria-label="ordnerCollapsed ? 'Bereich einblenden' : 'Bereich ausblenden'"
-            tabindex="-1"
-            @click.stop="toggleSection('ordner')"
-          >
-            <v-icon size="13" class="sidebar-section-toggle-icon">mdi-chevron-down</v-icon>
-          </button>
-        </div>
-      </div>
-
-      <div class="sidebar-section-drawer" :class="{ 'sidebar-section-drawer--collapsed': ordnerCollapsed }">
-        <div class="sidebar-section-content">
-          <!-- Ordner leben in Dossiers weiter; der Bereich bleibt bis zum Abgleich sichtbar. -->
-          <SidebarItem
-            item-class="sidebar-item--secondary sidebar-item--folder-adoption"
-            @click="openFolderAdoption"
-          >
-            <template #icon>
-              <v-icon size="18">mdi-folder-sync-outline</v-icon>
-            </template>
-            In Dossiers übernommen
-          </SidebarItem>
-
-          <SidebarItem
-            v-for="savedSearch in visibleFolderItems"
-            :key="savedSearch.id"
-            item-class="sidebar-item--secondary"
-            :active="!dossiersActive && !chatActive && activeSavedSearchId === savedSearch.id"
-            :count="sidebarStore.savedSearchCount(savedSearch.id)"
-            action-mode="hover-active"
-            @click="emit('open-saved-search', savedSearch.id)"
-          >
-            <template #icon>
-              <v-icon size="18">{{ folderSidebarIcon(savedSearch, activeSavedSearchId === savedSearch.id) }}</v-icon>
-            </template>
-            {{ savedSearch.name }}
-            <template #action>
-              <v-menu location="bottom end">
-                <template #activator="{ props }">
-                  <v-btn
-                    class="sidebar-folder-menu-btn"
-                    icon="mdi-dots-horizontal"
-                    size="small"
-                    density="comfortable"
-                    variant="text"
-                    v-bind="props"
-                    aria-label="Ordner-Menü"
-                    @click.stop
-                  />
-                </template>
-                <v-list density="compact">
-                  <v-list-item @click.stop="emit('edit-folder', savedSearch)">
-                    <template #prepend>
-                      <v-icon size="16">mdi-pencil-outline</v-icon>
-                    </template>
-                    <v-list-item-title>Bearbeiten</v-list-item-title>
-                  </v-list-item>
-                  <v-list-item class="menu-item--danger" @click.stop="emit('delete-folder', savedSearch)">
-                    <template #prepend>
-                      <v-icon size="16">mdi-trash-can-outline</v-icon>
-                    </template>
-                    <v-list-item-title>Löschen…</v-list-item-title>
-                  </v-list-item>
-                </v-list>
-              </v-menu>
-            </template>
-          </SidebarItem>
-        </div>
-      </div>
-    </v-list>
-
     <!-- Tags -->
     <v-list v-else-if="section.key === 'tags'" nav density="compact" class="views-list" @mouseenter="onRailSectionEnter('tags', $event)">
       <div
@@ -565,7 +453,6 @@ import SidebarItem from './SidebarItem.vue';
 const props = defineProps({
   activeView:        { type: String,  default: 'all' },
   activeNoteView:    { type: String,  default: 'all' },
-  activeSavedSearchId: { type: String,  default: null },
   activeTagId:       { type: String,  default: null },
   isTagView:         { type: Boolean, default: false },
   activeCategoryName: { type: String,  default: null },
@@ -579,10 +466,6 @@ const props = defineProps({
 const emit = defineEmits([
   'select-view',
   'open-chat',
-  'open-saved-search',
-  'create-folder',
-  'edit-folder',
-  'delete-folder',
   'open-tags-view',
   'apply-tag-filter',
   'open-categories-view',
@@ -598,7 +481,7 @@ const correspondentStore = useCorrespondentStore();
 const correspondentsSidebarCount = computed(() => correspondentStore.correspondents.length);
 const learnStore    = useLearnStore();
 
-const { sidebarCounts, savedSearches } = storeToRefs(sidebarStore);
+const { sidebarCounts } = storeToRefs(sidebarStore);
 const { tags }                         = storeToRefs(tagStore);
 const { categories }                   = storeToRefs(categoryStore);
 const { openMarkers }                  = storeToRefs(learnStore);
@@ -638,8 +521,6 @@ onBeforeUnmount(() => {
 const orderedSidebarSections = computed(() =>
   normalizeSidebarSections(settingsStore.settings.ui.sidebar_sections)
     .filter((section) => section.visible !== false)
-    // Intelligente Ordner gehen in Dossiers auf: ohne verbliebene Ordner entfällt der Bereich.
-    .filter((section) => section.key !== 'ordner' || savedSearches.value.length > 0)
 );
 
 // Die beiden Hauptbereiche folgen der persönlichen Reihenfolge; darunter
@@ -659,7 +540,6 @@ function clampSidebarMax(value, fallback = 5) {
 
 const maxSidebarTags = computed(() => clampSidebarMax(settingsStore.settings.ui.sidebar_max_tags));
 const maxSidebarCategories = computed(() => clampSidebarMax(settingsStore.settings.ui.sidebar_max_categories));
-const maxSidebarFolders = computed(() => clampSidebarMax(settingsStore.settings.ui.sidebar_max_folders));
 
 // ── Collapsible sections ───────────────────────────────────────────────────
 function loadCollapsed(key) {
@@ -672,21 +552,15 @@ function saveCollapsed(key, value) {
 
 const notizenCollapsed    = ref(loadCollapsed('notizen'));
 const dokumenteCollapsed  = ref(loadCollapsed('dokumente'));
-const ordnerCollapsed     = ref(loadCollapsed('ordner'));
 const tagsCollapsed       = ref(loadCollapsed('tags'));
 const kategorienCollapsed = ref(loadCollapsed('kategorien'));
 
 const sectionStates = {
   notizen:    notizenCollapsed,
   dokumente:  dokumenteCollapsed,
-  ordner:     ordnerCollapsed,
   tags:       tagsCollapsed,
   kategorien: kategorienCollapsed,
 };
-
-function openFolderAdoption() {
-  router.push({ name: 'case-files', params: { fileId: '' }, query: { abgleich: '1' } }).catch(() => {});
-}
 
 function toggleSection(key) {
   const state = sectionStates[key];
@@ -702,34 +576,11 @@ function normalizeTagInput(value) {
   return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
-function resolveFolderKind(folder) {
-  const explicitKind = String(
-    folder?.folder_type || folder?.kind || folder?.type || folder?.category || ''
-  ).trim().toLocaleLowerCase('de-DE');
-
-  if (explicitKind) {
-    if (['manual', 'folder', 'static'].includes(explicitKind)) return 'manual';
-    if (['smart', 'smart_folder', 'smart-folder', 'intelligent', 'query'].includes(explicitKind)) return 'smart';
-  }
-  if (folder?.is_manual === true || folder?.isManual === true) return 'manual';
-  if (folder?.is_smart  === true || folder?.isSmart  === true) return 'smart';
-  if (folder?.query_json && typeof folder.query_json === 'object') return 'smart';
-  return 'smart';
-}
-
-function isSmartFolderItem(folder) {
-  return resolveFolderKind(folder) === 'smart';
-}
-
-function folderSidebarIcon(folder, isActive = false) {
-  return isActive ? 'mdi-folder' : 'mdi-folder-outline';
-}
-
 // ── Navigation helpers ─────────────────────────────────────────────────────
 function isViewActive(viewKey) {
   if (lernraumActive.value) return false;
   if (props.dossiersActive || props.chatActive) return false;
-  if (props.isTagView || props.activeSavedSearchId) return false;
+  if (props.isTagView) return false;
   if (viewKey === 'all') {
     // Bei aktivem Tag-Filter NICHT „Alle Dokumente" markieren – der Tag bleibt aktiv.
     return props.activeView === 'all' && !props.activeTagId && !props.activeCategoryName;
@@ -793,19 +644,6 @@ const totalTagsSidebarCount = computed(() => {
   return sidebarTagsByName.value.length;
 });
 
-const sortedFolderItems = computed(() =>
-  [...savedSearches.value].sort((l, r) => {
-    const lw = isSmartFolderItem(l) ? 1 : 0;
-    const rw = isSmartFolderItem(r) ? 1 : 0;
-    if (lw !== rw) return lw - rw;
-    return tagNameCollator.compare(normalizeTagInput(l?.name || ''), normalizeTagInput(r?.name || ''));
-  })
-);
-
-const visibleFolderItems = computed(() =>
-  sortedFolderItems.value.slice(0, maxSidebarFolders.value)
-);
-
 // ── Kategorien (Dokumenttypen) ──────────────────────────────────────────────
 const activeCategories = computed(() =>
   categories.value.filter((category) => category?.is_active !== false)
@@ -840,7 +678,6 @@ const flyoutTitle = computed(() => ({
   arbeitsbereiche: 'Arbeitsbereiche',
   dokumente: 'Dokumente',
   notizen: 'Notizen',
-  ordner: 'Ordner',
   tags: 'Tags',
   kategorien: 'Dokumenttypen',
 }[railFlyoutSection.value] || ''));
@@ -925,23 +762,6 @@ const flyoutRows = computed(() => {
           run: () => emit('select-view', 'notes_pinned'),
         },
       ];
-    case 'ordner': {
-      const rows = [{
-        id: 'adoption', icon: 'mdi-folder-sync-outline', label: 'In Dossiers übernommen',
-        count: null, active: false, run: openFolderAdoption,
-      }];
-      for (const folder of sortedFolderItems.value) {
-        rows.push({
-          id: folder.id,
-          icon: folderSidebarIcon(folder, props.activeSavedSearchId === folder.id),
-          label: folder.name,
-          count: sidebarStore.savedSearchCount(folder.id),
-          active: !props.dossiersActive && !props.chatActive && props.activeSavedSearchId === folder.id,
-          run: () => emit('open-saved-search', folder.id),
-        });
-      }
-      return rows;
-    }
     case 'tags':
       return [{
         id: 'all-tags', icon: 'mdi-view-grid-outline', label: 'Alle Tags',
@@ -1082,10 +902,6 @@ onBeforeUnmount(() => {
   pointer-events: auto;
 }
 
-.sidebar-section-header-actions--folders {
-  flex-basis: auto;
-}
-
 .sidebar-section-label--action {
   padding: 3px 2px;
   border: 0;
@@ -1105,11 +921,6 @@ onBeforeUnmount(() => {
 .sidebar-section-label--action:focus-visible {
   outline: 2px solid rgba(var(--v-theme-primary), 0.7);
   outline-offset: 2px;
-}
-
-.sidebar-all-folders-menu {
-  max-height: min(60vh, 440px);
-  overflow-y: auto;
 }
 
 .sidebar-section-icon-action {

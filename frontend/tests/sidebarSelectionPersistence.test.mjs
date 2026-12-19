@@ -25,9 +25,11 @@ test('sidebar selections are validated and survive storage round-trips', () => {
   assert.deepEqual(readSidebarSelection(storage), { kind: 'view', value: 'notes' });
 
   assert.deepEqual(
-    normalizeSidebarSelection({ kind: 'saved-search', value: ' folder-12 ' }),
-    { kind: 'saved-search', value: 'folder-12' },
+    normalizeSidebarSelection({ kind: 'tag', value: ' tag-12 ' }),
+    { kind: 'tag', value: 'tag-12' },
   );
+  // Ein gemerkter alter Ordner wird verworfen; die App startet dann normal.
+  assert.equal(normalizeSidebarSelection({ kind: 'saved-search', value: 'folder-12' }), null);
   assert.equal(normalizeSidebarSelection({ kind: 'view', value: 'unknown' }), null);
   assert.equal(normalizeSidebarSelection({ kind: 'route', value: 'login' }), null);
 });

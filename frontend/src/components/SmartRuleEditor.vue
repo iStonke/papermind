@@ -187,7 +187,7 @@
 </template>
 
 <script setup>
-// Regelzeilen des intelligenten Ordners; v-model ist die Liste der UI-Regeln
+// Regelzeilen der automatischen Dossier-Zuordnung; v-model ist die Liste der UI-Regeln
 // (siehe utils/smartRules.js). Die Trefferlogik UND/ODER verwaltet der Aufrufer.
 import { computed, ref } from 'vue';
 import { correspondentDisplayName } from '../utils/correspondentHierarchy.js';

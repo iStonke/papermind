@@ -12,11 +12,9 @@ from app.models.import_inbox import ImportInboxItem
 from app.models.note import Note
 from app.models.saved_search import SavedSearch
 from app.models.scanner import ScannerDevice, ScannerDeviceRecipient
-from app.models.smart_folder import SmartFolder
 from app.models.tag import Tag
 from app.schemas.sidebar import SidebarCountsResponse, SidebarImportsCounts
 from app.schemas.saved_searches import SavedSearchQuery
-from app.services.smart_folder_query import SmartFolderQueryCompiler
 from app.services.settings import SettingsService
 
 logger = logging.getLogger("papermind.sidebar")
@@ -27,7 +25,6 @@ class SidebarService:
     def __init__(self, db: Session, owner_id=None):
         self.db = db
         self.owner_id = owner_id
-        self.smart_folder_compiler = SmartFolderQueryCompiler()
 
     def _own(self, stmt):
         """Beschränkt eine Document-Query auf den aktuellen Owner."""
@@ -95,52 +92,6 @@ class SidebarService:
             union_stmt = union_all(*count_queries)
             for row in self.db.execute(union_stmt).all():
                 counts[row.saved_search_id] = int(row.doc_count or 0)
-
-        counts.update(fallback_counts)
-        return counts
-
-    def _smart_folder_counts(self) -> dict[str, int]:
-        try:
-            sf_stmt = select(SmartFolder.id, SmartFolder.query_json).where(SmartFolder.retired_at.is_(None))
-            if self.owner_id is not None:
-                sf_stmt = sf_stmt.where(SmartFolder.owner_id == self.owner_id)
-            smart_folder_rows = self.db.execute(sf_stmt).all()
-        except ProgrammingError as exc:
-            self.db.rollback()
-            logger.warning("smart folder counts unavailable (migration missing?): %s", exc)
-            return {}
-        if not smart_folder_rows:
-            return {}
-
-        count_queries = []
-        fallback_counts: dict[str, int] = {}
-        for smart_folder_id, query_json in smart_folder_rows:
-            try:
-                compiled_filter = self.smart_folder_compiler.compile(query_json or {})
-                count_queries.append(
-                    self._own(
-                        select(
-                            literal(str(smart_folder_id)).label("smart_folder_id"),
-                            func.count(Document.id).label("doc_count"),
-                        )
-                        .select_from(Document)
-                        .where(Document.is_deleted.is_(False))
-                        .where(compiled_filter)
-                    )
-                )
-            except Exception as exc:
-                logger.warning(
-                    "smart folder count skipped due to invalid query id=%s error=%s",
-                    smart_folder_id,
-                    exc,
-                )
-                fallback_counts[str(smart_folder_id)] = 0
-
-        counts: dict[str, int] = {}
-        if count_queries:
-            union_stmt = union_all(*count_queries)
-            for row in self.db.execute(union_stmt).all():
-                counts[row.smart_folder_id] = int(row.doc_count or 0)
 
         counts.update(fallback_counts)
         return counts
@@ -289,11 +240,7 @@ class SidebarService:
             or 0
         )
 
-        smart_folder_counts = self._smart_folder_counts()
         saved_search_counts = self._saved_search_counts()
-        if smart_folder_counts:
-            # Keep legacy key for older clients while new clients use smart_folders.
-            saved_search_counts = dict(smart_folder_counts)
 
         case_files_total = 0
         if self.owner_id is not None and self.db.scalar(text("SELECT to_regclass('public.case_files')")):
@@ -313,6 +260,5 @@ class SidebarService:
             trash_count=trash_count,
             imports=imports,
             tags=tag_counts,
-            smart_folders=smart_folder_counts,
             saved_searches=saved_search_counts,
         )

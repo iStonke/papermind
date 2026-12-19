@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timezone
 from typing import Any
 
-from sqlalchemy import and_, asc, case, desc, func, not_, or_, select
+from sqlalchemy import and_, func, not_, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.errors import BadRequestError
@@ -11,7 +11,6 @@ from app.models.correspondent import Correspondent
 from app.models.document import Document
 from app.models.document_tag import document_tags
 from app.models.tag import Tag
-from app.schemas.smart_folders import SmartFolderSort
 
 ALLOWED_FIELDS = {
     "title",
@@ -683,44 +682,3 @@ class SmartFolderQueryCompiler:
             return column.is_(bool(value))
         raise BadRequestError(f"Unsupported boolean operator '{op}'")
 
-
-def build_smart_folder_sort(sort: SmartFolderSort):
-    if sort == SmartFolderSort.favorite_desc:
-        return (
-            desc(case((Document.is_favorite.is_(True), 1), else_=0)),
-            desc(Document.updated_at),
-            desc(Document.id),
-        )
-
-    if sort == SmartFolderSort.unread_desc:
-        return (
-            desc(case((Document.is_unread.is_(True), 1), else_=0)),
-            desc(Document.updated_at),
-            desc(Document.id),
-        )
-
-    if sort == SmartFolderSort.doc_date_desc:
-        return (
-            desc(Document.document_date).nullslast(),
-            desc(Document.created_at),
-            desc(Document.id),
-        )
-
-    if sort == SmartFolderSort.doc_date_asc:
-        return (
-            asc(Document.document_date).nullslast(),
-            desc(Document.created_at),
-            desc(Document.id),
-        )
-
-    if sort == SmartFolderSort.title_asc:
-        return (
-            asc(func.lower(func.coalesce(Document.display_name, Document.original_filename))),
-            desc(Document.created_at),
-            desc(Document.id),
-        )
-
-    return (
-        desc(Document.created_at),
-        desc(Document.id),
-    )

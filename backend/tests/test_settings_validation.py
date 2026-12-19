@@ -94,16 +94,18 @@ class SettingsValidationTest(unittest.TestCase):
         self.assertIs(payload.ui.sidebar_show_lernraum, True)
         self.assertIs(payload.ui.dashboard_show_import_action, True)
         self.assertIs(payload.ui.dashboard_show_note_action, True)
-        self.assertEqual(payload.ui.sidebar_max_folders, 5)
+        self.assertNotIn("sidebar_max_folders", payload.ui.model_dump())
         self.assertIs(payload.documents.auto_open_import_inbox, False)
         self.assertEqual(payload.documents.recent_import_window_hours, 24)
 
-    def test_sidebar_folder_limit_accepts_bounded_values(self) -> None:
-        payload = AppSettingsPatch.model_validate({"ui": {"sidebar_max_folders": 8}})
-        self.assertEqual(payload.ui.sidebar_max_folders, 8)
-
-        with self.assertRaises(ValidationError):
-            AppSettingsPatch.model_validate({"ui": {"sidebar_max_folders": 51}})
+    def test_old_folder_section_is_dropped_from_stored_sidebar_settings(self) -> None:
+        stored = {"ui": {"sidebar_sections": [{"key": "ordner", "visible": True}, {"key": "kategorien", "visible": False}],
+                         "sidebar_max_folders": 8}}
+        payload = AppSettingsRead.model_validate(stored)
+        self.assertEqual([(s.key.value, s.visible) for s in payload.ui.sidebar_sections],
+                         [("kategorien", False), ("tags", True)])
+        patch = AppSettingsPatch.model_validate(stored)
+        self.assertEqual([s.key.value for s in patch.ui.sidebar_sections], ["kategorien", "tags"])
 
     def test_notes_preferences_accept_supported_values(self) -> None:
         payload = AppSettingsPatch.model_validate(

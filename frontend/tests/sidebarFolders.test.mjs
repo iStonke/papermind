@@ -8,42 +8,16 @@ const [sidebarSource, settingsSource, workspaceSource] = await Promise.all([
   readFile(new URL('../src/views/DocumentsWorkspace.vue', import.meta.url), 'utf8'),
 ]);
 
-test('folder sidebar entries honor the configured maximum', () => {
-  assert.match(settingsSource, /settingsDraft\.ui\.sidebar_max_folders/);
-  assert.match(settingsSource, /onSidebarMaxFoldersChange/);
-  assert.match(sidebarSource, /const maxSidebarFolders = computed/);
-  assert.match(sidebarSource, /sortedFolderItems\.value\.slice\(0, maxSidebarFolders\.value\)/);
-  assert.match(sidebarSource, /v-for="savedSearch in visibleFolderItems"/);
+test('the old folder area is gone: no section, no editor, no folder endpoint', () => {
+  assert.doesNotMatch(sidebarSource, /section\.key === 'ordner'|open-saved-search|edit-folder|delete-folder|In Dossiers übernommen/);
+  assert.doesNotMatch(settingsSource, /sidebar_max_folders|onSidebarMaxFoldersChange/);
+  assert.doesNotMatch(workspaceSource, /SmartFolderEditor|activeSavedSearch|\/api\/smart-folders/);
 });
 
-test('the full folder list remains available from the section header', () => {
-  assert.match(sidebarSource, /class="sidebar-section-label sidebar-section-label--action"[\s\S]*?aria-label="Alle Ordner anzeigen"[\s\S]*?>[\s\S]*?Ordner[\s\S]*?<\/button>/);
-  assert.match(sidebarSource, /<v-list-subheader>Alle Ordner<\/v-list-subheader>/);
-  assert.match(sidebarSource, /v-for="savedSearch in sortedFolderItems"/);
-  assert.match(sidebarSource, /emit\('open-saved-search', savedSearch\.id\)/);
-});
-
-test('the active folder can be edited from the document header', () => {
-  assert.match(workspaceSource, /v-menu v-if="activeSavedSearch"/);
-  assert.match(workspaceSource, /class="[^"]*panel-middle__folder-menu-btn/);
-  assert.match(workspaceSource, /mdi-folder-edit-outline/);
-  assert.match(workspaceSource, /openEditSavedSearchDialog\(activeSavedSearch\)/);
-  assert.match(workspaceSource, /deleteSavedSearch\(activeSavedSearch\)/);
-});
-
-test('folder and tag section headers use calm text navigation with a dedicated disclosure button', () => {
+test('tag section header uses calm text navigation with a dedicated disclosure button', () => {
   assert.match(sidebarSource, /aria-label="Alle Tags anzeigen"[\s\S]*?@click="emit\('open-tags-view'\)"[\s\S]*?>[\s\S]*?Tags[\s\S]*?<\/button>/);
-  assert.doesNotMatch(sidebarSource, /aria-label="Alle (?:Ordner|Tags) anzeigen"[\s\S]{0,180}?mdi-view-grid-outline/);
-  assert.match(sidebarSource, /class="sidebar-section-toggle"[\s\S]*?@click\.stop="toggleSection\('ordner'\)"/);
+  assert.doesNotMatch(sidebarSource, /aria-label="Alle Tags anzeigen"[\s\S]{0,180}?mdi-view-grid-outline/);
   assert.match(sidebarSource, /class="sidebar-section-toggle"[\s\S]*?@click\.stop="toggleSection\('tags'\)"/);
-});
-
-test('folders are no longer created; the area points to the dossier adoption and disappears when empty', () => {
-  assert.doesNotMatch(sidebarSource, /aria-label="Ordner erstellen"/);
-  assert.doesNotMatch(sidebarSource, /emit\('create-folder'\)/);
-  assert.match(sidebarSource, /In Dossiers übernommen/);
-  assert.match(sidebarSource, /query: \{ abgleich: '1' \}/);
-  assert.match(sidebarSource, /section\.key !== 'ordner' \|\| savedSearches\.value\.length > 0/);
 });
 
 test('folder, tag and document-type header icons appear only on interaction', () => {

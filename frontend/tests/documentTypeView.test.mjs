@@ -30,17 +30,17 @@ test('summary requests preserve search and all filters without loading a whole c
   assert.deepEqual(params.getAll('tag_ids'), ['a', 'b']);
 });
 
-test('group pagination encodes type names and keeps folder, filters and document date order', () => {
-  const path = documentTypeRequestPath('/api/smart-folders/folder-1/documents?q=Vertrag&search_scope=document_type', {
+test('group pagination encodes type names and keeps filters and the group order', () => {
+  const path = documentTypeRequestPath('/api/documents?q=Vertrag&search_scope=document_type', {
     group: { document_type: 'Vertrag & Vereinbarung' }, offset: 50,
   });
-  assert.ok(path.startsWith('/api/smart-folders/folder-1/documents?'));
+  assert.ok(path.startsWith('/api/documents?'));
   const params = new URLSearchParams(path.split('?')[1]);
   assert.equal(params.get('document_type'), 'Vertrag & Vereinbarung');
   assert.equal(params.get('search_scope'), 'document_type');
   assert.equal(params.get('offset'), '50');
   assert.equal(params.get('limit'), '50');
-  assert.equal(params.get('sort'), 'doc_date_desc');
+  assert.equal(params.get('sort'), 'correspondent_date');
   const untyped = new URLSearchParams(documentTypeRequestPath('/api/documents?tag_id=t&without_text=true', {
     group: { document_type: null },
   }).split('?')[1]);

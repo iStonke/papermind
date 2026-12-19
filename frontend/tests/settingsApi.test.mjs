@@ -8,7 +8,6 @@ import {
   buildRecentImportWindowPatch,
   buildNotesPreferencesPatch,
   buildDashboardQuickActionsPatch,
-  buildSidebarMaxFoldersPatch,
   buildSidebarShowCaseFilesPatch,
   buildSidebarShowLernraumPatch,
   buildSortOrderPatch,
@@ -78,15 +77,6 @@ test("buildSidebarShowCaseFilesPatch returns expected payload", () => {
 test("buildSidebarShowLernraumPatch returns expected payload", () => {
   assert.deepEqual(buildSidebarShowLernraumPatch(false), {
     ui: { sidebar_show_lernraum: false },
-  });
-});
-
-test("buildSidebarMaxFoldersPatch clamps the visible folder count", () => {
-  assert.deepEqual(buildSidebarMaxFoldersPatch(8), {
-    ui: { sidebar_max_folders: 8 },
-  });
-  assert.deepEqual(buildSidebarMaxFoldersPatch(99), {
-    ui: { sidebar_max_folders: 50 },
   });
 });
 

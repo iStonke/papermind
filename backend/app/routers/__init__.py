@@ -21,7 +21,6 @@ from app.routers.scanners import router as scanners_router
 from app.routers.search_events import router as search_events_router
 from app.routers.settings import router as settings_router
 from app.routers.sidebar import router as sidebar_router
-from app.routers.smart_folders import router as smart_folders_router
 from app.routers.system import router as system_router
 from app.routers.tags import router as tags_router
 from app.routers.tts import router as tts_router
@@ -51,7 +50,6 @@ __all__ = [
     "saved_searches_router",
     "scanners_router",
     "search_events_router",
-    "smart_folders_router",
     "settings_router",
     "sidebar_router",
     "ai_router",

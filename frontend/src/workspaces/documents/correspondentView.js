@@ -54,7 +54,7 @@ export function correspondentRequestPath(queryPath, { group, offset = 0 } = {}) 
     // Wie die Gruppenzählung: nur Sammlungen schließen ihre Mitglieder ein.
     if (group.correspondent_id && group.kind === 'collection') params.set('correspondent_members', 'true');
     else params.delete('correspondent_members');
-    params.set('sort', path.startsWith('/api/smart-folders/') ? 'doc_date_desc' : 'correspondent_date');
+    params.set('sort', 'correspondent_date');
     params.set('order', 'desc');
   }
   return `${path}?${params}`;

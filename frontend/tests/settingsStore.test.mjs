@@ -86,17 +86,14 @@ test("normalizeSettingsPayload preserves dossier sidebar visibility", () => {
   assert.equal(normalized.ui.sidebar_show_case_files, false);
 });
 
-test("normalizeSettingsPayload preserves valid folder limits and rejects invalid ones", () => {
+test("normalizeSettingsPayload drops the removed folder section and limit", () => {
   setActivePinia(createPinia());
   const store = useSettingsStore();
-
-  assert.equal(store.normalizeSettingsPayload({
-    ui: { sidebar_max_folders: 8 },
-  }).ui.sidebar_max_folders, 8);
-  assert.equal(store.normalizeSettingsPayload({
-    ui: { sidebar_max_folders: 99 },
-  }).ui.sidebar_max_folders, 5);
-  assert.equal(store.normalizeSettingsPayload({ ui: {} }).ui.sidebar_max_folders, 5);
+  const normalized = store.normalizeSettingsPayload({
+    ui: { sidebar_max_folders: 8, sidebar_sections: [{ key: 'ordner', visible: true }, { key: 'kategorien', visible: false }] },
+  });
+  assert.equal('sidebar_max_folders' in normalized.ui, false);
+  assert.deepEqual(normalized.ui.sidebar_sections, [{ key: 'kategorien', visible: false }, { key: 'tags', visible: true }]);
 });
 
 test("normalizeSettingsPayload preserves note preferences", () => {

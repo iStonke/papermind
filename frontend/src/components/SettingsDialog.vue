@@ -121,7 +121,7 @@
             >
               <div class="pm-setting-content">
                 <div class="pm-setting-label">Suche immer in allen Dokumenten</div>
-                <div class="pm-setting-description">Suchbegriffe durchsuchen den gesamten Bestand statt nur den aktuellen Bereich (Ordner, Tag, Typ). Pro Suche direkt an den Treffern umschaltbar.</div>
+                <div class="pm-setting-description">Suchbegriffe durchsuchen den gesamten Bestand statt nur den aktuellen Bereich (Tag, Typ, Korrespondent). Pro Suche direkt an den Treffern umschaltbar.</div>
               </div>
               <v-switch
                 :model-value="alwaysSearchAllEnabled"
@@ -657,7 +657,7 @@
               <div class="pm-setting-content">
                 <div class="pm-setting-label">Weitere Bereiche</div>
                 <div class="pm-setting-description">
-                  Folgen unter den Hauptbereichen. Ordner bündeln gespeicherte Suchen, Dokumenttypen ordnen Dokumente,
+                  Folgen unter den Hauptbereichen. Dokumenttypen ordnen Dokumente,
                   Tags gelten für Dokumente und Notizen. Reihenfolge, Anzahl und Sichtbarkeit lassen sich anpassen.
                 </div>
               </div>
@@ -693,23 +693,7 @@
                   </div>
                   <div class="settings-sidebar-section-name">{{ sidebarSectionLabel(section.key) }}</div>
                   <v-select
-                    v-if="section.key === 'ordner'"
-                    :model-value="settingsDraft.ui.sidebar_max_folders"
-                    :items="sidebarMaxOptions"
-                    item-title="label"
-                    item-value="value"
-                    density="comfortable"
-                    hide-details
-                    variant="outlined"
-                    class="settings-theme-select settings-sidebar-max-select"
-                    aria-label="Maximale Ordner in der Seitenleiste"
-                    :loading="isSettingSaving.sidebar_max_folders"
-                    :disabled="isSettingSaving.sidebar_max_folders"
-                    @click.stop
-                    @update:model-value="onSidebarMaxFoldersChange"
-                  />
-                  <v-select
-                    v-else-if="section.key === 'tags'"
+                    v-if="section.key === 'tags'"
                     :model-value="settingsDraft.ui.sidebar_max_tags"
                     :items="sidebarMaxOptions"
                     item-title="label"
@@ -2492,7 +2476,6 @@ import {
   buildRecentImportWindowPatch,
   buildShowFilenameSuffixPatch,
   buildSidebarSectionsPatch,
-  buildSidebarMaxFoldersPatch,
   buildSidebarMaxTagsPatch,
   buildSidebarMaxCategoriesPatch,
   buildThemeModePatch,
@@ -3644,7 +3627,6 @@ async function onSidebarPrimaryOrderChange(order) {
 }
 
 const SIDEBAR_SECTION_ICONS = {
-  ordner: 'mdi-folder-outline',
   tags: 'mdi-tag-multiple-outline',
   kategorien: 'mdi-file-document-multiple-outline'
 };
@@ -3713,19 +3695,6 @@ async function onSidebarMaxTagsChange(nextValue) {
     patch: buildSidebarMaxTagsPatch(next),
     controlKey: 'sidebar_max_tags',
     revert: () => settingsStore.setDraftPatch({ ui: { sidebar_max_tags: previous } })
-  });
-}
-
-async function onSidebarMaxFoldersChange(nextValue) {
-  if (isSettingSaving.sidebar_max_folders) return;
-  const next = clampSidebarMaxCount(nextValue);
-  const previous = settingsDraft.ui.sidebar_max_folders;
-  if (next === previous) return;
-  settingsStore.setDraftPatch({ ui: { sidebar_max_folders: next } });
-  await patchSettingsWithRevert({
-    patch: buildSidebarMaxFoldersPatch(next),
-    controlKey: 'sidebar_max_folders',
-    revert: () => settingsStore.setDraftPatch({ ui: { sidebar_max_folders: previous } })
   });
 }
 

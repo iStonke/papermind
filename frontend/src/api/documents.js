@@ -4,10 +4,6 @@ import { apiDelete, apiGet, apiPatch, apiPost, apiPut, authedUrl, getBaseUrl } f
 export const listDocuments = (queryString, options) =>
   apiGet(`/api/documents?${queryString}`, options);
 
-/** GET /api/smart-folders/{folderId}/documents?{queryString} */
-export const listSmartFolderDocuments = (folderId, queryString) =>
-  apiGet(`/api/smart-folders/${folderId}/documents?${queryString}`);
-
 /** GET /api/documents/{id} */
 export const getDocument = (id) =>
   apiGet(`/api/documents/${id}`);
