@@ -70,6 +70,8 @@ class CollectTest(unittest.TestCase):
         ])
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["key"], "doc-1:a")
+        self.assertEqual(result[0]["keys"], ["doc-1:a", "doc-2:b"])
+        self.assertEqual(len(result[0]["claim_ids"]), 2)
         self.assertEqual([source["id"] for source in result[0]["sources"]], ["doc-1", "doc-2"])
         self.assertEqual(result[0]["sources"][0], {"id": "doc-1", "title": "Brief.pdf", "date": "2026-01-01", "page": 1})
 
@@ -115,6 +117,7 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
         self.sql("""INSERT INTO wiki_page_revisions (id, owner_id, page_id, revision_number, markdown, content_hash,
                     created_by, change_reason) VALUES (:id, :owner, :page, 1, '', 'h', 'system', 'Test')""",
                  id=revision, owner=owner, page=page)
+        self.sql("UPDATE wiki_pages SET current_revision_id=:rev WHERE id=:page", rev=revision, page=page)
         # Der Beleg-Trigger verlangt jedes Zitat wörtlich im Chunk.
         body = " ".join(value for value, _, _ in claims)
         self.sql("""INSERT INTO doc_chunks (id, doc_id, chunk_index, text, char_len, content_hash)
@@ -166,6 +169,47 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
         self.assertEqual(api.read_facts(file_id, a)["facts"], [])
         with self.assertRaises(api.HTTPException):
             api.read_facts(file_id, b)
+
+    def test_hide_show_and_retract_act_on_every_source_of_a_fact(self):
+        a, b = [api.Files(self.db, user) for user in self.users]
+        first = self.document(a.owner, "vertrag.pdf", date(2026, 1, 1))
+        second = self.document(a.owner, "nachtrag.pdf", date(2026, 2, 1))
+        file_id = api.create(api.FileInput(title="Arbeit"), a)["id"]
+        other_id = api.create(api.FileInput(title="Anderes"), a)["id"]
+        for doc in (first, second):
+            api.link(file_id, api.LinkInput(kind="document", target_id=doc), a)
+            api.link(other_id, api.LinkInput(kind="document", target_id=doc), a)
+        same = "Alle übrigen Vereinbarungen bleiben unverändert."
+        self.evaluate(a.owner, first, [(same, "source_quote", "active"), ("Entgeltgruppe E 12 ab 01.09.2026", "source_quote", "active")])
+        self.evaluate(a.owner, second, [(same, "source_quote", "active")])
+
+        fact = next(fact for fact in api.read_facts(file_id, a)["facts"] if fact["text"] == same)
+        self.assertEqual(len(fact["keys"]), 2)
+        # Ausblenden gilt für alle Belege des Zitats, aber nur in diesem Dossier.
+        state = api.hide_fact(file_id, api.FactInput(key=fact["keys"][1]), a)
+        self.assertEqual([item["hidden"] for item in state["facts"] if item["text"] == same], [True])
+        self.assertFalse(any(item["hidden"] for item in api.read_facts(other_id, a)["facts"]))
+        api.hide_fact(file_id, api.FactInput(key=fact["key"]), a)  # doppelt ist harmlos
+        stored = self.sql("SELECT count(*) FROM case_file_hidden_facts WHERE file_id=:id", id=file_id).scalar()
+        self.assertEqual(stored, 2)
+        state = api.show_fact(file_id, fact["key"], a)
+        self.assertFalse(any(item["hidden"] for item in state["facts"]))
+
+        with self.assertRaises(api.HTTPException) as invalid:
+            api.hide_fact(file_id, api.FactInput(key="kein-schluessel"), a)
+        self.assertEqual(invalid.exception.status_code, 422)
+        with self.assertRaises(api.HTTPException):
+            api.hide_fact(file_id, api.FactInput(key=fact["key"]), b)
+
+        # Als falsch melden zieht beide Aussagen in der Wissensbasis zurück – auch im anderen Dossier weg.
+        state = api.retract_fact(file_id, api.FactInput(key=fact["key"]), a)
+        self.assertEqual([item["text"] for item in state["facts"]], ["Entgeltgruppe E 12 ab 01.09.2026"])
+        self.assertEqual([item["text"] for item in api.read_facts(other_id, a)["facts"]], ["Entgeltgruppe E 12 ab 01.09.2026"])
+        statuses = self.sql("SELECT status FROM wiki_claims WHERE owner_id=:owner AND text=:text", owner=a.owner, text=same)
+        self.assertEqual({row[0] for row in statuses}, {"retracted"})
+        with self.assertRaises(api.HTTPException) as gone:
+            api.retract_fact(file_id, api.FactInput(key=fact["key"]), a)
+        self.assertEqual(gone.exception.status_code, 404)
 
 
 if __name__ == "__main__":

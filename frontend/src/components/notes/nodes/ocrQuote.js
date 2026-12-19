@@ -31,6 +31,8 @@ export const OcrQuote = Node.create({
       // Normalisierte Auswahl-Rechtecke der PDF-Textstelle (Format der
       // PdfPreview-Textauswahl). Erlaubt den Rücksprung exakt zur Stelle.
       rects: { default: null, rendered: false },
+      // Herkunft, wenn nicht aus einer Markierung: 'fact' = aus den Dossier-Fakten übernommen.
+      origin: { default: null, rendered: false },
     };
   },
 

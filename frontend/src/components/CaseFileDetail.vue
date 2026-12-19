@@ -180,7 +180,8 @@
           </div>
         </template>
         <CaseFileFacts v-else-if="active === 'facts'" :file-id="fileId" :data="facts" :loading="factsLoading"
-          :failure="factsFailure" @open="inspectFact" @reload="loadFacts" />
+          :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy" @open="inspectFact" @reload="loadFacts"
+          @hide="hideFact" @show="showFact" @retract="retractFact" @to-note="factsToNote" />
         <template v-else>
           <div v-if="active === 'people'" class="directory">
             <article v-for="person in people" :key="person.id" class="profile">
@@ -403,7 +404,8 @@ import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
-import { factDocuments } from '../utils/caseFileFacts.js';
+import { factDocuments, factsNoteBody } from '../utils/caseFileFacts.js';
+import { useNotifications } from '../stores/notifications.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFileStatus from './CaseFileStatus.vue';
@@ -417,6 +419,7 @@ const emit = defineEmits(['edit', 'open', 'back', 'updated', 'open-note', 'open-
 const route = useRoute();
 const router = useRouter();
 const noteStore = useNotesStore();
+const { notify, notifyError } = useNotifications();
 const base = '/api/case-files/' + encodeURIComponent(props.fileId);
 // Fakten (Wissensbasis) – früh deklariert, weil die Reiterliste ihre Anzahl braucht.
 const facts = ref(null);
@@ -542,7 +545,7 @@ const tabs = computed(() => [
   { key: 'docs', title: 'Dokumente', kind: 'document', count: file.value?.document_count ?? documents.value.length,
     icon: 'mdi-file-document-outline',
     action: 'Dokument zuordnen' },
-  { key: 'facts', title: 'Fakten', count: facts.value?.facts.length || 0 },
+  { key: 'facts', title: 'Fakten', count: facts.value?.facts.filter(fact => !fact.hidden).length || 0 },
   { key: 'people', title: 'Beteiligte', kind: 'correspondent', count: people.value.length, icon: 'mdi-account-group-outline',
     action: 'Beteiligte hinzufügen' },
   { key: 'notes', title: 'Notizen', kind: 'note', count: notes.value.length, icon: 'mdi-note-outline',
@@ -654,6 +657,51 @@ const factFocus = ref(null);
 function inspectFact(row) {
   factFocus.value = row;
   inspect(row);
+}
+// Ausblenden, Melden und Übernehmen antworten mit dem neuen Stand der Fakten.
+const factBusy = ref('');
+const factNoteBusy = ref(false);
+async function factAction(fact, run, fallback) {
+  factBusy.value = fact.key;
+  try {
+    facts.value = await run();
+    return true;
+  } catch (e) {
+    notifyError(e, fallback);
+    return false;
+  } finally {
+    factBusy.value = '';
+  }
+}
+async function hideFact(fact) {
+  const done = await factAction(fact, () => apiPost(base + '/facts/hidden', { key: fact.key }), 'Der Fakt konnte nicht ausgeblendet werden.');
+  if (done) {
+    notify({ type: 'info', critical: true, message: 'Fakt in diesem Dossier ausgeblendet.', timeoutMs: 6000,
+      action: { label: 'Rückgängig', onClick: () => showFact(fact) } });
+  }
+}
+function showFact(fact) {
+  return factAction(fact, () => apiDelete(base + '/facts/hidden/' + encodeURIComponent(fact.key)),
+    'Der Fakt konnte nicht wieder eingeblendet werden.');
+}
+async function retractFact(fact, done) {
+  if (await factAction(fact, () => apiPost(base + '/facts/retract', { key: fact.key }), 'Der Fakt konnte nicht gemeldet werden.')) done?.();
+}
+/** Ausgewählte Fakten als Zitat-Blöcke in eine neue, mit dem Dossier verknüpfte Notiz; danach öffnen. */
+async function factsToNote(selection, done) {
+  factNoteBusy.value = true;
+  let note = null;
+  try {
+    note = await noteStore.create({ title: 'Fakten · ' + file.value.title, body_json: factsNoteBody(selection) });
+    await apiPost(base + '/links', { kind: 'note', target_id: note.id });
+    done?.();
+    await load();
+    emit('open-note', note.id);
+  } catch (e) {
+    notifyError(e, note ? 'Die Notiz wurde angelegt, aber nicht mit dem Dossier verknüpft.' : 'Die Notiz konnte nicht angelegt werden.');
+  } finally {
+    factNoteBusy.value = false;
+  }
 }
 const factRows = computed(() => factDocuments(facts.value?.facts || [])
   .map(row => row.document_id === factFocus.value?.document_id ? { ...row, page: factFocus.value.page } : row));

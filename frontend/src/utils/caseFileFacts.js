@@ -62,3 +62,17 @@ export function coverageLabel(coverage) {
   if (evaluated >= documents) return documents === 1 ? 'Aus 1 Dokument' : `Aus allen ${documents} Dokumenten`;
   return `Aus ${evaluated} von ${documents} Dokumenten`;
 }
+
+/**
+ * Notizinhalt für „In Notiz übernehmen“: je Fakt ein Zitat-Block (ocrQuote) mit
+ * Dokument und Seite des ersten Belegs; darunter Platz für eigene Gedanken.
+ * Die Zitat-Blöcke verknüpfen die Notiz automatisch mit den Dokumenten.
+ */
+export function factsNoteBody(facts) {
+  const quotes = facts.map(fact => {
+    const source = fact.sources[0] || {};
+    return { type: 'ocrQuote', attrs: { text: fact.text, docId: source.id || null, docTitle: source.title || '',
+      page: source.page || null, bbox: null, origin: 'fact' } };
+  });
+  return { type: 'doc', content: [...quotes, { type: 'paragraph' }] };
+}

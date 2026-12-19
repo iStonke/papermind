@@ -294,6 +294,31 @@ def read_facts(file_id: UUID, files: Files = Depends()):
     return CaseFileFactsService(files.db, files.owner).read(files.rules(file_id))
 
 
+class FactInput(Input):
+    key: str = Field(min_length=1, max_length=120)
+
+
+@router.post("/{file_id}/facts/hidden")
+def hide_fact(file_id: UUID, body: FactInput, files: Files = Depends()):
+    """Fakt nur in diesem Dossier ausblenden."""
+    from app.services.case_file_facts import CaseFileFactsService
+    return CaseFileFactsService(files.db, files.owner).hide(files.rules(file_id), body.key)
+
+
+@router.delete("/{file_id}/facts/hidden/{key}")
+def show_fact(file_id: UUID, key: str, files: Files = Depends()):
+    """Ausgeblendeten Fakt wieder anzeigen."""
+    from app.services.case_file_facts import CaseFileFactsService
+    return CaseFileFactsService(files.db, files.owner).show(files.rules(file_id), key)
+
+
+@router.post("/{file_id}/facts/retract")
+def retract_fact(file_id: UUID, body: FactInput, files: Files = Depends()):
+    """Fakt als falsch melden: Er wird in der Wissensbasis zurückgezogen."""
+    from app.services.case_file_facts import CaseFileFactsService
+    return CaseFileFactsService(files.db, files.owner).retract(files.rules(file_id), body.key)
+
+
 @router.get("/{file_id}/suggestions")
 def suggestions(file_id: UUID, files: Files = Depends(),
                 kind: Literal["document", "correspondent", "note"] = "document"):

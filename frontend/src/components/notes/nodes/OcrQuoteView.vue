@@ -18,7 +18,8 @@
         <span aria-hidden="true">▢</span>
         <span class="pm-ocrquote__source-label">
           {{ formatFilename(node.attrs.docTitle) }}<template v-if="node.attrs.page"> · S.&nbsp;{{ node.attrs.page }}</template>
-          <span v-if="!node.attrs.rects" class="pm-ocrquote__origin">· aus Markierung übernommen</span>
+          <span v-if="node.attrs.origin === 'fact'" class="pm-ocrquote__origin">· belegter Fakt aus dem Dossier</span>
+          <span v-else-if="!node.attrs.rects" class="pm-ocrquote__origin">· aus Markierung übernommen</span>
         </span>
       </button>
       <!-- Lernstoff vormerken; Aufbereitung und Fortschritt liegen im Lernraum. -->

@@ -44,3 +44,12 @@ test('coverage says how many documents were evaluated', () => {
   assert.equal(coverageLabel({ documents: 1, evaluated: 1 }), 'Aus 1 Dokument');
   assert.equal(coverageLabel({ documents: 0, evaluated: 0 }), '');
 });
+
+test('note body holds one quote block per fact with document and page', async () => {
+  const { factsNoteBody } = await import('../src/utils/caseFileFacts.js');
+  const body = factsNoteBody([facts[2], facts[1]]);
+  assert.equal(body.type, 'doc');
+  assert.deepEqual(body.content.map(node => node.type), ['ocrQuote', 'ocrQuote', 'paragraph']);
+  assert.deepEqual(body.content[0].attrs, { text: 'zahlbar bis zum 14.05.2026', docId: 'doc-2', docTitle: 'Rechnung April.pdf', page: 1, bbox: null, origin: 'fact' });
+  assert.equal(body.content[1].attrs.page, 2);
+});
