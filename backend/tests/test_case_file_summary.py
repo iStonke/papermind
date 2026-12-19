@@ -16,8 +16,8 @@ def plan(provider="ollama"):
                           temperature=.7, local_only=provider == "ollama")
 
 
-def answer(text="Kurz gesagt.", items=()):
-    payload = {"summary": text, "open_items": [{"text": t, "refs": r} for t, r in items]}
+def answer(text="Kurz gesagt."):
+    payload = {"summary": text}
     return iter([json.dumps({"type": "delta", "text": json.dumps(payload)}), json.dumps({"type": "done"})])
 
 
@@ -59,72 +59,21 @@ class EntryTest(unittest.TestCase):
         self.assertEqual(parts, ["a" * 50 + "\n\n" + "b" * 50, "c" * 50])
 
 
-class DueDateTest(unittest.TestCase):
-    def entries(self):
-        return summary.build_entries([doc(date(2026, 12, 10), id="doc-2", ai_summary="Bußgeld 80 EUR, zahlbar bis 05.01.2027."),
-                                      doc(date(2025, 10, 22), id="doc-1", ai_summary="Zahlbar innerhalb einer Woche ab Zugang.")],
-                                     [], [])
-
-    def resolve(self, *items):
-        return summary.resolve(summary.Answer.model_validate({"summary": "Stand.", "open_items": list(items)}), self.entries())
-
-    def test_due_date_from_source_is_kept_and_removed_from_text(self):
-        result = self.resolve({"text": "80 € überweisen – bis 05.01.2027.", "refs": ["D2"], "due": "5.1.2027"})
-        self.assertEqual(result["open_items"][0]["due"], "2027-01-05")
-        self.assertEqual(result["open_items"][0]["text"], "80 € überweisen.")
-
-    def test_invented_due_date_is_dropped(self):
-        result = self.resolve({"text": "55 € überweisen.", "refs": ["D1"], "due": "29.10.2025"},
-                              {"text": "Unsinn prüfen.", "refs": [], "due": "kein Datum"})
-        self.assertEqual([item["due"] for item in result["open_items"]], [None, None])
-
-    def test_due_date_is_taken_from_text_when_the_field_is_empty(self):
-        result = self.resolve({"text": "80 € überweisen bis zum 05.01.2027.", "refs": ["D2"], "due": None})
-        self.assertEqual(result["open_items"][0], {"text": "80 € überweisen.", "documents": ["doc-2"], "due": "2027-01-05"})
-
-    def test_computed_dates_are_removed_from_text_and_summary(self):
+class InventedDateTest(unittest.TestCase):
+    def test_dates_missing_from_every_source_are_removed_from_the_summary(self):
+        entries = summary.build_entries([doc(date(2026, 12, 10), id="doc-2", ai_summary="Bußgeld 80 EUR, zahlbar bis 05.01.2027.")],
+                                        [], [])
         result = summary.resolve(summary.Answer.model_validate({
             "summary": "Einspruch ist bis zum 25.12.2026 möglich, zahlbar bis 05.01.2027.",
-            "open_items": [{"text": "Einspruch einlegen – bis 25.12.2026.", "refs": ["D2"], "due": None}],
-        }), self.entries())
-        self.assertEqual(result["summary"], "Einspruch ist möglich, zahlbar bis 05.01.2027.")
-        self.assertEqual(result["open_items"][0]["text"], "Einspruch einlegen.")
+        }), entries)
+        self.assertEqual(result, {"summary": "Einspruch ist möglich, zahlbar bis 05.01.2027."})
 
-    def test_due_date_must_come_from_the_referenced_entry(self):
-        result = self.resolve({"text": "55 € überweisen.", "refs": ["D1"], "due": "05.01.2027"})
-        self.assertIsNone(result["open_items"][0]["due"])
+    def test_older_answers_with_open_items_are_still_accepted(self):
+        parsed = summary.Answer.model_validate({"summary": "Stand.", "open_items": [{"text": "zahlen", "refs": ["D1"]}]})
+        self.assertEqual(summary.resolve(parsed, []), {"summary": "Stand."})
+        self.assertNotIn("open_items", summary.SCHEMA["properties"])
+        self.assertNotIn("open_items", summary.SYSTEM_PROMPT)
 
-
-class SettledTest(unittest.TestCase):
-    def test_item_is_dropped_when_a_later_event_settles_its_letter(self):
-        documents = [doc(date(2025, 1, 14), id="doc-1", title="Verwarnung 14.01.2025.pdf", amount=Decimal("35"), currency="EUR"),
-                     doc(date(2025, 10, 22), id="doc-2", amount=Decimal("55"), currency="EUR")]
-        events = [dict(id="e1", title="Verwarnungsgeld 14.01.2025 überwiesen", occurred_on=date(2025, 1, 20), body="")]
-        entries = summary.build_entries(documents, events, [])
-        result = summary.resolve(summary.Answer.model_validate({"summary": "Stand.", "open_items": [
-            {"text": "35 € zahlen, zahlbar bis 28.01.2025.", "refs": ["D1"], "due": None},
-            {"text": "55 € zahlen.", "refs": ["D2"], "due": None},
-        ]}), entries)
-        self.assertEqual([item["documents"] for item in result["open_items"]], [["doc-2"]])
-
-    def test_amount_alone_also_settles_but_an_earlier_event_does_not(self):
-        documents = [doc(date(2025, 3, 1), id="doc-1", amount=Decimal("212.50"), currency="EUR")]
-        later = [dict(id="e1", title="212,50 € bezahlt", occurred_on=date(2025, 3, 5), body="")]
-        earlier = [dict(id="e1", title="212,50 € bezahlt", occurred_on=date(2025, 2, 1), body="")]
-        item = {"summary": "Stand.", "open_items": [{"text": "Nachzahlung leisten.", "refs": ["D1"], "due": None}]}
-        for events, expected in ((later, 0), (earlier, 1)):
-            result = summary.resolve(summary.Answer.model_validate(item), summary.build_entries(documents, events, []))
-            self.assertEqual(len(result["open_items"]), expected)
-
-    def test_negated_partial_and_ambiguous_payments_leave_items_open(self):
-        documents = [doc(date(2025, 3, 1), id="doc-1", amount=Decimal("212.50"), currency="EUR")]
-        answer = summary.Answer(summary="Stand.", open_items=[summary.OpenItem(text="Rechnung bezahlen", refs=["D1"])])
-        for event_title in ("212,50 € noch nicht bezahlt", "212,50 € teilweise bezahlt", "212,50 € bezahlt?"):
-            events = [dict(id="e1", title=event_title, occurred_on=date(2025, 3, 5), body="")]
-            self.assertEqual(len(summary.resolve(answer, summary.build_entries(documents, events, []))["open_items"]), 1)
-        documents.append(doc(date(2025, 3, 2), id="doc-2", amount=Decimal("212.50"), currency="EUR"))
-        events = [dict(id="e1", title="212,50 € bezahlt", occurred_on=date(2025, 3, 5), body="")]
-        self.assertEqual(len(summary.resolve(answer, summary.build_entries(documents, events, []))["open_items"]), 1)
 
 class LeadSentenceTest(unittest.TestCase):
     def test_first_sentence_skips_dates_ordinals_and_abbreviations(self):
@@ -138,23 +87,12 @@ class LeadSentenceTest(unittest.TestCase):
 
 
 class ResolveTest(unittest.TestCase):
-    def test_only_codes_of_this_file_become_documents(self):
+    def test_codes_are_removed_from_the_summary(self):
         entries = [summary.Entry("D1", "", "doc-1"), summary.Entry("D2", "", "doc-2"), summary.Entry("E1", "")]
         result = summary.resolve(summary.Answer.model_validate({
             "summary": "Es gab zwei Verwarnungen (D1, D2) und einen Widerspruch E1.",
-            "open_items": [{"text": "Zahlung offen (D2)", "refs": ["D2", "d1", "D99", "E1", "Dokument D2"]},
-                           {"text": "Zahlung offen", "refs": []},
-                           {"text": "Zahlung offen", "refs": ["D1", "D2"]},
-                           {"text": "Frist: Verwarnungsgeld D1", "refs": []},
-                           {"text": "Zweiter", "refs": []}, {"text": "Dritter fällt weg", "refs": []}],
         }), entries)
-        self.assertEqual(result["summary"], "Es gab zwei Verwarnungen und einen Widerspruch.")
-        self.assertEqual(result["open_items"], [
-            {"text": "Zahlung offen", "documents": ["doc-2", "doc-1"], "due": None},
-            # Kürzel im Text zählen als Beleg und verschwinden aus dem Text.
-            {"text": "Frist: Verwarnungsgeld", "documents": ["doc-1"], "due": None},
-            {"text": "Zweiter", "documents": [], "due": None},
-        ])
+        self.assertEqual(result, {"summary": "Es gab zwei Verwarnungen und einen Widerspruch."})
 
     def test_sources_are_one_timeline(self):
         events = [{"id": uuid.uuid4(), "title": "Überwiesen", "occurred_on": date(2025, 1, 20), "body": ""}]
@@ -171,7 +109,7 @@ class ServiceTest(unittest.TestCase):
         settings_patch.start().return_value.get_settings.return_value.ollama.chat_model = "qwen2.5:7b"
         self.addCleanup(settings_patch.stop)
         self.ai.prepare.return_value = plan()
-        self.ai.stream.return_value = answer("Alles erledigt.", [("Frist am 1.2.", ["D1"])])
+        self.ai.stream.return_value = answer("Alles erledigt (D1).")
         self.db = MagicMock()
         self.service = summary.CaseFileSummaryService(self.db, uuid.uuid4())
         self.file = {"id": uuid.uuid4(), "title": "KFZ", "description": "", "starts_on": None, "ends_on": None}
@@ -193,7 +131,7 @@ class ServiceTest(unittest.TestCase):
         self.assertIn("D1 · 01.01.2025 ·", prepared.user_prompt)
         insert = next(call for call in self.db.execute.call_args_list if "INSERT INTO case_file_summaries" in str(call.args[0]))
         stored = json.loads(insert.args[1]["content"])
-        self.assertEqual(stored["open_items"], [{"text": "Frist am 1.2.", "documents": [str(self.documents[0]["id"])], "due": None}])
+        self.assertEqual(stored, {"summary": "Alles erledigt."})
         self.assertEqual(insert.args[1]["sources"], [str(self.documents[0]["id"])])
         # Vor dem langen KI-Aufruf wird die Lesetransaktion beendet.
         self.assertGreaterEqual(self.db.commit.call_count, 2)
@@ -221,7 +159,7 @@ class ServiceTest(unittest.TestCase):
 
         def stream(prepared):
             prompts.append(prepared.user_prompt)
-            return answer("Teilstand", [("Offen", ["D3"])])
+            return answer("Teilstand")
         self.ai.stream.side_effect = stream
         self.service.generate(self.file["id"])
         partial = "".join(prompt for prompt in prompts[:-1])

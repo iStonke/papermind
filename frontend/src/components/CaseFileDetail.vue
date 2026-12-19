@@ -99,7 +99,7 @@
         </section>
         <div v-else-if="active === 'overview'" class="overview">
           <div class="main">
-            <CaseFileStatus :file-id="fileId" :documents="documents" :revision="revision" @open="inspect" />
+            <CaseFileStatus :file-id="fileId" :revision="revision" />
             <template v-if="gallery.length">
               <div class="bar">
                 <h2>{{ gallery.length === 1 ? 'Dokument' : 'Neueste Dokumente' }}</h2>

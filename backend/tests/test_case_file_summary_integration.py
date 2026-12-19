@@ -21,8 +21,8 @@ def plan():
                           local_only=True)
 
 
-def answer(summary, items):
-    payload = {"summary": summary, "open_items": [{"text": t, "refs": r} for t, r in items]}
+def answer(summary):
+    payload = {"summary": summary}
     return iter([json.dumps({"type": "delta", "text": json.dumps(payload)}), json.dumps({"type": "done"})])
 
 
@@ -62,19 +62,18 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
                 patch("app.services.case_file_summary.SettingsService") as settings:
             settings.return_value.get_settings.return_value.ollama.chat_model = "lokal-test"
             ai.return_value.prepare.return_value = plan()
-            ai.return_value.stream.return_value = answer("Zwei Schreiben (D1, D2).", [("Mahnung zahlen", ["D2", "D7"])])
+            ai.return_value.stream.return_value = answer("Zwei Schreiben (D1, D2).")
             state = api.create_summary(file_id, a)
         self.assertEqual(state["summary"], "Zwei Schreiben.")
-        # D1 = ältestes Dokument; D7 gibt es nicht und fällt weg.
-        self.assertEqual(state["open_items"], [{"text": "Mahnung zahlen", "due": None, "overdue": False, "documents": [{"id": str(second), "title": "mahnung"}]}])
+        self.assertNotIn("open_items", state)
 
-        # „Überfällig“ wird beim Lesen aus dem gespeicherten Fristdatum berechnet.
-        self.db.execute(text("""UPDATE case_file_summaries SET content=jsonb_set(content, '{open_items,0,due}', '"2020-01-01"')
-                                WHERE file_id=:id"""), {"id": file_id})
+        # Ältere Fassungen mit offenen Punkten werden weiter gelesen; die Punkte bleiben unsichtbar.
+        self.db.execute(text("""UPDATE case_file_summaries SET content=content || '{"open_items": [{"text": "zahlen",
+                                "documents": [], "due": "2020-01-01"}]}'::jsonb WHERE file_id=:id"""), {"id": file_id})
         self.db.commit()
-        self.assertTrue(api.read_summary(file_id, a)["open_items"][0]["overdue"])
+        self.assertNotIn("open_items", api.read_summary(file_id, a))
         status = next(item["status"] for item in api.overview(a)["items"] if str(item["id"]) == str(file_id))
-        self.assertEqual(status, {"lead": "Zwei Schreiben.", "overdue": 1, "next_due": None})
+        self.assertEqual(status, {"lead": "Zwei Schreiben."})
         self.assertNotIn(str(file_id), {str(item["id"]) for item in api.overview(b)["items"]})
         self.assertEqual((state["source_count"], state["new_documents"], state["stale"], state["model"]),
                          (2, 0, False, "lokal-test"))
@@ -114,7 +113,7 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
         self.assertEqual(due(), (a.owner, file_id, "missing"))  # leeres Dossier wird übersprungen
         with patch("app.services.case_file_summary.NoteAIService") as ai:
             ai.return_value.prepare.return_value = plan()
-            ai.return_value.stream.return_value = answer("Ein Bescheid.", [])
+            ai.return_value.stream.return_value = answer("Ein Bescheid.")
             CaseFileSummaryService(self.db, a.owner).generate(file_id)
         self.assertIsNone(due())
 
@@ -168,7 +167,7 @@ class CaseFileSummaryIntegrationTest(unittest.TestCase):
 
         with patch("app.services.case_file_summary.NoteAIService") as ai:
             ai.return_value.prepare.return_value = plan()
-            ai.return_value.stream.return_value = answer("Ein Bescheid.", [])
+            ai.return_value.stream.return_value = answer("Ein Bescheid.")
             CaseFileSummaryService(self.db, a.owner).generate(file_id)
         self.assertEqual(api.read_summary(file_id, a)["schedule"], "night")
         self.assertIsNone(due(2))

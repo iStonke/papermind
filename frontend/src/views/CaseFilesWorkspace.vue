@@ -55,16 +55,11 @@
             :class="{ favorite: item.is_favorite }"
             :style="{ '--accent': item.color }" @contextmenu="openMenu(item, $event)">
             <button type="button" class="open" :data-file-id="item.id" @click="openFile(item.id)"
-              :aria-label="item.title + ' öffnen' + (item.rules_enabled ? ', automatische Zuordnung aktiv' : '') + (dueHint(item) ? ', ' + dueHint(item).label : '')">
+              :aria-label="item.title + ' öffnen' + (item.rules_enabled ? ', automatische Zuordnung aktiv' : '')">
               <span class="badge"><v-icon :icon="item.icon" :size="mode === 'compact' ? 17 : 23" /></span>
               <span class="identity">
                 <small>{{ categoryNames.get(item.category) }}</small>
-                <span class="title-row">
-                  <strong>{{ item.title }}</strong>
-                  <span v-if="dueHint(item)" class="due-hint" :class="dueHint(item).tone" :title="dueHint(item).title">
-                    <v-icon size="13">{{ dueHint(item).icon }}</v-icon>{{ dueHint(item).label }}
-                  </span>
-                </span>
+                <strong>{{ item.title }}</strong>
               </span>
               <span v-if="item.description || item.status?.lead || item.previews?.length" class="body">
                 <span v-if="item.description" class="description">{{ item.description }}</span>
@@ -350,23 +345,6 @@ const customized = computed(() => Object.entries(DEFAULTS).some(([key, value]) =
 const menuLabel = computed(() => customized.value ? 'Filter und Sortierung angepasst' : 'Filter und Sortierung');
 function resetOptions() { Object.assign(filters, DEFAULTS); }
 const favoriteCount = computed(() => items.value.filter(item => item.is_favorite).length);
-/** Hinweis an der Karte: überfällige Punkte (rot) oder eine Frist in den nächsten sieben Tagen (gelb). */
-function dueHint(item) {
-  const status = item.status;
-  if (!status) return null;
-  if (status.overdue) {
-    return { tone: 'is-overdue', icon: 'mdi-alert-circle-outline', label: status.overdue + ' überfällig',
-      title: status.overdue === 1 ? 'Ein offener Punkt ist überfällig' : status.overdue + ' offene Punkte sind überfällig' };
-  }
-  if (!status.next_due) return null;
-  const [y, m, d] = status.next_due.split('-').map(Number);
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const days = Math.round((new Date(y, m - 1, d) - today) / 86_400_000);
-  if (days > 7) return null;
-  const label = days <= 0 ? 'Frist heute' : days === 1 ? 'Frist morgen' : `Frist in ${days} Tagen`;
-  return { tone: 'is-soon', icon: 'mdi-calendar-clock', label,
-    title: 'Nächste Frist: ' + new Date(y, m - 1, d).toLocaleDateString('de-DE') };
-}
 function latestLabel(item) {
   const doc = item.previews?.[0];
   return doc ? 'Zuletzt: ' + formatFilename(doc.title) : '';
@@ -651,19 +629,6 @@ onMounted(load);
 .identity small, .identity strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .identity small, .dates, .metrics { color: var(--muted); font-size: .76rem; }
 .identity strong { font-weight: 620; font-size: 1.03rem; margin-top: 2px; }
-.title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.title-row strong { min-width: 0; }
-/* Karten: Der Titel hat Vorrang; der Fristhinweis rutscht bei Platzmangel darunter. */
-.cards .title-row { flex-wrap: wrap; row-gap: 4px; }
-.due-hint {
-  flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px;
-  border-radius: 999px; font-size: .72rem; font-weight: 650; white-space: nowrap;
-}
-.due-hint.is-overdue { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), .12); }
-.due-hint.is-soon {
-  color: color-mix(in srgb, rgb(var(--v-theme-warning)) 70%, rgb(var(--v-theme-on-surface)));
-  background: rgba(var(--v-theme-warning), .16);
-}
 .body { grid-column: 1 / -1; grid-row: 2; align-self: stretch; display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
 .description.muted { font-style: italic; opacity: .85; }
 /* Neueste Dokumente als leicht gefächerter Stapel. */
