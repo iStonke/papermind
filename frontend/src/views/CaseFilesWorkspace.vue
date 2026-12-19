@@ -653,7 +653,7 @@ onMounted(load);
 .record.favorite .star { color: #d49a1f; }
 .case-quick { display: flex; gap: 4px; margin-right: 10px; }
 .case-quick button {
-  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: 9px;
+  display: inline-flex; align-items: center; gap: 5px; height: var(--pm-header-action-height); padding: 0 10px; border-radius: 9px;
   color: var(--muted); font-size: .8rem; font-weight: 550; font-variant-numeric: tabular-nums;
   background: rgba(var(--v-theme-on-surface), .055);
 }

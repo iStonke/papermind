@@ -22,6 +22,7 @@
   --pm-modal-footer-padding: 10px 16px;
   --pm-modal-title-size: 1rem;
   --pm-modal-subtitle-size: 0.84rem;
+  --pm-header-action-height: 36px;
 }
 
 :root[data-theme="light"] {
@@ -138,7 +139,7 @@ body.pm-modal-open .papermind-app.v-theme--dark {
   flex: none;
   width: 36px;
   min-width: 36px;
-  height: 36px;
+  height: var(--pm-header-action-height);
   padding: 0;
   border-radius: 10px;
   text-transform: none;
