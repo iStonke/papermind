@@ -104,6 +104,7 @@
                 ref="previewRef"
                 class="doc-overlay__pdf"
                 :src="documentFileUrl(current.document_id, 'searchable')"
+                :target-page="current.page || null"
                 fit-page
                 @first-page="pageReady = true"
                 @failed="pageReady = true"
@@ -128,7 +129,7 @@ const PdfPreview = defineAsyncComponent(() => import('./PdfPreview.vue'));
 const props = defineProps({
   /** Geöffnetes Dokument (null = zu). */
   modelValue: { type: String, default: null },
-  /** Dokumente, zwischen denen ←/→ wechseln ({ document_id, title, … }). */
+  /** Dokumente, zwischen denen ←/→ wechseln ({ document_id, title, page?, … }); `page` öffnet auf dieser Seite. */
   items: { type: Array, default: () => [] },
   /** Thumbnail des Auslösers für die Öffnungsanimation. */
   thumbnail: { type: Object, default: null },

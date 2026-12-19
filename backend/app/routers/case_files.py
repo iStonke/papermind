@@ -287,6 +287,13 @@ def create_summary(file_id: UUID, files: Files = Depends()):
         raise HTTPException(503, str(exc)) from exc
 
 
+@router.get("/{file_id}/facts")
+def read_facts(file_id: UUID, files: Files = Depends()):
+    """Belegte Zitate der Wissensbasis aus den Dokumenten dieses Dossiers."""
+    from app.services.case_file_facts import CaseFileFactsService
+    return CaseFileFactsService(files.db, files.owner).read(files.rules(file_id))
+
+
 @router.get("/{file_id}/suggestions")
 def suggestions(file_id: UUID, files: Files = Depends(),
                 kind: Literal["document", "correspondent", "note"] = "document"):

@@ -179,6 +179,8 @@
             <v-btn variant="text" @click="kind = 'all'">Alle Einträge anzeigen</v-btn>
           </div>
         </template>
+        <CaseFileFacts v-else-if="active === 'facts'" :file-id="fileId" :data="facts" :loading="factsLoading"
+          :failure="factsFailure" @open="inspectFact" @reload="loadFacts" />
         <template v-else>
           <div v-if="active === 'people'" class="directory">
             <article v-for="person in people" :key="person.id" class="profile">
@@ -401,9 +403,11 @@ import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
+import { factDocuments } from '../utils/caseFileFacts.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFileStatus from './CaseFileStatus.vue';
+import CaseFileFacts from './CaseFileFacts.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
 import BaseDialog from './BaseDialog.vue';
 import DocumentPreviewOverlay from './DocumentPreviewOverlay.vue';
@@ -414,6 +418,11 @@ const route = useRoute();
 const router = useRouter();
 const noteStore = useNotesStore();
 const base = '/api/case-files/' + encodeURIComponent(props.fileId);
+// Fakten (Wissensbasis) – früh deklariert, weil die Reiterliste ihre Anzahl braucht.
+const facts = ref(null);
+const factsLoading = ref(false);
+const factsFailure = ref('');
+let factsRequest;
 const file = ref(null);
 const loading = ref(false);
 const failure = ref('');
@@ -446,7 +455,7 @@ const origins = computed(() => [
 ]);
 // Filter und Aktionen für die Tab-Zeile; auf Startseiten tragen die Kacheln die Aktionen.
 const tools = computed(() => {
-  if (!file.value || showStart.value || active.value === 'overview') return null;
+  if (!file.value || showStart.value || ['overview', 'facts'].includes(active.value)) return null;
   if (active.value === 'timeline') {
     const counts = { all: history.value.length, event: history.value.filter(row => !row.document_id).length };
     counts.document = counts.all - counts.event;
@@ -490,7 +499,7 @@ const related = computed(() => {
   const links = new Map(file.value.links.filter(row => row.related_id).map(row => [row.related_id, row]));
   return props.items.flatMap(row => links.has(row.id) ? [{ id: row.id, title: row.title, link: links.get(row.id) }] : []);
 });
-const showSuggestions = computed(() => (active.value !== 'timeline' || kind.value !== 'event') && !(active.value === 'docs' && origin.value === 'rule'));
+const showSuggestions = computed(() => active.value !== 'facts' && (active.value !== 'timeline' || kind.value !== 'event') && !(active.value === 'docs' && origin.value === 'rule'));
 const empty = computed(() => !!file.value && !file.value.links.length && !file.value.events.length && !related.value.length);
 const documentAction = { title: 'Dokument zuordnen', hint: 'Aus dem Archiv auswählen', icon: 'mdi-file-document-outline', run: () => pick('document') };
 const eventAction = { title: 'Ereignis festhalten', hint: 'Ein Datum mit Details ergänzen', icon: 'mdi-calendar-outline', run: () => editEvent() };
@@ -533,6 +542,7 @@ const tabs = computed(() => [
   { key: 'docs', title: 'Dokumente', kind: 'document', count: file.value?.document_count ?? documents.value.length,
     icon: 'mdi-file-document-outline',
     action: 'Dokument zuordnen' },
+  { key: 'facts', title: 'Fakten', count: facts.value?.facts.length || 0 },
   { key: 'people', title: 'Beteiligte', kind: 'correspondent', count: people.value.length, icon: 'mdi-account-group-outline',
     action: 'Beteiligte hinzufügen' },
   { key: 'notes', title: 'Notizen', kind: 'note', count: notes.value.length, icon: 'mdi-note-outline',
@@ -591,7 +601,11 @@ watch(() => file.value && active.value, async () => {
   await nextTick();
   tabNav.value?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }, { immediate: true });
-const showStart = computed(() => active.value === 'overview' ? empty.value : !current.value.count);
+// Der Fakten-Reiter zeigt seine Leerzustände selbst (Wissensbasis aus, noch nicht ausgewertet …).
+const showStart = computed(() => {
+  if (active.value === 'facts') return false;
+  return active.value === 'overview' ? empty.value : !current.value.count;
+});
 function selectTab(tab) {
   router.replace({ query: { ...route.query, tab } });
 }
@@ -614,7 +628,35 @@ async function load() {
   }
 }
 watch(() => props.revision, load, { immediate: true });
-onBeforeUnmount(() => { request?.abort(); searchController?.abort(); });
+onBeforeUnmount(() => { request?.abort(); searchController?.abort(); factsRequest?.abort(); });
+
+// ── Fakten ──────────────────────────────────────────────────────────────────
+// Belegte Zitate aus der Wissensbasis; geladen mit dem Dossier, damit der Reiter
+// seine Anzahl zeigt. Ändern sich die Dokumente, ändert sich auch die Revision.
+async function loadFacts() {
+  factsRequest?.abort();
+  const controller = new AbortController();
+  factsRequest = controller;
+  factsLoading.value = true;
+  factsFailure.value = '';
+  try {
+    const data = await apiGet(base + '/facts', { signal: controller.signal });
+    if (!controller.signal.aborted) facts.value = data;
+  } catch (e) {
+    if (!controller.signal.aborted) factsFailure.value = e.message || 'Die Fakten konnten nicht geladen werden.';
+  } finally {
+    if (factsRequest === controller) factsLoading.value = false;
+  }
+}
+watch(() => file.value ? props.revision + ':' + file.value.document_count : '', key => { if (key) loadFacts(); }, { immediate: true });
+// Ein Klick auf den Beleg öffnet das Dokument auf der Seite des Zitats; ←/→ blättern durch die Belege.
+const factFocus = ref(null);
+function inspectFact(row) {
+  factFocus.value = row;
+  inspect(row);
+}
+const factRows = computed(() => factDocuments(facts.value?.facts || [])
+  .map(row => row.document_id === factFocus.value?.document_id ? { ...row, page: factFocus.value.page } : row));
 
 const action = ref('');
 const dialog = ref(false);
@@ -671,7 +713,7 @@ function previewItem(row) {
     return { key: 'note:' + row.note_id, note_id: row.note_id, title: row.title, text: row.note_text || '', document_date: row.note_created || null };
   }
   return { document_id: row.document_id, title: row.title, document_type: row.document_type,
-    document_date: row.document_date || row.day || null, sender: row.sender || '' };
+    document_date: row.document_date || row.day || null, sender: row.sender || '', page: row.page || null };
 }
 function previewRows(source) {
   if (source.rows) return source.rows;
@@ -679,6 +721,7 @@ function previewRows(source) {
   if (source.tab === 'timeline') return years.value.flatMap(([, entries]) => entries).filter(row => row.document_id);
   if (source.tab === 'docs') return shownDocuments.value;
   if (source.tab === 'people') return people.value.flatMap(person => person.documents);
+  if (source.tab === 'facts') return factRows.value;
   return history.value.filter(row => row.document_id);
 }
 const previewItems = computed(() => {

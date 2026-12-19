@@ -1,0 +1,172 @@
+import hashlib
+import unittest
+import uuid
+from datetime import date
+from uuid import uuid4
+
+from sqlalchemy import delete, text
+
+from app.db.session import SessionLocal
+from app.models.document import Document
+from app.models.user import User
+from app.routers import case_files as api
+from app.services import case_file_facts as facts
+from tests.test_scanner_scan_job_lifecycle import _schema_ready
+
+
+def row(text, document_id="doc-1", day=date(2026, 1, 1), page=1, offset=0, confidence=1.0, subject=None,
+        quote_hash="hash", title="Brief.pdf"):
+    return {"id": uuid.uuid4(), "text": text, "subject": subject, "confidence": confidence,
+            "document_id": document_id, "page_from": page, "quote_hash": quote_hash, "start_offset": offset,
+            "title": title, "document_date": day}
+
+
+class KindTest(unittest.TestCase):
+    def test_kinds_follow_the_ranking_amount_date_reference_other(self):
+        cases = {
+            "3x 48,- €": "amount",
+            "Gesamt150,00EUR, zahlbar bis zum 14.05.2026": "amount",
+            "Patient: Steinke, Jan, geboren am 21.10.1994": "date",
+            "Montags, ab dem 13. Januar 18.15 Uhr": "date",
+            "Premierenball am 4. April 2014": "date",
+            "Kundennummer: 4711": "reference",
+            "Bitte geben Sie die Rechnungsnr. an": "reference",
+            "IBAN DE12 3456 7890 1234 5678 90": "reference",
+            "Aktenzeichen 3 K 12/25": "reference",
+            # „Nr. 14“ ist eine Gesetzesstelle, keine Kennung.
+            "Der Rechnungsbetrag ist umsatzsteuerfrei gemäß 84 Nr. 14 UStG.": "other",
+            "Diagnose: HWS-BWS-Syndrom": "other",
+        }
+        for value, kind in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(facts.kind_of(value), kind)
+
+    def test_noise_is_dropped_but_short_amounts_stay(self):
+        self.assertTrue(facts.is_noise("möglich", 1.0))
+        self.assertTrue(facts.is_noise("SEITE DREI (C)", None))
+        self.assertTrue(facts.is_noise("Wir bedauern sehr, Ihnen keinen positiven Bescheid geben zu können.", 0.6))
+        self.assertFalse(facts.is_noise("3x 48,- €", 1.0))
+        self.assertFalse(facts.is_noise("Diagnose: HWS-BWS-Syndrom", None))
+
+
+class CollectTest(unittest.TestCase):
+    def test_newest_documents_first_then_page_and_position(self):
+        result = facts.collect([
+            row("Alter Vertrag vom 01.02.2020", "old", date(2020, 2, 1)),
+            row("Zweite Seite mit Text", "new", date(2026, 3, 1), page=2),
+            row("Erste Seite hinten", "new", date(2026, 3, 1), page=1, offset=90),
+            row("Erste Seite vorne", "new", date(2026, 3, 1), page=1, offset=10),
+            row("Ohne Datum geschrieben", "undated", None),
+        ])
+        self.assertEqual([item["text"] for item in result], [
+            "Erste Seite vorne", "Erste Seite hinten", "Zweite Seite mit Text", "Alter Vertrag vom 01.02.2020",
+            "Ohne Datum geschrieben"])
+
+    def test_same_quote_in_several_documents_is_one_fact_with_all_sources(self):
+        result = facts.collect([
+            row("Alle übrigen Vereinbarungen bleiben unverändert.", "doc-1", quote_hash="a"),
+            row("Alle  übrigen Vereinbarungen bleiben unverändert", "doc-2", date(2025, 1, 1), quote_hash="b"),
+            row("möglich", "doc-3"),
+        ])
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["key"], "doc-1:a")
+        self.assertEqual([source["id"] for source in result[0]["sources"]], ["doc-1", "doc-2"])
+        self.assertEqual(result[0]["sources"][0], {"id": "doc-1", "title": "Brief.pdf", "date": "2026-01-01", "page": 1})
+
+    def test_missing_evidence_gets_a_stable_text_key(self):
+        first = facts.collect([row("Kundennummer: 4711", quote_hash=None)])[0]["key"]
+        again = facts.collect([row("Kundennummer:  4711", quote_hash=None)])[0]["key"]
+        self.assertEqual(first, again)
+        self.assertTrue(first.startswith("doc-1:"))
+
+
+@unittest.skipUnless(_schema_ready(), "Isolated PostgreSQL schema required")
+class CaseFileFactsIntegrationTest(unittest.TestCase):
+    def setUp(self):
+        self.db = SessionLocal()
+        self.users = [User(username=f"case-facts-{uuid4().hex}", password_hash="x") for _ in range(2)]
+        self.db.add_all(self.users)
+        self.db.commit()
+        self.ids = [user.id for user in self.users]
+        self.addCleanup(self.cleanup_rows)
+
+    def cleanup_rows(self):
+        self.db.rollback()
+        self.db.execute(delete(User).where(User.id.in_(self.ids)))
+        self.db.commit()
+        self.db.close()
+
+    def sql(self, statement, **params):
+        return self.db.execute(text(statement), params)
+
+    def document(self, owner, name, day):
+        row = Document(owner_id=owner, original_filename=name, document_date=day,
+                       status="imported", ocr_status="not_started", text_source="none")
+        self.db.add(row)
+        self.db.commit()
+        return row.id
+
+    def evaluate(self, owner, document_id, claims):
+        """Wissensaufbau nachstellen: Quellseite, Revision, Chunk und Aussagen mit Beleg."""
+        page, revision, chunk = uuid4(), uuid4(), uuid4()
+        self.sql("""INSERT INTO wiki_pages (id, owner_id, slug, title, kind, status, source_document_id)
+                    VALUES (:id, :owner, :slug, 'Quelle', 'source', 'active', :doc)""",
+                 id=page, owner=owner, slug=f"quelle-{document_id}", doc=document_id)
+        self.sql("""INSERT INTO wiki_page_revisions (id, owner_id, page_id, revision_number, markdown, content_hash,
+                    created_by, change_reason) VALUES (:id, :owner, :page, 1, '', 'h', 'system', 'Test')""",
+                 id=revision, owner=owner, page=page)
+        # Der Beleg-Trigger verlangt jedes Zitat wörtlich im Chunk.
+        body = " ".join(value for value, _, _ in claims)
+        self.sql("""INSERT INTO doc_chunks (id, doc_id, chunk_index, text, char_len, content_hash)
+                    VALUES (:id, :doc, 0, :body, :length, 'h')""", id=chunk, doc=document_id, body=body,
+                 length=len(body))
+        for index, (value, predicate, status) in enumerate(claims):
+            claim = uuid4()
+            self.sql("""INSERT INTO wiki_claims (id, owner_id, page_id, revision_id, stable_key, text, predicate,
+                        claim_type, status, source_document_id)
+                        VALUES (:id, :owner, :page, :rev, :key, :text, :predicate, 'fact', :status, :doc)""",
+                     id=claim, owner=owner, page=page, rev=revision, key=f"k{index}", text=value,
+                     predicate=predicate, status=status, doc=document_id)
+            self.sql("""INSERT INTO wiki_claim_evidence (id, owner_id, claim_id, document_id, chunk_id, page_from,
+                        quote, quote_hash, chunk_content_hash) VALUES (:id, :owner, :claim, :doc, :chunk, 2, :text,
+                        :hash, 'h')""", id=uuid4(), owner=owner, claim=claim, doc=document_id, chunk=chunk,
+                     text=value, hash=hashlib.sha256(value.encode()).hexdigest())
+        self.db.commit()
+
+    def test_only_active_quotes_of_member_documents_of_the_owner(self):
+        a, b = [api.Files(self.db, user) for user in self.users]
+        member = self.document(a.owner, "rechnung.pdf", date(2026, 4, 30))
+        unevaluated = self.document(a.owner, "brief.pdf", date(2026, 5, 1))
+        outsider = self.document(a.owner, "fremd.pdf", date(2026, 5, 2))
+        file_id = api.create(api.FileInput(title="Praxis"), a)["id"]
+        self.assertEqual(api.read_facts(file_id, a)["coverage"], {"documents": 0, "evaluated": 0, "pending": 0})
+        for doc in (member, unevaluated):
+            api.link(file_id, api.LinkInput(kind="document", target_id=doc), a)
+        self.evaluate(a.owner, member, [
+            ("Gesamtbetrag 150,00 EUR", "source_quote", "active"),
+            ("Diagnose: HWS-BWS-Syndrom", "source_quote", "active"),
+            ("Alter Betrag 99,00 EUR", "source_quote", "stale"),
+            ("Zurückgezogen am 01.01.2026", "source_quote", "retracted"),
+            ("Absender: Praxis Nord", "sender", "active"),
+            ("möglich", "source_quote", "active"),
+        ])
+        self.evaluate(a.owner, outsider, [("Kundennummer: 4711", "source_quote", "active")])
+
+        result = api.read_facts(file_id, a)
+        self.assertEqual([(fact["text"], fact["kind"]) for fact in result["facts"]],
+                         [("Gesamtbetrag 150,00 EUR", "amount"), ("Diagnose: HWS-BWS-Syndrom", "other")])
+        self.assertEqual(result["facts"][0]["sources"],
+                         [{"id": str(member), "title": "rechnung.pdf", "date": "2026-04-30", "page": 2}])
+        self.assertEqual(result["coverage"], {"documents": 2, "evaluated": 1, "pending": 1})
+        self.assertIn("wiki_enabled", result)
+
+        # Gelöschte Dokumente liefern keine Fakten mehr; fremde Besitzer sehen das Dossier nicht.
+        self.sql("UPDATE documents SET is_deleted=true WHERE id=:id", id=member)
+        self.db.commit()
+        self.assertEqual(api.read_facts(file_id, a)["facts"], [])
+        with self.assertRaises(api.HTTPException):
+            api.read_facts(file_id, b)
+
+
+if __name__ == "__main__":
+    unittest.main()

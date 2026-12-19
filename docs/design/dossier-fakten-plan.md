@@ -1,0 +1,231 @@
+# Bereich „Fakten“ im Dossier – Plan
+
+Stand: 19.12.2026 · Status: **Etappe 1 umgesetzt (19.12.2026, uncommittet)**
+
+Ziel: Im Dossier sehe ich die **wichtigsten Fakten aller seiner Dokumente auf
+einen Blick**: Beträge, Termine, Nummern, Vertragsinhalte. Jeder Fakt trägt
+seinen Beleg mit, und ein Klick öffnet das Dokument an der richtigen Stelle.
+Ausgewählte Fakten kann ich in eine eigene Notiz übernehmen.
+
+Leitentscheidung: **Keine neue KI-Erzeugung.** Die Fakten kommen aus der
+Wissensbasis (`wiki_claims`), die sie heute schon je Dokument entnimmt und
+streng prüft. Hintergrund: Offene Punkte und Fristen aus „Stand der Dinge“
+wurden am 19.12.2026 gestrichen, weil das 7B-Modell dort unzuverlässig war (55ae596).
+Ebenfalls verworfen: KI-Notizen im Notizen-Tab. Sie würden ihn fluten, wären
+bei Dokumentänderungen nicht eindeutig zuständig und kosteten einen zweiten Lauf je Dokument.
+
+## 1. Bestandsaufnahme
+
+### 1.1 Woher die Fakten kommen
+
+- `WikiClaimExtractionService` (`wiki_extraction.py`) entnimmt beim Wissensaufbau
+  (Hintergrundlauf „Wissensaufbau“) **bis zu 12 Aussagen je Dokument**. Bevorzugt
+  werden Fristen, Vertragsdaten, Beträge, Referenznummern und Leistungsinhalte.
+- Harte Regel: Jede Aussage ist ein **wörtliches Zitat** aus einem Text-Chunk.
+  Der Code verwirft alles, was nicht exakt im Chunk steht, und
+  `WikiTrustValidator` prüft das erneut. Gespeichert wird **das Zitat selbst** als
+  `text`, nie eine Umformulierung der KI.
+- Tabellen:
+  - `wiki_claims`: `owner_id` (RLS), `text`, `subject` (KI-Stichwort,
+    z. B. „Rechnungsnummer“, „Diagnose“), `predicate`, `confidence`,
+    `valid_from`/`valid_to`, `status` (`active` | `stale` | `superseded` |
+    `retracted` …) und `source_document_id`.
+  - `wiki_claim_evidence`: `document_id`, `chunk_id`, `page_from`/`page_to`,
+    `quote`, `quote_hash`, Offsets.
+- Zwei Arten in derselben Tabelle:
+  - `predicate = 'source_quote'`: von der KI entnommene Zitate. **Das sind die Fakten.**
+  - `sender`, `recipient`, `document_date`, `document_type`, `amount`: aus den
+    Metadaten erzeugt. Diese stehen ohnehin an jedem Dokument und werden **nicht** gezeigt.
+- Veraltete Fakten pflegt die Wissensbasis selbst: Ändert sich ein Dokument,
+  werden alte Aussagen `stale` oder `superseded`. Die tägliche Wissensprüfung
+  markiert unbelegte Aussagen.
+- Bestehende Aktion: `POST /api/wiki/claims/{id}/retract` zieht eine Aussage
+  zurück und entfernt sie damit auch aus der Wissensbasis.
+
+### 1.2 Lokale Stichprobe (19.12.2026)
+
+- **Abdeckung:** 9 von 22 Dokumenten haben entnommene Fakten. Die übrigen hat der
+  Wissensaufbau noch nicht ausgewertet. Auf PROD ist die Abdeckung unbekannt:
+  Die Bridge erlaubt keine solche Abfrage. Der Nutzer sieht den Stand im Reiter
+  „Hintergrund“ → „Wissensaufbau“.
+- **Gute Treffer:**
+  - „Bitte überweisen Sie den fälligen Betrag bis zum 14.05.2026 …“
+  - „Diagnose: HWS-BWS-Syndrom“
+  - „… ab dem 01.09.2026 auf unbestimmte Zeit die Aufgabe als Softwaretester …“
+  - „… in die Entgeltgruppe E 12 / A 12 TV Dataport … eingruppiert“
+- **Rauschen:**
+  - „möglich“
+  - „SEITE DREI (C)“ (confidence 0,5)
+  - Floskeln wie „Alle übrigen Vereinbarungen … bleiben unverändert.“
+- **OCR-Spuren:** „Angabeder“, „diesenPlätzen“. Weil es Zitate sind, bleiben sie
+  unverändert, sind aber über den Beleg nachprüfbar.
+
+Folgerung: Die Fakten sind **verlässlich belegt, aber nicht alle wichtig**. Der
+Bereich braucht einen einfachen Filter gegen Rauschen und die Möglichkeit, Fakten auszublenden.
+
+### 1.3 Dossier heute
+
+- Reiter in `CaseFileDetail.vue`: Überblick · Chronologie · Dokumente ·
+  Beteiligte · Notizen.
+- Die Mitglieder eines Dossiers (Verknüpfungen und Regeln, ohne Ausschlüsse)
+  liefert `case_file_rules.member_documents`.
+- Notiz-Editor: Der Block `ocrQuote` hat schon `text`, `docId`, `docTitle` und `page`
+  und passt damit genau für „In Notiz übernehmen“.
+
+## 2. Leitideen
+
+1. **Nur belegte Zitate.** Gezeigt werden nur `claim_type = 'fact'`,
+   `predicate = 'source_quote'` und `status = 'active'`. Keine KI-Umformulierung,
+   kein neuer Modelllauf.
+2. **Wenig, aber wichtig.** Ein Rauschfilter läuft vor der Anzeige:
+   - Mindestlänge (≥ 3 Wörter, ≥ 15 Zeichen).
+   - `confidence ≥ 0,7` (fehlend zählt als bestanden).
+   - Doppelte Zitate (normalisiert) erscheinen einmal, mit allen Belegen.
+3. **Gruppiert ohne KI.** Die Art eines Fakts bestimmt der Code per Muster, nicht das Modell:
+   - **Beträge:** `€`, `EUR`, `\d+,\d{2}`, „Betrag“.
+   - **Termine & Fristen:** Datumsmuster TT.MM.JJJJ, Monatsnamen, `valid_from`/`valid_to`.
+   - **Nummern & Kennungen:** Rechnungs-, Kunden-, Vertrags-, Aktenzeichen,
+     IBAN, „Nr.“, längere Ziffernfolgen.
+   - **Weitere Fakten:** alles andere, mit dem KI-Stichwort `subject` als kleine Überschrift.
+4. **Immer aktuell ohne Speicher.** Die Fakten werden beim Lesen aus der
+   Wissensbasis zusammengestellt. Es gibt keine Kopie und keinen Abgleich.
+   Ausgeblendetes merkt sich das Dossier über einen stabilen Schlüssel.
+5. **Ehrlich über Lücken.** Der Bereich zeigt, wie viele Dokumente des Dossiers
+   schon ausgewertet sind („Aus 9 von 22 Dokumenten“), und bietet an, die
+   übrigen auswerten zu lassen.
+
+## 3. API
+
+`GET /api/case-files/{id}/facts`: owner-scoped, nur Mitglieder des Dossiers.
+
+```json
+{
+  "facts": [
+    {
+      "key": "<document_id>:<quote_hash>",
+      "text": "Bitte überweisen Sie den fälligen Betrag bis zum 14.05.2026 …",
+      "kind": "amount | date | reference | other",
+      "subject": "Rechnungsnummer",
+      "claim_id": "…",
+      "document": {"id": "…", "title": "Rechnung 2026-04", "date": "2026-04-30"},
+      "page": 1,
+      "hidden": false
+    }
+  ],
+  "coverage": {"documents": 22, "evaluated": 9, "pending": 13},
+  "wiki_enabled": true
+}
+```
+
+Reihenfolge innerhalb jeder Gruppe: zuerst die neueren Dokumente, im Dokument
+nach Seite und Offset. Ein Fakt mit mehreren Arten (Betrag **und** Datum) landet
+nach der Rangfolge Betrag → Termin → Nummer in genau einer Gruppe.
+
+Etappe 2:
+- `POST /api/case-files/{id}/facts/hidden` mit `{key}`.
+- `DELETE /api/case-files/{id}/facts/hidden/{key}`.
+
+Der Schlüssel `document_id:quote_hash` bleibt stabil, auch wenn die Wissensbasis
+ein Dokument neu kompiliert und dabei neue Claim-IDs vergibt.
+
+## 4. Oberfläche
+
+### 4.1 Reiter „Fakten“ (zwischen Dokumente und Beteiligte)
+
+- **Kopf:**
+  - Umschalter **Nach Art | Nach Dokument** und ein Suchfeld.
+  - Rechts die Abdeckung: „Aus 9 von 22 Dokumenten“, mit Info-Tooltip.
+- **Gruppen** (Nach Art): Beträge · Termine & Fristen · Nummern & Kennungen ·
+  Weitere Fakten. Jede Gruppe ist einklappbar und zeigt die Anzahl.
+- **Faktzeile:**
+  - Das Zitat in normaler Schrift, ohne Anführungszeichen-Deko.
+  - Darunter ein Chip mit dem Dokumenttitel und gegebenenfalls „S. 2“.
+    Der Chip öffnet die Vorschau, wie die anderen Dokumentklicks im Dossier.
+    Wenn der Vorschaupfad es hergibt, springt sie dabei auf die Seite.
+  - Beim Überfahren erscheinen rechts ein Auswahlkästchen und ein ⋯-Menü mit
+    **Ausblenden** und **Als falsch melden**.
+- **Nach Dokument:** eine Gruppe je Dokument (neueste zuerst), darin die Fakten
+  in Textreihenfolge.
+- **Leerzustände:**
+  - Wissensbasis aus: „Fakten stammen aus der Wissensbasis. Sie ist
+    ausgeschaltet“, mit Link zu den Einstellungen.
+  - Nichts ausgewertet: „Die Dokumente dieses Dossiers wurden noch nicht
+    ausgewertet“, mit dem Knopf „Jetzt auswerten“ (Etappe 3).
+  - Alles gefiltert: „Keine wichtigen Fakten gefunden.“
+
+### 4.2 Übernehmen in eine Notiz (Etappe 2)
+
+- Wer Fakten ankreuzt, bekommt unten eine Leiste „3 Fakten ausgewählt –
+  **In Notiz übernehmen**“.
+- Das legt eine neue Notiz an, die mit dem Dossier verknüpft ist. Titel:
+  „Fakten · <Dossier>“.
+- Je Fakt entsteht ein `ocrQuote`-Block (`text`, `docId`, `docTitle`, `page`).
+  Danach öffnet sich die Notiz.
+- Damit liegt im Notizen-Tab genau das, was der Nutzer bewusst ausgewählt hat.
+
+### 4.3 Überblick (Etappe 3)
+
+- Unter „Stand der Dinge“ steht ein schmaler Block **„Wichtige Fakten“**.
+  Er zeigt höchstens fünf Fakten: Beträge und Termine aus den neuesten Dokumenten.
+- Darunter der Link „Alle Fakten“, der zum Reiter führt.
+- Ohne Fakten fehlt der Block ganz, es gibt keinen Leerzustand.
+
+## 5. Ausblenden und Melden
+
+| Aktion | Wirkung | Speicher |
+|---|---|---|
+| **Ausblenden** (unwichtig) | Nur in diesem Dossier weg. Rückgängig über „Ausgeblendete anzeigen“ am Listenende. | Neue Tabelle `case_file_hidden_facts` (Migration 134) |
+| **Als falsch melden** | Fakt wird in der Wissensbasis zurückgezogen und verschwindet überall. Vorher kommt eine Rückfrage. | bestehendes `POST /api/wiki/claims/{id}/retract` |
+
+Migration 134 `case_file_hidden_facts`:
+- Spalten: `owner_id`, `file_id` (FK, cascade), `fact_key` varchar(120), `created_at`.
+- Primärschlüssel (`file_id`, `fact_key`).
+- RLS über `app.owner_id`, GRANT an `papermind_app` und `papermind_worker`.
+
+## 6. Etappen
+
+### Etappe 1 – Sehen (ohne Migration)
+- Backend:
+  - `services/case_file_facts.py`: Abfrage über die Mitglieder des Dossiers,
+    Rauschfilter, Einordnung nach Art, Abdeckung.
+  - `GET …/facts`.
+- Frontend:
+  - Reiter „Fakten“ in `CaseFileDetail.vue`, Komponente `CaseFileFacts.vue`.
+  - Umschalter Art/Dokument, Suche, Vorschau per Chip, Leerzustände.
+- Tests:
+  - Einordnung nach Art (Tabellentest mit den Stichproben aus 1.2).
+  - Rauschfilter.
+  - Nur Mitglieder des Dossiers, keine Metadaten-Claims, keine fremden Besitzer.
+  - Status `stale` und `retracted` bleiben draußen.
+
+### Etappe 2 – Kuratieren
+- Migration 134, Ausblenden und Wiederherstellen, „Als falsch melden“.
+- Auswahl und „In Notiz übernehmen“ (ocrQuote-Blöcke, Notiz mit dem Dossier verknüpft).
+
+### Etappe 3 – Überblick und Lücken schließen
+- Block „Wichtige Fakten“ im Überblick.
+- „Jetzt auswerten“: stößt den Wissensaufbau gezielt für die noch nicht
+  ausgewerteten Dokumente des Dossiers an.
+  - Vorher klären: Erzwingt `POST /api/wiki/documents/{id}/refresh` die
+    KI-Entnahme, oder kompiliert er nur neu?
+  - Die Auswertung läuft im Hintergrund unter „Wissensaufbau“, nachts oder
+    sofort, je nach Einstellung.
+
+## 7. Risiken und Gegenmaßnahmen
+
+| Risiko | Gegenmaßnahme |
+|---|---|
+| Floskeln und Rauschen | Mindestlänge, `confidence`-Schwelle, Ausblenden. Schwellen nach PROD-Sichtung nachjustieren. |
+| Geringe Abdeckung auf PROD | Abdeckung sichtbar machen, „Jetzt auswerten“ (Etappe 3). Vor Etappe 1 den Stand im Reiter „Hintergrund“ ansehen. |
+| OCR-Fehler im Zitat | Bleibt ein Zitat; der Beleg-Chip führt zur Originalseite. |
+| Falsche Einordnung nach Art | Nur Gruppierung, kein Informationsverlust; Umschalter „Nach Dokument“ als Ausweg. |
+| Wissensbasis ausgeschaltet | Eigener Leerzustand mit Link zur Einstellung. |
+| Viele Dokumente (200+) | Eine SQL-Abfrage über `ix_wiki_claims_source_document`; Gruppen einklappbar. |
+
+## 8. Offene Fragen
+
+1. Schwelle für `confidence`: 0,7, oder erst einmal gar keine, damit wir
+   auf PROD sehen, was herausfällt?
+2. Soll „Stand der Dinge“ später die gefilterten Fakten als zusätzliche Quelle
+   bekommen? Das würde ihm mehr belegte Daten liefern. Vorerst nicht: erst prüfen,
+   ob der Bereich selbst trägt.

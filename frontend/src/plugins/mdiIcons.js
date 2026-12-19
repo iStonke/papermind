@@ -97,6 +97,7 @@ export {
   mdiContrastBox,
   mdiCpu64Bit,
   mdiCreation,
+  mdiCurrencyEur,
   mdiDatabaseOutline,
   mdiDatabaseSyncOutline,
   mdiDeleteForever,
