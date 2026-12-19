@@ -47,15 +47,18 @@ class WorkerHealthTest(unittest.TestCase):
         started = threading.Event()
         release = threading.Event()
 
-        def blocking_backup(*, kind: str) -> None:
+        admission = mock.Mock()
+
+        def blocking_backup(lock, *, kind: str) -> None:
+            self.assertIs(lock, admission)
             self.assertEqual(kind, "scheduled")
             started.set()
             release.wait(timeout=5)
 
         with mock.patch("app.services.backup.run_backup_in_background", side_effect=blocking_backup):
-            self.assertTrue(worker_main._submit_scheduled_backup())
+            self.assertTrue(worker_main._submit_scheduled_backup(admission))
             self.assertTrue(started.wait(timeout=2))
-            self.assertFalse(worker_main._submit_scheduled_backup())
+            self.assertFalse(worker_main._submit_scheduled_backup(mock.Mock()))
             release.set()
             worker_main._backup_future.result(timeout=2)
 

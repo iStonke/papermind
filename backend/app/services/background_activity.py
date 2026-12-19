@@ -134,11 +134,13 @@ def execute(item, function):
             _write(current)
 
 
-def claim_queued(kinds):
+def claim_queued(kinds, *, before_claim=None):
     with _lock():
         for path in _root().glob('*.json'):
             item = _read(path.stem)
             if item and item['kind'] in kinds and item['status'] == 'queued':
+                if before_claim is not None:
+                    before_claim()
                 item['status'] = 'running'
                 _write(item)
                 return item
@@ -156,11 +158,11 @@ def dismiss(job_id, owner_id, *, admin=False):
         (_root() / f'{uuid.UUID(str(job_id))}.json').unlink()
 
 
-def recover_interrupted(kinds):
+def recover_interrupted(kinds, *, except_job_id=None):
     with _lock():
         for path in _root().glob('*.json'):
             item = _read(path.stem)
-            if item and item['kind'] in kinds and item['status'] == 'running':
+            if item and item['id'] != except_job_id and item['kind'] in kinds and item['status'] == 'running':
                 item.update(status='failed', phase=None, cancel_requested=False,
-                            error_message='Verarbeitung durch Worker-Neustart unterbrochen')
+                            error_message='Verarbeitung wurde unterbrochen')
                 _write(item)

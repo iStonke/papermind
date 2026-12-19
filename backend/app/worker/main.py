@@ -582,7 +582,7 @@ def _touch_worker_health(*, state: str, job_id: uuid.UUID | None = None, force: 
         logger.warning("worker health heartbeat write failed path=%s error=%s", target, exc)
 
 
-def _submit_scheduled_backup() -> bool:
+def _submit_scheduled_backup(admission) -> bool:
     """Startet höchstens ein geplantes Backup außerhalb des OCR-Worker-Loops."""
     global _backup_executor, _backup_future
     if _backup_future is not None and not _backup_future.done():
@@ -592,7 +592,7 @@ def _submit_scheduled_backup() -> bool:
 
     from app.services.backup import run_backup_in_background
 
-    future = _backup_executor.submit(run_backup_in_background, kind="scheduled")
+    future = _backup_executor.submit(run_backup_in_background, admission, kind="scheduled")
     _backup_future = future
 
     def _log_completion(completed: Future) -> None:
@@ -603,6 +603,39 @@ def _submit_scheduled_backup() -> bool:
 
     future.add_done_callback(_log_completion)
     return True
+
+
+def _submit_restarted_backup(loop) -> None:
+    from app.services.backup import BackupBusy, BackupService, run_backup_in_background
+
+    previous = loop.controlled_futures.get("backup")
+    if _backup_executor is None or (previous is not None and not previous.done()):
+        return
+
+    admission = None
+
+    def reserve_backup():
+        nonlocal admission
+        admission = BackupService.acquire_operation()
+
+    item = None
+    try:
+        item = claim_queued(["backup"], before_claim=reserve_backup)
+        if item is not None:
+            loop.controlled_futures["backup"] = _backup_executor.submit(
+                run_backup_in_background, admission, item=item,
+            )
+            admission = None
+    except BackupBusy:
+        return
+    except BaseException:
+        if item is not None:
+            from app.services.background_activity import recover_interrupted
+            recover_interrupted(["backup"])
+        raise
+    finally:
+        if admission is not None:
+            admission.close()
 
 
 def _queue_preanalysis(source_file_ids: list[str], owner_id: uuid.UUID | None) -> None:
@@ -1912,6 +1945,7 @@ def _run_backup_scheduler() -> None:
     from app.models.backup_run import BackupRun
     from app.services.backup import BackupBusy, BackupService, previous_scheduled_slot, should_retry_backup
 
+    admission = None
     with SessionLocal() as db:
         try:
             service = BackupService(db)
@@ -1919,24 +1953,28 @@ def _run_backup_scheduler() -> None:
             if not config.get("enabled"):
                 return
             service.maybe_alert_stale()
-            with service._exclusive_operation():
-                service._reap_interrupted_runs()
-                now = datetime.now().astimezone()
-                runs = list(db.scalars(
-                    select(BackupRun).where(
-                        BackupRun.kind == "scheduled",
-                        BackupRun.started_at >= previous_scheduled_slot(config, now=now),
-                    ).order_by(BackupRun.started_at.desc()).limit(4)
-                ))
-                if runs and not should_retry_backup(runs, now):
-                    return
+            admission = service.acquire_operation()
+            service._reap_interrupted_runs()
+            now = datetime.now().astimezone()
+            runs = list(db.scalars(
+                select(BackupRun).where(
+                    BackupRun.kind == "scheduled",
+                    BackupRun.started_at >= previous_scheduled_slot(config, now=now),
+                ).order_by(BackupRun.started_at.desc()).limit(4)
+            ))
+            if runs and not should_retry_backup(runs, now):
+                return
+            if _submit_scheduled_backup(admission):
+                admission = None
+                logger.info("scheduled backup due -> submitted")
         except BackupBusy:
             return
         except Exception as exc:  # noqa: BLE001 - Scheduler darf den Worker nie abbrechen
             logger.warning("backup scheduler check failed: %s", exc)
             return
-    if _submit_scheduled_backup():
-        logger.info("scheduled backup due -> submitted")
+        finally:
+            if admission is not None:
+                admission.close()
 
 
 def _run_wiki_lint(begin=lambda: None) -> dict | None:
@@ -2583,25 +2621,23 @@ class _MainLoopState:
 
 
 def _main_loop_iteration(loop: _MainLoopState) -> None:
-    from app.services.backup import run_backup_in_background
     from app.services.maintenance import MaintenanceActive, acquire_write_activity, is_maintenance_active
 
+    _submit_restarted_backup(loop)
     for kind, executor, handler in (
         ("preanalysis", _preanalysis_executor, _preanalyze_import_sources),
         ("cleanup", _cleanup_executor, _enhance_scanner_import_sources),
-        ("backup", _backup_executor, run_backup_in_background),
     ):
         future = loop.controlled_futures.get(kind)
-        if future is not None and future.done() and kind != "backup" and not getattr(future, "pm_reported", False):
+        if future is not None and future.done() and not getattr(future, "pm_reported", False):
             future.pm_reported = True
             _report_import_prep_finished(future)
         if future is None or future.done():
             item = claim_queued([kind])
             if item:
                 loop.controlled_futures[kind] = executor.submit(execute_activity, item, handler.activity_function)
-                if kind != "backup":
-                    from app.services import background_lanes
-                    _report_lane(background_lanes.start, "import_prep")
+                from app.services import background_lanes
+                _report_lane(background_lanes.start, "import_prep")
 
     if is_maintenance_active():
         _touch_worker_health(state="maintenance")
@@ -2738,8 +2774,14 @@ def run() -> None:
         settings.storage_path,
     )
     _touch_worker_health(state="starting", force=True)
+    from app.services.backup import BackupBusy, BackupService
     from app.services.background_activity import recover_interrupted
     recover_interrupted(["preanalysis", "cleanup"])
+    try:
+        with BackupService.acquire_operation():
+            recover_interrupted(["backup"])
+    except BackupBusy:
+        pass
     _reclaim_orphaned_jobs()
     reclaimed_audio_jobs = note_audio_jobs.reclaim_running()
     if reclaimed_audio_jobs:

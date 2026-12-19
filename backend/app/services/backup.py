@@ -38,7 +38,13 @@ from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from app.services.background_activity import tracked, checkpoint, ActivityCancelled
+from app.services.background_activity import (
+    ActivityCancelled,
+    checkpoint,
+    execute,
+    recover_interrupted,
+    tracked,
+)
 from app.core.config import get_settings
 from app.models.backup_run import BackupRun
 from app.models.backup_source_state import BackupSourceState
@@ -280,16 +286,21 @@ class BackupActivityResult:
 
 
 @tracked("backup", "NAS-Backup")
-def run_backup_in_background(*, kind: str = "manual") -> BackupActivityResult:
-    """Backup mit eigener DB-Session ausführen (für Threads/Scheduler)."""
+def _run_backup_activity(*, kind: str) -> BackupActivityResult:
     from app.db.session import SessionLocal
 
-    db = SessionLocal()
-    try:
-        run = BackupService(db).run_backup(kind=kind)
+    with SessionLocal() as db:
+        run = BackupService(db)._run_backup_locked(kind, apply_retention=True, preserve_to=None)
         return BackupActivityResult(status=run.status, error=run.error)
-    finally:
-        db.close()
+
+
+def run_backup_in_background(admission, *, kind: str = "manual", item: dict | None = None) -> BackupActivityResult | None:
+    """Keep the caller's lock through activity registration, execution and completion."""
+    with admission:
+        recover_interrupted(["backup"], except_job_id=item["id"] if item else None)
+        if item is not None:
+            return execute(item, _run_backup_activity.activity_function)
+        return _run_backup_activity(kind=kind)
 
 
 # ── Restore-Status (übersteht den Prozess-Neustart nach dem Restore) ──────────
@@ -512,17 +523,27 @@ class BackupService:
 
         return self.db.execute(select(GlobalSetting).where(GlobalSetting.id == 1)).scalar_one_or_none()
 
-    @contextlib.contextmanager
-    def _exclusive_operation(self):
+    @staticmethod
+    def acquire_operation():
+        """Return the shared operation lock. The caller must close the handle."""
         directory = system_state_dir()
         directory.mkdir(parents=True, exist_ok=True)
         # Both services use the same local volume. The lock also survives
         # database commits and connection termination during a restore.
-        with (directory / "backup-operation.lock").open("a") as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise BackupBusy("Ein Backup oder eine Wiederherstellung läuft bereits.") from exc
+        handle = (directory / "backup-operation.lock").open("a")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            handle.close()
+            raise BackupBusy("Ein Backup oder eine Wiederherstellung läuft bereits.") from exc
+        except BaseException:
+            handle.close()
+            raise
+        return handle
+
+    @contextlib.contextmanager
+    def _exclusive_operation(self):
+        with self.acquire_operation():
             yield
 
     def _wait_for_running_jobs(self) -> None:
