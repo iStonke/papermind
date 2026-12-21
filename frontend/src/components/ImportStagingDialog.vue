@@ -490,23 +490,18 @@
               :disabled="isCommitting || Boolean(stagingStore.pendingCommit)" @accept="acceptMetadataProposal(field)" @dismiss="dismissMetadataProposal(field)" />
           </template>
           <template #after-name>
-            <section v-if="archiveTitle" class="isd-archive-title" aria-label="Namensvorschlag aus dem Archiv"
-              @keydown.enter.stop>
-              <div class="isd-archive-title__header">
-                <span>Vorschlag aus dem Archiv</span>
-                <v-btn variant="tonal" color="primary" size="small"
-                  :disabled="archiveTitleAccepted || isCommitting || Boolean(stagingStore.pendingCommit) || correspondentDialogOpen"
-                  @click="acceptArchiveTitle">{{ archiveTitleAccepted ? 'Übernommen' : 'Übernehmen' }}</v-btn>
-              </div>
-              <strong class="isd-archive-title__name">{{ archiveTitle.title }}</strong>
-              <p v-if="archiveTitle.needs_year">Jahr im Dokumentnamen ergänzen.</p>
-              <ul aria-label="Passende Archivdokumente">
-                <li v-for="match in archiveTitle.matches" :key="match.id">
-                  {{ match.title }}
-                  <time v-if="match.document_date" :datetime="match.document_date">{{ isoToGermanDate(match.document_date) }}</time>
-                </li>
-              </ul>
-            </section>
+            <div v-if="archiveTitle && !archiveTitleAccepted" class="isd-archive-title" role="group"
+              aria-label="Optionaler Namensvorschlag aus dem Archiv" :title="archiveTitleSourcesText" @keydown.enter.stop>
+              <v-icon size="14" aria-hidden="true">mdi-archive-outline</v-icon>
+              <span class="isd-archive-title__name" :title="`${archiveTitle.title}\n\n${archiveTitleSourcesText}`">{{ archiveTitle.title }}<span v-if="archiveTitle.needs_year"
+                class="isd-archive-title__hint"> · Jahr ergänzen</span></span>
+              <button type="button" class="isd-archive-title__accept" :disabled="archiveTitleLocked"
+                @click="acceptArchiveTitle">Übernehmen</button>
+              <button type="button" class="isd-archive-title__dismiss" aria-label="Namensvorschlag ausblenden"
+                title="Ausblenden" @click="dismissArchiveTitle">
+                <v-icon size="14" aria-hidden="true">mdi-close</v-icon>
+              </button>
+            </div>
           </template>
           <template #correspondent-empty><v-list-item title="Kein Korrespondent gefunden" /></template>
           <template #correspondent-append>
@@ -899,8 +894,23 @@ const archiveTitleRequest = computed(() => {
   return JSON.stringify({ id: doc.id, revision, payload: { title: searchTitle, subject, document_date: documentDate } });
 });
 const archiveTitleResult = shallowRef(null);
-const archiveTitle = computed(() => archiveTitleResult.value?.request === archiveTitleRequest.value
-  ? archiveTitleResult.value.suggestion : null);
+// Ausgeblendete Vorschläge bleiben für dieses Dokument verborgen; der Vorschlag ist rein optional.
+const dismissedArchiveTitles = ref(new Set());
+const archiveTitleKey = (doc, title) => `${doc?.id}\u0000${title}`;
+const archiveTitle = computed(() => {
+  const suggestion = archiveTitleResult.value?.request === archiveTitleRequest.value ? archiveTitleResult.value.suggestion : null;
+  return suggestion && !dismissedArchiveTitles.value.has(archiveTitleKey(primaryDocument.value, suggestion.title)) ? suggestion : null;
+});
+const archiveTitleLocked = computed(() => isCommitting.value || Boolean(stagingStore.pendingCommit) || correspondentDialogOpen.value);
+const archiveTitleSourcesText = computed(() => {
+  const matches = archiveTitle.value?.matches || [];
+  return matches.length ? `Wie im Archiv:\n${matches.map(match => `${match.title}${match.document_date ? ` (${isoToGermanDate(match.document_date)})` : ''}`).join('\n')}` : '';
+});
+function dismissArchiveTitle() {
+  const title = archiveTitle.value?.title;
+  if (!title) return;
+  dismissedArchiveTitles.value = new Set(dismissedArchiveTitles.value).add(archiveTitleKey(primaryDocument.value, title));
+}
 const archiveTitleAccepted = computed(() => importForm.value.aiFilled.title === 'Archiv'
   && primaryDocument.value?.title === archiveTitle.value?.title);
 watch(archiveTitleRequest, (request, _previous, onCleanup) => {
@@ -1316,12 +1326,15 @@ function pageThumbnailFormatStyle(page) {
 
 
 // Notizen sind optional; alle übrigen Metadaten werden vor dem Import geprüft.
-const areRequiredFieldsFilled = computed(() => documents.value.every(doc => Object.keys(validateImportDocument(doc)).length === 0));
-const importReadinessBlockers = computed(() => documents.value.map(doc => {
+// Geprüft werden genau die Dokumente, die der Import auch überträgt: ein leeres
+// Dokument ohne Seiten ist unsichtbar und darf den Import nicht sperren.
+const importReadinessLabels = { title:'Dokumentname', date:'Dokumentdatum', category:'Dokumenttyp', correspondent:'Korrespondent', tags:'Tags', note:'Notizen', pages:'Seiten' };
+const areRequiredFieldsFilled = computed(() => stagingStore.importableDocuments.length > 0
+  && stagingStore.importableDocuments.every(doc => Object.keys(validateImportDocument(doc)).length === 0));
+const importReadinessBlockers = computed(() => stagingStore.importableDocuments.map(doc => {
   const errors = validateImportDocument(doc);
   const invalid = validateImportDocument(doc, { requireComplete:false });
-  const labels = { title:'Dokumentname', date:'Dokumentdatum', category:'Dokumenttyp', correspondent:'Korrespondent', tags:'Tags', note:'Notizen', pages:'Seiten' };
-  return { id:doc.id, title:doc.title, fields:Object.keys(errors).map(key => ({ key, label:labels[key], invalid:Boolean(invalid[key]) })) };
+  return { id:doc.id, title:doc.title, fields:Object.keys(errors).map(key => ({ key, label:importReadinessLabels[key], invalid:Boolean(invalid[key]) })) };
 }).filter(item => item.fields.length));
 async function navigateToImportField({ id, field }) {
   const doc = getDocumentById(id);
@@ -4446,23 +4459,33 @@ onBeforeUnmount(() => {
 .isd-mail-origin .v-icon { flex: none; color: rgb(var(--v-theme-primary)); }
 .isd-mail-origin strong { font-weight: 600; color: rgb(var(--v-theme-on-surface)); }
 .isd-archive-title {
-  display: grid;
-  gap: 5px;
-  margin-top: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--pm-divider);
-  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 4px;
   color: var(--pm-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
-.isd-archive-title__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
-.isd-archive-title__name { color: rgb(var(--v-theme-on-surface)); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.isd-archive-title p { margin: 0; }
-.isd-archive-title ul { margin: 1px 0 0; padding: 5px 0 0 13px; border-top: 1px solid var(--pm-divider); }
-.isd-archive-title li { overflow-wrap: anywhere; }
-.isd-archive-title time { display: inline-block; margin-inline-start: 4px; }
+.isd-archive-title > .v-icon { flex: none; opacity: .7; }
+.isd-archive-title__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isd-archive-title__hint { color: var(--pm-muted); }
+.isd-archive-title button {
+  flex: none;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.isd-archive-title__accept { padding: 1px 4px; color: rgb(var(--v-theme-primary)) !important; font-weight: 600; }
+.isd-archive-title__dismiss { display: inline-flex; padding: 2px; opacity: .6; }
+.isd-archive-title button:hover { background: rgba(var(--v-theme-on-surface), .06); opacity: 1; }
+.isd-archive-title button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
+.isd-archive-title button:disabled { opacity: .4; cursor: default; }
 @media (any-pointer: coarse) {
-  .isd-archive-title .v-btn { min-height: 44px; }
+  .isd-archive-title button { min-height: 44px; min-width: 44px; }
 }
 .mail-badge {
   display: inline-block;
