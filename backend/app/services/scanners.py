@@ -399,10 +399,14 @@ class ScannerService:
             .where(ScannerScanCommand.scanner_device_id == scanner_id)
             .where(ScannerScanCommand.consumed_at.is_(None))
         )
+        # Der Host bricht nur den genannten (oder gerade laufenden) Scan ab; ein
+        # liegengebliebenes Signal darf keinen späteren Scan treffen.
+        target = max(active_jobs, key=lambda job: job.created_at, default=None)
         entry = ScannerScanCommand(
             scanner_device_id=scanner_id,
             command="cancel",
             requested_by_user_id=requested_by,
+            scan_job_id=target.id if target else None,
         )
         self.db.add(entry)
         self.db.commit()

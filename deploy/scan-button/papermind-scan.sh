@@ -199,6 +199,8 @@ _clear_live_preview() {
 }
 
 _finish_scan_status() {
+  local status=$?
+  (( status != 0 )) && _report_scan_result failed
   _clear_live_preview
   _write_scan_status false
 }
@@ -246,6 +248,53 @@ _write_scan_status() {
   fi
 }
 
+# Startzeit (ms) des laufenden Seitenscans. Ein Abbruchsignal gilt nur für den
+# Scan, den es meint: Es nennt dessen Job-ID oder ist während des Laufs
+# entstanden. Ein liegengebliebenes Signal (Abbruch ohne laufenden Scan) würde
+# sonst jeden folgenden Scan sofort beenden.
+SCAN_RUN_STARTED_MS=0
+SCAN_RESULT_REPORTED=""
+
+_cancel_requested() {
+  [[ -f "$CANCEL_FILE" ]] || return 1
+  local line rest target modified_ms
+  line="$(head -n1 "$CANCEL_FILE" 2>/dev/null || true)"
+  rest="${line#*$'\t'}"
+  [[ "$rest" == "$line" ]] && rest=""
+  target="${rest%%$'\t'*}"
+  target="${target//[[:space:]]/}"
+  if [[ -n "$PAPERMIND_SCAN_JOB_ID" && "$target" == "$PAPERMIND_SCAN_JOB_ID" ]]; then
+    return 0
+  fi
+  modified_ms="$(stat -c %.3Y "$CANCEL_FILE" 2>/dev/null | tr -d '.' || true)"
+  if [[ "$modified_ms" =~ ^[0-9]+$ ]] && (( modified_ms >= SCAN_RUN_STARTED_MS )); then
+    return 0
+  fi
+  log "Veraltetes Abbruchsignal verworfen."
+  rm -f "$CANCEL_FILE"
+  return 1
+}
+
+# Ergebnis eines UI-Laufs an den Worker melden, damit der Job nicht bis zum
+# Timeout auf "wird verarbeitet" stehen bleibt. Erfolg meldet die PDF selbst.
+_report_scan_result() {
+  local result="$1"
+  [[ "$PAPERMIND_SCAN_JOB_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || return 0
+  [[ -n "$SCAN_RESULT_REPORTED" ]] && return 0
+  SCAN_RESULT_REPORTED="$result"
+  local target="${SCAN_INBOX_DIR}/.papermind-scan-result-${PAPERMIND_SCAN_JOB_ID}"
+  { printf '%s\n' "$result" > "${target}.part" && mv -f "${target}.part" "$target"; } 2>/dev/null || true
+}
+
+# Ein abgebrochener Lauf ist kein Fehler: Teildateien entfernen, Ergebnis
+# melden und regulär enden (der EXIT-Trap setzt den Status zurück).
+_end_cancelled_scan() {
+  rm -f "$@"
+  _report_scan_result cancelled
+  log "Scan abgebrochen."
+  exit 0
+}
+
 _scanimage_cancellable() {
   local output="$1"
   local started_ms first_data_logged=0 output_bytes=0
@@ -276,7 +325,7 @@ _scanimage_cancellable() {
         first_data_logged=1
       fi
     fi
-    if [[ -f "$CANCEL_FILE" ]]; then
+    if _cancel_requested; then
       log "Scan wird auf Benutzerwunsch abgebrochen."
       kill "$scan_pid" 2>/dev/null || true
       wait "$scan_pid" 2>/dev/null || true
@@ -313,8 +362,10 @@ _scan_live_page() {
 
   log "Scanne Seite live (${SCAN_RESOLUTION}dpi ${SCAN_MODE}, ${SCAN_FORMAT}, Kalibrierung ${SCAN_CALIBRATE}, ${SCAN_WIDTH_MM}x${SCAN_HEIGHT_MM}mm)…"
   scan_started_ms="$(_now_ms)"
-  # shellcheck disable=SC2046
-  if ! _scanimage_cancellable "$image_part"; then
+  local scan_rc=0
+  _scanimage_cancellable "$image_part" || scan_rc=$?
+  (( scan_rc == 130 )) && _end_cancelled_scan "$image_part"
+  if (( scan_rc != 0 )); then
     rm -f "$image_part"
     die "scanimage fehlgeschlagen (Device frei? Deckel zu? 'scanimage -L' prüfen)"
   fi
@@ -351,6 +402,7 @@ cmd_page() {
   # unten per die()/exit 1 abbricht (z.B. USB-Disconnect) - der EXIT-Trap
   # setzt den Status garantiert wieder auf "false".
   trap '_finish_scan_status' EXIT
+  SCAN_RUN_STARTED_MS="$(_now_ms)"
   _write_scan_status true
 
   if _live_page_mode_enabled; then
@@ -373,8 +425,10 @@ cmd_page() {
 
   log "Scanne Seite ${idx} (${SCAN_RESOLUTION}dpi ${SCAN_MODE}, ${SCAN_FORMAT}, Kalibrierung ${SCAN_CALIBRATE}, ${SCAN_WIDTH_MM}x${SCAN_HEIGHT_MM}mm)…"
   scan_started_ms="$(_now_ms)"
-  # shellcheck disable=SC2046
-  if ! _scanimage_cancellable "$part"; then
+  local scan_rc=0
+  _scanimage_cancellable "$part" || scan_rc=$?
+  (( scan_rc == 130 )) && _end_cancelled_scan "$part"
+  if (( scan_rc != 0 )); then
     rm -f "$part"
     die "scanimage fehlgeschlagen (Device frei? Deckel zu? 'scanimage -L' prüfen)"
   fi

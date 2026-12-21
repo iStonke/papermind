@@ -28,6 +28,7 @@ class ScannerDispatchLoopTest(unittest.TestCase):
 
         with mock.patch.object(worker_main, "_sync_scanner_live_mode_config"), \
              mock.patch.object(worker_main, "_sync_scanner_scan_status"), \
+             mock.patch.object(worker_main, "_collect_scanner_scan_results"), \
              mock.patch.object(worker_main, "_drain_scanner_scan_commands", side_effect=fake_drain), \
              mock.patch.object(worker_main, "SCANNER_CONFIG_SYNC_INTERVAL_SECONDS", 0.01):
             thread = threading.Thread(
@@ -82,3 +83,40 @@ class ScannerLivePreviewSyncTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScannerHostResultTest(unittest.TestCase):
+    """Abbruch und Fehler meldet der Host über Ergebnisdateien zurück."""
+
+    def _collect(self, files: dict[str, str]):
+        service = mock.Mock()
+        service.fail_scan_job.return_value = object()
+        session = mock.MagicMock()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, content in files.items():
+                (root / name).write_text(content)
+            with mock.patch.object(worker_main, "_import_inbox_drop_root", return_value=root), \
+                 mock.patch.object(worker_main, "SessionLocal", return_value=session), \
+                 mock.patch.object(worker_main, "ScannerService", return_value=service):
+                worker_main._collect_scanner_scan_results()
+            remaining = sorted(path.name for path in root.iterdir())
+        return service, remaining
+
+    def test_host_outcomes_end_the_named_jobs_and_files_are_consumed(self) -> None:
+        cancelled, failed = uuid.uuid4(), uuid.uuid4()
+        service, remaining = self._collect({
+            f".papermind-scan-result-{cancelled}": "cancelled\n",
+            f".papermind-scan-result-{failed}": "failed\n",
+            ".papermind-scan-result-kaputt": "failed\n",
+            f".papermind-scan-result-{uuid.uuid4()}.part": "failed\n",
+        })
+        calls = {call.kwargs["job_id"]: call.kwargs["error_kind"] for call in service.fail_scan_job.call_args_list}
+        self.assertEqual(calls, {cancelled: "cancelled", failed: "failed"})
+        self.assertEqual(len(remaining), 1)
+        self.assertTrue(remaining[0].endswith(".part"), "halbfertige Meldungen bleiben liegen")
+
+    def test_unknown_outcome_is_ignored_but_removed(self) -> None:
+        service, remaining = self._collect({f".papermind-scan-result-{uuid.uuid4()}": "ready\n"})
+        service.fail_scan_job.assert_not_called()
+        self.assertEqual(remaining, [])

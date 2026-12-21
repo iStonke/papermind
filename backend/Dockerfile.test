@@ -8,4 +8,5 @@ RUN python -m pip install --no-cache-dir --upgrade pip==26.2.1 \
     && python -m pip install --no-cache-dir -r requirements-dev.txt
 COPY backend/ ./
 COPY deploy/scan-button/papermind-live-preview.py /deploy/scan-button/papermind-live-preview.py
+COPY deploy/scan-button/papermind-scan.sh /deploy/scan-button/papermind-scan.sh
 CMD ["sh", "-c", "alembic upgrade head && python -m tests.backup_restore_smoke && python -m pytest -p no:cacheprovider tests -q"]

@@ -174,7 +174,8 @@ class ScannerScanJobLifecycleTest(unittest.TestCase):
         self.assertEqual(job.error_kind, SCAN_ERROR_CANCELLED)
         command = self.db.get(ScannerScanCommand, cancelled.id)
         self.assertEqual(command.command, "cancel")
-        self.assertIsNone(command.scan_job_id)
+        # Das Signal nennt den abgebrochenen Job, damit es keinen späteren Scan trifft.
+        self.assertEqual(command.scan_job_id, job_id)
 
     def test_ready_collapses_sibling_active_jobs(self) -> None:
         # Mehrseitige UI-Folge: mehrere Befehle = mehrere Jobs, aber nur EIN Beleg.

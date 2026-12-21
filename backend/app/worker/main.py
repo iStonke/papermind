@@ -39,7 +39,7 @@ from app.services.import_inbox import ImportInboxService
 from app.services.import_staging import ImportStagingService
 from app.services.import_timing import elapsed_ms, log_import_timing, now_perf
 from app.services.job_queue import enqueue_document_job, has_active_document_job
-from app.services.scanners import SCAN_ERROR_FILE_MISSING, ScannerService
+from app.services.scanners import SCAN_ERROR_CANCELLED, SCAN_ERROR_FAILED, SCAN_ERROR_FILE_MISSING, ScannerService
 from app.services.ai_classification import apply_ollama_classification
 from app.services.document_types import (
     document_type_hint_map,
@@ -882,7 +882,8 @@ def _drain_scanner_scan_commands() -> None:
             target = root / ".papermind-scan-cancel"
             temp = root / ".papermind-scan-cancel.part"
             try:
-                temp.write_text("cancel\n")
+                # Die Job-ID bindet das Signal an genau diesen Scan (siehe papermind-scan.sh).
+                temp.write_text(f"cancel\t{scan_job_id or ''}\n")
                 temp.rename(target)
                 logger.info("scanner cancel signal dispatched")
             except OSError:
@@ -908,6 +909,54 @@ def _drain_scanner_scan_commands() -> None:
             )
         except OSError:
             logger.warning("scanner scan command write failed command=%s", command)
+
+
+SCANNER_RESULT_FILE_PREFIX = ".papermind-scan-result-"
+SCANNER_RESULT_MESSAGES = {
+    "cancelled": (SCAN_ERROR_CANCELLED, "Scan wurde abgebrochen."),
+    "failed": (SCAN_ERROR_FAILED, "Der Scanner hat den Scan nicht abgeschlossen."),
+}
+
+
+def _collect_scanner_scan_results() -> None:
+    """Abbruch und Fehler eines UI-Scans vom Host übernehmen.
+
+    Der Host meldet nur erfolglose Läufe (``.papermind-scan-result-<job_id>``);
+    ohne diese Meldung bliebe der Job bis zum Timeout "wird verarbeitet" und
+    die Oberfläche zeigte weiter einen wartenden Scan."""
+    root = _import_inbox_drop_root()
+    if root is None:
+        return
+    results: list[tuple[Path, uuid.UUID | None, str]] = []
+    for path in sorted(root.glob(f"{SCANNER_RESULT_FILE_PREFIX}*"))[:50]:
+        if path.name.endswith(".part") or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            job_id = uuid.UUID(path.name[len(SCANNER_RESULT_FILE_PREFIX):])
+        except ValueError:
+            job_id = None
+        try:
+            outcome = path.read_text(encoding="utf-8", errors="replace")[:32].strip()
+        except OSError:
+            continue
+        results.append((path, job_id, outcome))
+    if not results:
+        return
+    with SessionLocal() as db:
+        service = ScannerService(db)
+        for _path, job_id, outcome in results:
+            if job_id is None or outcome not in SCANNER_RESULT_MESSAGES:
+                continue
+            error_kind, message = SCANNER_RESULT_MESSAGES[outcome]
+            # Nur ein noch aktiver Job wird beendet (ein abgebrochener ist es schon).
+            if service.fail_scan_job(job_id=job_id, error_kind=error_kind, message=message) is not None:
+                logger.info("scanner scan job finished by host outcome=%s job_id=%s", outcome, job_id)
+        db.commit()
+    for path, _job_id, _outcome in results:
+        try:
+            path.unlink()
+        except OSError:
+            logger.warning("scanner result file could not be removed file=%s", path.name)
 
 
 def _expire_stale_scanner_jobs() -> None:
@@ -2347,6 +2396,7 @@ def _run_scanner_dispatch_loop(stop_event: threading.Event) -> None:
                 _sync_scanner_discovery()
                 _sync_scanner_live_mode_config()
                 _sync_scanner_scan_status()
+                _collect_scanner_scan_results()
                 _drain_scanner_scan_commands()
         except Exception:  # noqa: BLE001 - ein transienter Fehler darf den Thread nicht beenden
             logger.exception("scanner dispatch loop iteration failed")
