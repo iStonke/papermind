@@ -224,3 +224,14 @@ ohne älteres Briefing erscheinen die geprüften Sätze bereits Thema für Thema
 Hinweis: Manuelle Anforderungen für „Fakten entnehmen“ laufen inzwischen nur im Nachtfenster;
 ein Briefing mit noch offenen Dokumenten wartet entsprechend und zeigt das an.
 
+
+### Umsetzung Etappe 2
+
+- `flow` in GET /briefing (`flow_of`): Dokumente nach Datum mit Anzahl beitragender Fakten,
+  Verbindungen Dokument→Thema mit Anzahl verschiedener Fakten. Themen speichern dafür ihre
+  zugeordneten `fact_keys`; ältere Briefings fallen auf die zitierten Fakten zurück.
+- `BriefingFlow.vue` über dem Kernsatz: wird an der echten Spaltenbreite (460–900 px) neu
+  gelegt statt skaliert, damit die Schrift gleich groß bleibt. Ab sieben Dokumenten die fünf
+  stärksten einzeln, der Rest als „weitere n Dokumente“ (gestrichelt, nicht klickbar).
+- Hover-Kopplung in beide Richtungen; Dokumentklick (auch Tastatur) öffnet die Vorschau.
+- Überblick bleibt beim Kernsatz (kein Mini-Quellenfluss).

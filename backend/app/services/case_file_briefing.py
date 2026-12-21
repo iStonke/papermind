@@ -332,6 +332,35 @@ def headline_of(answer, sections):
     return headline if headline and not _unsupported(headline, corpus) else ""
 
 
+def flow_of(view, visible):
+    """Quellenfluss: welches Dokument trägt mit wie vielen Fakten zu welchem Thema bei.
+
+    ``documents`` nach Datum (älteste zuerst), ``links`` je Dokument und Thema mit der
+    Anzahl verschiedener Fakten. Ein Fakt mit mehreren Belegen zählt bei jedem Dokument.
+    """
+    if not view or not view["sections"]:
+        return None
+    documents, links = {}, {}
+    for section in view["sections"]:
+        for key in section.get("fact_keys", []):
+            fact = visible.get(key)
+            if fact is None:
+                continue
+            for source in fact.get("sources", []):
+                document = documents.setdefault(source["id"], {
+                    "id": source["id"], "title": source.get("title") or "", "date": source.get("date"),
+                    "facts": set()})
+                document["facts"].add(fact["key"])
+                links.setdefault((source["id"], section["key"]), set()).add(fact["key"])
+    ordered = sorted(documents.values(), key=lambda doc: (str(doc["date"] or ""), doc["title"]))
+    return {
+        "documents": [{"id": doc["id"], "title": doc["title"], "date": doc["date"], "facts": len(doc["facts"])}
+                      for doc in ordered],
+        "links": [{"document_id": doc, "section": section, "count": len(keys)}
+                  for (doc, section), keys in sorted(links.items(), key=lambda item: (item[0][0], item[0][1]))],
+    }
+
+
 # ── Dienst ─────────────────────────────────────────────────────────────────────
 
 class CaseFileBriefingService:
@@ -381,7 +410,10 @@ class CaseFileBriefingService:
                 sentences.append({"text": sentence["text"], "fact_keys": sentence["fact_keys"],
                                   "anchors": [a for a in sentence.get("anchors", []) if a["fact_key"] in visible]})
             if sentences or keep_empty:
-                sections.append({"key": section["key"], "title": section["title"], "sentences": sentences})
+                # Fakten des Themas (für den Quellenfluss); ältere Briefings kennen nur die zitierten.
+                keys = section.get("fact_keys") or [k for s in sentences for k in s["fact_keys"]]
+                sections.append({"key": section["key"], "title": section["title"], "sentences": sentences,
+                                 "fact_keys": list(dict.fromkeys(k for k in keys if k in visible))})
         corpus = "".join(_squeeze(s["text"]) for section in sections for s in section["sentences"])
         headline = content.get("headline") or ""
         if headline and (not corpus or _unsupported(headline, corpus)):
@@ -416,6 +448,7 @@ class CaseFileBriefingService:
             "progress": stored["progress"] if stored["status"] == "running" else None,
             "error": stored["error"] if stored["status"] == "failed" else None,
             "evidence": self._evidence((briefing, draft), visible),
+            "flow": flow_of(briefing or draft, visible),
             "fact_count": stored["fact_count"],
             "stale": bool(stored["content"]) and stored["source_fingerprint"] != fingerprint(facts),
             "model": stored["model"],
@@ -540,7 +573,8 @@ class CaseFileBriefingService:
             raise NoteAIProviderError("Die Fakten ließen sich keinem Thema zuordnen.")
 
         draft = {"headline": "", "rejected": [],
-                 "sections": [{"key": topic["key"], "title": topic["title"], "sentences": []} for topic in topics]}
+                 "sections": [{"key": topic["key"], "title": topic["title"], "sentences": [],
+                               "fact_keys": [by_code[code]["key"] for code in topic["codes"]]} for topic in topics]}
         timings["sections"] = []
         for index, topic in enumerate(topics):
             self._progress(file_id, "write", {"section": index + 1, "sections": len(topics)}, draft)

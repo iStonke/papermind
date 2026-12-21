@@ -113,6 +113,17 @@ class PureTest(unittest.TestCase):
         listing = "Versicherung 419,10 €, Kunde 419,10, Termin 419,10, Fall 419,10."
         self.assertEqual(briefing.headline_of(briefing.HeadlineAnswer(headline=listing), sections), "")
 
+    def test_flow_counts_facts_per_document_and_topic(self):
+        a, b = {"id": "d1", "title": "Beitrag.pdf", "date": "2024-01-01"}, {"id": "d2", "title": "Werkstatt.pdf", "date": "2026-02-12"}
+        visible = {"k1": {"key": "k1", "sources": [a]}, "k2": {"key": "k2", "sources": [a, b]},
+                   "k3": {"key": "k3", "sources": [b]}}
+        view = {"sections": [{"key": "costs", "fact_keys": ["k1", "k2", "gone"]}, {"key": "ids", "fact_keys": ["k3"]}]}
+        flow = briefing.flow_of(view, visible)
+        self.assertEqual([(d["id"], d["facts"]) for d in flow["documents"]], [("d1", 2), ("d2", 2)])
+        self.assertEqual([(l["document_id"], l["section"], l["count"]) for l in flow["links"]],
+                         [("d1", "costs", 2), ("d2", "costs", 1), ("d2", "ids", 1)])
+        self.assertIsNone(briefing.flow_of({"sections": []}, visible))
+
     def test_view_hides_sentences_of_hidden_facts(self):
         content = {"headline": "Jahresbeitrag 419,10 €.", "sections": [
             {"key": "costs", "title": "Kosten", "sentences": [
@@ -196,6 +207,9 @@ class BriefingIntegrationTest(unittest.TestCase):
             ("Fristen und Termine", ["Eine Kündigung muss innerhalb eines Monats zugehen."])])
         self.assertEqual(state["briefing"]["rejected"][0]["reason"], "„714,25“ steht in keinem Beleg")
         self.assertEqual(state["evidence"]["k-beitrag"]["sources"][0]["title"], "Beitragsrechnung.pdf")
+        self.assertEqual({(l["section"], l["count"]) for l in state["flow"]["links"]},
+                         {("costs", 1), ("deadlines", 1)})
+        self.assertEqual(sum(l["count"] for l in state["flow"]["links"]), 3)
         self.assertEqual((state["stale"], state["fact_count"], state["model"]), (False, 4, "lokal-test"))
         self.assertIsNone(briefing.next_requested(self.db))
         with self.assertRaises(Exception):

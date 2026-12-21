@@ -24,8 +24,12 @@
     </div>
 
     <div v-if="view" class="briefing__body" :class="{ 'is-dimmed': active && state?.briefing }">
+      <BriefingFlow v-if="state?.flow" class="briefing__flow" :flow="state.flow" :sections="view.sections"
+        :focus="focus" @focus="focus = $event" @open="emit('open', $event)" />
       <p v-if="view.headline" class="briefing__headline">{{ view.headline }}</p>
-      <section v-for="section in view.sections" :key="section.key" class="briefing__section">
+      <section v-for="section in view.sections" :key="section.key" class="briefing__section"
+        :class="{ 'is-focus': sectionFocus(section) === true, 'is-faded': sectionFocus(section) === false }"
+        @mouseenter="focus = { section: section.key }" @mouseleave="focus = null">
         <h3><v-icon size="17">{{ icon(section.key) }}</v-icon>{{ section.title }}</h3>
         <!-- Zwischenstand: noch ungeschriebenes Thema als ruhiger Platzhalter. -->
         <div v-if="!section.sentences.length" class="briefing__pending" :class="{ 'is-current': isCurrent(section) }"
@@ -68,7 +72,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
-import { SECTION_ICONS, briefingActive, briefingMeta, briefingStatus, evidenceOf, sentenceParts } from '../utils/caseFileBriefing.js';
+import BriefingFlow from './BriefingFlow.vue';
+import {
+  SECTION_ICONS, briefingActive, briefingMeta, briefingStatus, evidenceOf, flowFocus, flowLayout, sentenceParts,
+} from '../utils/caseFileBriefing.js';
 
 const props = defineProps({
   /** Antwort von GET /briefing. */
@@ -94,6 +101,18 @@ const openedKey = ref('');
 const openedSection = computed(() => opened.value.split('/')[0]);
 const evidence = computed(() => (opened.value ? evidenceOf(props.state, openedKey.value) : null));
 watch(() => props.state?.briefing, () => { opened.value = ''; });
+
+// Gemeinsamer Fokus von Quellenfluss und Absätzen: { doc } oder { section }.
+const focus = ref(null);
+const focused = computed(() => {
+  if (!focus.value || !props.state?.flow || !view.value) return null;
+  return flowFocus(flowLayout(props.state.flow, view.value.sections), focus.value);
+});
+/** true = hervorgehoben, false = zurückgenommen, null = kein Fokus. */
+function sectionFocus(section) {
+  if (!focused.value) return null;
+  return focused.value.sections.has(section.key);
+}
 
 function isCurrent(section) {
   const progress = props.state?.progress;
@@ -133,13 +152,21 @@ function sourceText(row) {
 .briefing__status.is-error { background: rgba(var(--v-theme-error), .08); }
 .briefing__status.is-error .v-icon { color: rgb(var(--v-theme-error)); }
 .briefing__status .v-btn { margin-left: auto; }
-.briefing__body { display: grid; gap: 26px; max-width: 78ch; transition: opacity var(--pm-motion-base, .25s) ease; }
+.briefing__body { display: grid; gap: 26px; transition: opacity var(--pm-motion-base, .25s) ease; }
+/* Lesetext schmal halten; der Quellenfluss darf die Spalte nutzen. */
+.briefing__body > :not(.briefing__flow) { max-width: 78ch; }
 .briefing__body.is-dimmed { opacity: .5; }
 .briefing__headline {
   font-family: var(--pm-font-serif, 'Iowan Old Style', 'Charter', Georgia, serif);
   font-size: 1.32rem; line-height: 1.55; color: rgb(var(--v-theme-on-surface));
 }
-.briefing__section { display: grid; gap: 6px; }
+.briefing__section {
+  display: grid; gap: 6px; margin: -8px -12px; padding: 8px 12px; border-radius: 12px;
+  transition: opacity var(--pm-motion-fast, .15s) ease, background-color var(--pm-motion-fast, .15s) ease;
+}
+.briefing__section.is-focus { background: rgba(var(--v-theme-primary), .05); }
+.briefing__section.is-faded { opacity: .45; }
+.briefing__flow { max-width: 900px; padding: 4px 0 6px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .08); }
 .briefing__section h3 {
   display: flex; align-items: center; gap: 7px; font-size: .8rem; font-weight: 600; letter-spacing: .02em;
   color: var(--muted);
@@ -180,7 +207,7 @@ function sourceText(row) {
   background: rgba(var(--v-theme-primary), .1); color: rgb(var(--v-theme-primary));
 }
 @media (prefers-reduced-motion: reduce) {
-  .briefing__body, .briefing__anchor { transition: none; }
+  .briefing__body, .briefing__anchor, .briefing__section { transition: none; }
   .briefing__pending.is-current span { animation: none; }
 }
 </style>

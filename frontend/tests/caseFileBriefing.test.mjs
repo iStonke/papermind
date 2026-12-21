@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { briefingActive, briefingMeta, briefingStatus, evidenceOf, sentenceParts } from '../src/utils/caseFileBriefing.js';
+import {
+  FLOW, briefingActive, briefingMeta, briefingStatus, bundleDocuments, clipText, evidenceOf, flowFocus, flowLayout,
+  sentenceParts, strokeFor,
+} from '../src/utils/caseFileBriefing.js';
 
 test('sentenceParts teilt den Satz an den Beleg-Ankern', () => {
   const text = 'Der Jahresbeitrag beträgt 419,10 € seit dem 01.01.2024.';
@@ -45,4 +48,48 @@ test('evidenceOf liefert Zitat und erste Quelle als Vorschauzeile', () => {
   assert.deepEqual(evidence.row, { document_id: 'd1', title: 'Rechnung.pdf', document_date: '2024-01-01', page: 2 });
   assert.equal(evidence.more, 1);
   assert.equal(evidenceOf(state, 'zz'), null);
+});
+
+const flow = {
+  documents: ['a', 'b', 'c', 'd'].map((id, index) => ({ id, title: id + '.pdf', date: `2024-0${index + 1}-01`, facts: 1 })),
+  links: [
+    { document_id: 'a', section: 'costs', count: 3 }, { document_id: 'b', section: 'costs', count: 1 },
+    { document_id: 'c', section: 'ids', count: 2 }, { document_id: 'd', section: 'ids', count: 1 },
+    { document_id: 'd', section: 'costs', count: 1 },
+  ],
+};
+const sections = [{ key: 'costs', title: 'Kosten' }, { key: 'deadlines', title: 'Fristen' }, { key: 'ids', title: 'Nummern' }];
+
+test('bundleDocuments fasst schwache Dokumente zusammen und addiert ihre Verbindungen', () => {
+  const { docs, links } = bundleDocuments(flow, 3);
+  assert.deepEqual(docs.map(doc => doc.id), ['a', 'c', 'more']);
+  assert.equal(docs[2].title, 'weitere 2 Dokumente');
+  assert.deepEqual(docs[2].ids, ['b', 'd']);
+  assert.deepEqual(links.find(link => link.document_id === 'more' && link.section === 'costs').count, 2);
+  assert.equal(bundleDocuments(flow, 6).docs.length, 4);
+});
+
+test('flowLayout legt Knoten zentriert in Spalten und Kurven zwischen sie', () => {
+  const layout = flowLayout(flow, sections);
+  assert.deepEqual(layout.sections.map(section => section.key), ['costs', 'ids'], 'Themen ohne Verbindung fehlen');
+  assert.equal(layout.height, FLOW.top + 4 * FLOW.row + FLOW.bottom);
+  assert.ok(layout.sections[0].y > layout.docs[0].y, 'kürzere Spalte steht mittig');
+  const path = layout.paths.find(item => item.document_id === 'a');
+  assert.match(path.d, new RegExp(`^M${layout.docWidth} \\d+(\\.\\d+)? C380 `));
+  const narrow = flowLayout(flow, sections, { width: 300 });
+  assert.equal(narrow.width, FLOW.minWidth, 'nie schmaler als lesbar');
+  assert.equal(narrow.sections[0].x, FLOW.minWidth - narrow.sectionWidth);
+  assert.equal(flowLayout(flow, sections, { width: 2000 }).width, FLOW.maxWidth);
+  assert.equal(path.width, strokeFor(3));
+  assert.equal(strokeFor(40), 14);
+  assert.equal(flowLayout(null, sections), null);
+});
+
+test('flowFocus hebt verbundene Dokumente und Themen hervor', () => {
+  const layout = flowLayout(flow, sections);
+  const focus = flowFocus(layout, { section: 'ids' });
+  assert.deepEqual([...focus.docs].sort(), ['c', 'd']);
+  assert.deepEqual([...flowFocus(layout, { doc: 'd' }).sections].sort(), ['costs', 'ids']);
+  assert.equal(flowFocus(layout, null), null);
+  assert.equal(clipText('Beitragsrechnung Kfz-Versicherung', 12), 'Beitragsrec…');
 });
