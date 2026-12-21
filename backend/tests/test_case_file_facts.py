@@ -83,6 +83,34 @@ class CollectTest(unittest.TestCase):
         self.assertTrue(first.startswith("doc-1:"))
 
 
+class CollectLabelTest(unittest.TestCase):
+    @staticmethod
+    def row(text, label=None, value=None, doc=None, quote_hash=None):
+        return {"id": uuid4(), "text": text, "label": label, "value": value, "subject": None, "confidence": 0.9,
+                "document_id": doc or uuid.UUID(int=1), "page_from": 1, "quote_hash": quote_hash, "start_offset": 0,
+                "title": "Beitragsrechnung.pdf", "document_date": date(2024, 1, 1)}
+
+    def test_same_label_and_value_merge_into_one_fact_with_all_quotes(self):
+        rows = [self.row("Ihr Jahresbeitrag inkl. Steuer 419,10 €", "Jahresbeitrag", "419,10 €"),
+                self.row("Aktuelle Forderung von 419,10 €", "Jahresbeitrag", "419,10 €", doc=uuid.UUID(int=2)),
+                self.row("Kündigung muss innerhalb eines Monats zugehen", "Kündigungsfrist", "innerhalb eines Monats")]
+        result = facts.collect(rows)
+        self.assertEqual([(fact["label"], fact["value"], fact["kind"]) for fact in result],
+                         [("Jahresbeitrag", "419,10 €", "amount"),
+                          ("Kündigungsfrist", "innerhalb eines Monats", "other")])
+        self.assertEqual(result[0]["quotes"], ["Ihr Jahresbeitrag inkl. Steuer 419,10 €", "Aktuelle Forderung von 419,10 €"])
+        self.assertEqual(len(result[0]["keys"]), 2)
+        self.assertEqual(len(result[0]["sources"]), 2)
+
+    def test_zero_values_are_noise_and_facts_without_label_keep_their_quote(self):
+        rows = [self.row("Nettobetrag Fahrzeuge 0,00", "Nettobetrag Fahrzeuge", "0,00"),
+                self.row("Nettobetrag Sonstiges 0,00 EUR", "Nettobetrag Sonstiges"),
+                self.row("Gesamtbetrag 150,00 EUR")]
+        result = facts.collect(rows)
+        self.assertEqual([(fact["text"], fact["label"], fact["value"]) for fact in result],
+                         [("Gesamtbetrag 150,00 EUR", None, None)])
+
+
 @unittest.skipUnless(_schema_ready(), "Isolated PostgreSQL schema required")
 class CaseFileFactsIntegrationTest(unittest.TestCase):
     def setUp(self):
@@ -135,8 +163,9 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
                         quote, quote_hash, chunk_content_hash) VALUES (:id, :owner, :claim, :doc, :chunk, 2, :text,
                         :hash, 'h')""", id=uuid4(), owner=owner, claim=claim, doc=document_id, chunk=chunk,
                      text=value, hash=hashlib.sha256(value.encode()).hexdigest())
-        self.sql("""INSERT INTO wiki_quote_extractions (document_id, owner_id, status, quote_count)
-                    VALUES (:doc, :owner, 'ok', :count)""", doc=document_id, owner=owner, count=len(claims))
+        self.sql("""INSERT INTO wiki_quote_extractions (document_id, owner_id, status, quote_count, prompt_version)
+                    VALUES (:doc, :owner, 'ok', :count, :version)""", doc=document_id, owner=owner, count=len(claims),
+                 version=facts.PROMPT_VERSION)
         self.db.commit()
 
     def test_only_active_quotes_of_member_documents_of_the_owner(self):
@@ -173,13 +202,24 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
         # Eine gescheiterte Entnahme ist offen und nennt ihren Grund.
         self.sql("""INSERT INTO doc_chunks (id, doc_id, chunk_index, text, char_len, content_hash)
                     VALUES (:id, :doc, 0, 'Text', 4, 'h')""", id=uuid4(), doc=unevaluated)
-        self.sql("""INSERT INTO wiki_quote_extractions (document_id, owner_id, status, attempts, last_error)
-                    VALUES (:doc, :owner, 'failed', 1, 'Zeitüberschreitung des lokalen Modells')""",
-                 doc=unevaluated, owner=a.owner)
+        self.sql("""INSERT INTO wiki_quote_extractions (document_id, owner_id, status, attempts, last_error, prompt_version)
+                    VALUES (:doc, :owner, 'failed', 1, 'Zeitüberschreitung des lokalen Modells', :version)""",
+                 doc=unevaluated, owner=a.owner, version=facts.PROMPT_VERSION)
         self.db.commit()
         self.assertEqual(api.read_facts(file_id, a)["coverage"], {
             "documents": 2, "evaluated": 1, "failed": 1, "no_text": 0, "pending": 1, "requested": 0,
             "last_error": "Zeitüberschreitung des lokalen Modells"})
+
+        # Mit einer älteren Anweisung ausgewertet (ohne Bezeichnungen): wieder offen, Fakten bleiben sichtbar.
+        self.sql("UPDATE wiki_quote_extractions SET prompt_version = 'source-claims-v3' WHERE document_id = :doc",
+                 doc=member)
+        self.db.commit()
+        outdated = api.read_facts(file_id, a)
+        self.assertEqual((outdated["coverage"]["evaluated"], outdated["coverage"]["pending"]), (0, 2))
+        self.assertEqual(len(outdated["facts"]), 2)
+        self.sql("UPDATE wiki_quote_extractions SET prompt_version = :version WHERE document_id = :doc",
+                 doc=member, version=facts.PROMPT_VERSION)
+        self.db.commit()
 
         # „Jetzt auswerten“ stellt nur das offene Dokument vorn an – ausgewertete bleiben, wie sie sind.
         with mock.patch("app.services.wiki_quotes.unavailable", return_value="Die lokale KI ist ausgeschaltet."):

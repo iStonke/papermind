@@ -214,22 +214,25 @@ class CaseSummaryLaneTest(unittest.TestCase):
         self.release.set()
         self.loop.summary_executor.shutdown(wait=True)
 
-    def _patches(self, due, run=None):
-        def slow(_owner, _file, _admission):
+    def _patches(self, due, run=None, digest_due=None):
+        def slow(_owner, _file, _admission, _kind="summary"):
             self.started.set()
             self.release.wait(5)
 
+        self.digest_due = digest_due or mock.Mock(return_value=None)
         return (
             mock.patch("app.services.maintenance.acquire_write_activity", return_value=self.admission),
             mock.patch("app.services.case_file_summary.next_due", side_effect=due),
             mock.patch.object(worker_main, "SessionLocal"),
             mock.patch.object(worker_main, "_run_case_summary", side_effect=run or slow),
+            mock.patch("app.services.case_file_digest.next_due", side_effect=self.digest_due),
+            mock.patch("app.services.case_file_digest.schedule_allows", return_value=(True, False)),
         )
 
     def test_one_refresh_at_a_time_without_blocking_the_loop(self) -> None:
         due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "missing"))
         p = self._patches(due)
-        with p[0], p[1], p[2], p[3]:
+        with p[0], p[1], p[2], p[3], p[4], p[5]:
             started_at = time.monotonic()
             self.assertTrue(worker_main._dispatch_case_summary(self.loop))
             self.assertLess(time.monotonic() - started_at, 1.0)
@@ -247,7 +250,7 @@ class CaseSummaryLaneTest(unittest.TestCase):
     def test_waits_for_interval_and_idle_lanes(self) -> None:
         due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "missing"))
         p = self._patches(due)
-        with p[0], p[1], p[2], p[3]:
+        with p[0], p[1], p[2], p[3], p[4], p[5]:
             self.loop.last_case_summary_check_at = time.monotonic()
             self.assertFalse(worker_main._dispatch_case_summary(self.loop))
             self.loop.last_case_summary_check_at = 0.0
@@ -261,7 +264,7 @@ class CaseSummaryLaneTest(unittest.TestCase):
     def test_failed_refresh_backs_off_for_that_file(self) -> None:
         due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "changed"))
         p = self._patches(due, run=mock.Mock(side_effect=RuntimeError("Ollama nicht erreichbar")))
-        with p[0], p[1], p[2], p[3]:
+        with p[0], p[1], p[2], p[3], p[4], p[5]:
             self.assertTrue(worker_main._dispatch_case_summary(self.loop))
             self.loop.summary_future.exception(timeout=5)
             self.loop.last_case_summary_check_at = 0.0
@@ -269,6 +272,23 @@ class CaseSummaryLaneTest(unittest.TestCase):
             self.assertFalse(worker_main._dispatch_case_summary(self.loop))
         self.assertIn(self.file_id, self.loop.summary_backoff)
         self.assertEqual(due.call_args.kwargs["skip"], frozenset({self.file_id}))
+
+    def test_digests_follow_once_no_summary_is_due_and_back_off_separately(self) -> None:
+        due = mock.Mock(return_value=None)
+        digest_due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "changed"))
+        run = mock.Mock(side_effect=RuntimeError("Ollama nicht erreichbar"))
+        p = self._patches(due, run=run, digest_due=digest_due)
+        with p[0], p[1], p[2], p[3], p[4], p[5]:
+            self.assertTrue(worker_main._dispatch_case_summary(self.loop))
+            self.loop.summary_future.exception(timeout=5)
+            self.assertEqual(run.call_args.args[3], "digest")
+            self.loop.last_case_summary_check_at = 0.0
+            digest_due.return_value = None
+            self.assertFalse(worker_main._dispatch_case_summary(self.loop))
+        self.assertIn(("digest", self.file_id), self.loop.summary_backoff)
+        # Eine gescheiterte Auswertung hält die Zusammenfassung desselben Dossiers nicht auf.
+        self.assertEqual(due.call_args.kwargs["skip"], frozenset())
+        self.assertEqual(digest_due.call_args.kwargs["skip"], frozenset({self.file_id}))
 
 
 class BackgroundLaneReportTest(unittest.TestCase):

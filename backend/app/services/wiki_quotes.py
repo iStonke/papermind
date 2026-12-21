@@ -25,28 +25,31 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models.document import Document
 from app.services.settings import SettingsService
-from app.services.wiki_extraction import WikiClaimExtractionService
+from app.services.wiki_extraction import WIKI_EXTRACTION_PROMPT_VERSION, WikiClaimExtractionService
 
 logger = logging.getLogger("papermind.wiki.quotes")
 
 MAX_ATTEMPTS = 3
 RETRY_AFTER = timedelta(hours=6)
 
+# Aktuell ausgewertet: derselbe Text mit der aktuellen Anweisung (ältere Anweisungen
+# kennen etwa keine Bezeichnungen). Dieselbe Bedingung nutzt case_file_facts.
+CURRENT = "q.text_hash IS NOT DISTINCT FROM d.text_hash AND q.prompt_version IS NOT DISTINCT FROM :prompt_version"
 # Dokumente, die (wieder) dran sind. :force überspringt die Wartezeit nach Fehlern.
-_OPEN = """
+_OPEN = f"""
     d.is_deleted = false AND d.embedding_status = 'done'
     AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id)
     AND (q.document_id IS NULL
-         OR q.text_hash IS DISTINCT FROM d.text_hash
+         OR NOT ({CURRENT})
          OR (q.status = 'failed'
              AND (q.attempts < :max_attempts OR q.model IS DISTINCT FROM :model)
              AND (:force OR q.attempted_at < now() - CAST(:retry_after AS interval))))
 """
 # Ausdrücklich angefordert („Jetzt auswerten“): alles, was nicht schon zum aktuellen Text passt.
-_REQUESTED = """
+_REQUESTED = f"""
     r.document_id IS NOT NULL AND d.is_deleted = false AND d.embedding_status = 'done'
     AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id)
-    AND NOT (q.status IS NOT DISTINCT FROM 'ok' AND q.text_hash IS NOT DISTINCT FROM d.text_hash)
+    AND NOT (q.status IS NOT DISTINCT FROM 'ok' AND {CURRENT})
 """
 NEXT = f"""
     SELECT d.id, d.owner_id FROM documents d
@@ -67,30 +70,32 @@ PENDING = f"""
     WHERE ({_OPEN}) OR ({_REQUESTED})
 """
 # Anfordern: nur Dokumente mit Text, deren aktueller Text noch nicht ausgewertet ist.
-REQUEST = """
+REQUEST = f"""
     INSERT INTO wiki_quote_requests (document_id, owner_id)
     SELECT d.id, d.owner_id FROM documents d
     LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
     WHERE d.owner_id = :owner AND d.id = ANY(CAST(:ids AS uuid[])) AND d.is_deleted = false
       AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id)
-      AND NOT (q.status IS NOT DISTINCT FROM 'ok' AND q.text_hash IS NOT DISTINCT FROM d.text_hash)
+      AND NOT (q.status IS NOT DISTINCT FROM 'ok' AND {CURRENT})
     ON CONFLICT (document_id) DO NOTHING
 """
 RECORD = """
     INSERT INTO wiki_quote_extractions
         (document_id, owner_id, status, text_hash, model, quote_count, attempts, last_error, attempted_at,
-         duration_seconds)
+         duration_seconds, prompt_version)
     VALUES (:document_id, :owner_id, CAST(:status AS varchar), :text_hash, :model, :quote_count,
-            CASE WHEN CAST(:status AS varchar) = 'failed' THEN 1 ELSE 0 END, :error, now(), :duration)
+            CASE WHEN CAST(:status AS varchar) = 'failed' THEN 1 ELSE 0 END, :error, now(), :duration,
+            :prompt_version)
     ON CONFLICT (document_id) DO UPDATE SET
         attempts = CASE
             WHEN excluded.status = 'ok' THEN 0
             WHEN wiki_quote_extractions.text_hash IS DISTINCT FROM excluded.text_hash
-              OR wiki_quote_extractions.model IS DISTINCT FROM excluded.model THEN 1
+              OR wiki_quote_extractions.model IS DISTINCT FROM excluded.model
+              OR wiki_quote_extractions.prompt_version IS DISTINCT FROM excluded.prompt_version THEN 1
             ELSE wiki_quote_extractions.attempts + 1 END,
         status = excluded.status, text_hash = excluded.text_hash, model = excluded.model,
         quote_count = excluded.quote_count, last_error = excluded.last_error, attempted_at = now(),
-        duration_seconds = excluded.duration_seconds
+        duration_seconds = excluded.duration_seconds, prompt_version = excluded.prompt_version
 """
 
 
@@ -109,6 +114,7 @@ def unavailable(settings) -> str | None:
 
 def _params(model: str, *, force: bool = False) -> dict:
     return {"max_attempts": MAX_ATTEMPTS, "model": model, "force": force,
+            "prompt_version": WIKI_EXTRACTION_PROMPT_VERSION,
             "retry_after": f"{int(RETRY_AFTER.total_seconds())} seconds"}
 
 
@@ -135,7 +141,8 @@ def request(db: Session, owner_id, document_ids) -> int:
     ids = [str(item) for item in document_ids]
     if not ids:
         return 0
-    return db.execute(text(REQUEST), {"owner": owner_id, "ids": ids}).rowcount or 0
+    return db.execute(text(REQUEST), {"owner": owner_id, "ids": ids,
+                                      "prompt_version": WIKI_EXTRACTION_PROMPT_VERSION}).rowcount or 0
 
 
 def pending_count(db: Session, settings=None) -> int:
@@ -160,7 +167,8 @@ def record(db: Session, *, owner_id, document_id, status, text_hash, model, quot
     db.execute(text(RECORD), {"document_id": document_id, "owner_id": owner_id, "status": status,
                               "text_hash": text_hash, "model": (model or "")[:160] or None,
                               "quote_count": quote_count, "error": (error or None) and error[:500],
-                              "duration": None if duration is None else int(round(duration))})
+                              "duration": None if duration is None else int(round(duration)),
+                              "prompt_version": WIKI_EXTRACTION_PROMPT_VERSION})
     # Eine Anforderung gilt mit dem Versuch als erledigt – auch wenn er scheitert.
     db.execute(text("DELETE FROM wiki_quote_requests WHERE document_id = :document_id"), {"document_id": document_id})
 

@@ -14,12 +14,66 @@ function fold(value) {
   return String(value || '').toLocaleLowerCase('de-DE').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 }
 
+const MONTHS = 'Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember';
+// Kernwert je Art, für die große Zeile der Faktkarte. Beträge: der letzte (meist die Summe).
+const HERO = {
+  amount: { last: true, pattern: /(?:\d{1,3}(?:\.\d{3})+|\d+),(?:\d{2}|-)(?:\s?(?:€|EUR\b))?|\d+(?:,\d+)?\s?(?:Mio\.|Mrd\.|Tsd\.)\s?(?:€|EUR\b)|\d+\s?(?:€|EUR\b)/gi },
+  date: { last: false, pattern: new RegExp(`\\d{1,2}\\.\\s?\\d{1,2}\\.\\s?(?:\\d{4}|\\d{2})(?!\\d)|\\d{1,2}\\.\\s*(?:${MONTHS})(?:\\s+\\d{4})?|(?:${MONTHS})\\s+\\d{4}`, 'g') },
+  reference: { last: false, pattern: /[A-Z]{2}\d{2}(?:\s?[A-Z]{4})?(?:\s?\d{4}){3,7}(?:\s?\d{1,3})?(?!\d)|(?<![\d.,])\d[\d/-]{5,}\d(?![\d.,])|[A-Z]{1,4}\d{5,}/g },
+};
+
+/**
+ * Faktkarte: Kernwert (Betrag, Datum, Kennung) groß, darunter das Zitat mit dem
+ * markierten Wert. Weitere Fakten haben keinen Kernwert.
+ * Ergebnis: { hero, parts: [{ text, mark }] }.
+ */
+export function factHighlight(text, kind) {
+  const value = String(text || '');
+  const rule = HERO[kind];
+  const matches = rule ? [...value.matchAll(rule.pattern)] : [];
+  const match = rule?.last ? matches[matches.length - 1] : matches[0];
+  if (!match) return { hero: null, parts: [{ text: value, mark: false }] };
+  const start = match.index;
+  const end = start + match[0].length;
+  const parts = [{ text: value.slice(0, start), mark: false }, { text: match[0], mark: true }, { text: value.slice(end), mark: false }]
+    .filter(part => part.text);
+  return { hero: match[0].trim(), parts };
+}
+
+const FALLBACK_LABELS = { amount: 'Betrag', date: 'Datum', reference: 'Nummer' };
+
+/** Bezeichnung aus dem Text vor dem Wert: höchstens vier Wörter, nur Buchstaben. */
+function labelBefore(text, value) {
+  const at = text.indexOf(value);
+  if (at <= 0) return '';
+  const words = text.slice(0, at).replace(/[\s:;,.\-–]+$/, '').split(/\s+/).filter(Boolean).slice(-4);
+  const label = words.join(' ');
+  return label && !/\d/.test(label) && /\p{L}{3}/u.test(label) ? label : '';
+}
+
+/**
+ * Anzeige eines Fakts als Bezeichnung und Wert. Mit Bezeichnung aus der KI
+ * (Anweisung v4) gilt sie; ältere Fakten leiten beides aus dem Zitat ab.
+ * long: Der Wert ist das ganze Zitat (kein Kernwert erkennbar).
+ */
+export function factDisplay(fact) {
+  const text = String(fact?.text || '');
+  if (fact?.label && fact?.value) return { label: fact.label, value: fact.value, long: false };
+  const hero = fact?.value || factHighlight(text, fact?.kind).hero;
+  if (hero) {
+    const label = fact?.label || labelBefore(text, hero) || fact?.subject || FALLBACK_LABELS[fact?.kind] || '';
+    return { label, value: hero, long: false };
+  }
+  return { label: fact?.label || fact?.subject || '', value: text.replace(/([a-zäöüß])(\d)/g, '$1 $2'), long: true };
+}
+
 /** Suche über Zitat, Stichwort und Dokumenttitel; alle Wörter müssen vorkommen. */
 export function filterFacts(facts, query) {
   const words = fold(query).split(/\s+/).filter(Boolean);
   if (!words.length) return facts;
   return facts.filter(fact => {
-    const haystack = fold([fact.text, fact.subject, ...fact.sources.map(source => source.title)].join(' '));
+    const haystack = fold([fact.text, fact.subject, fact.label, fact.value, ...(fact.quotes || []),
+      ...fact.sources.map(source => source.title)].join(' '));
     return words.every(word => haystack.includes(word));
   });
 }
@@ -232,4 +286,13 @@ export function factsNoteBody(facts) {
       page: source.page || null, bbox: null, origin: 'fact' } };
   });
   return { type: 'doc', content: [...quotes, { type: 'paragraph' }] };
+}
+
+/** Kopfzeile der KI-Auswertung: „aus 25 Fakten · 21.12.2026“. */
+export function digestMeta(state) {
+  if (!state?.digest) return '';
+  const parts = [];
+  if (state.fact_count) parts.push(`aus ${count(state.fact_count, 'Fakt', 'Fakten')}`);
+  if (state.created_at) parts.push(new Date(state.created_at).toLocaleDateString('de-DE'));
+  return parts.join(' · ');
 }

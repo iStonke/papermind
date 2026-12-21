@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  coverageLabel, factDocuments, filterFacts, groupByKind, sourceRow,
+  coverageLabel, factDocuments, filterFacts, groupByKind, sourceRow, factHighlight, factDisplay, digestMeta,
 } from '../src/utils/caseFileFacts.js';
 
 const invoice = { id: 'doc-2', title: 'Rechnung April.pdf', date: '2026-04-30', page: 1 };
@@ -136,4 +136,44 @@ test('evaluation progress: bar, remaining time, waiting reason and per-document 
   const page = factsStart({ coverage: { documents: 4, evaluated: 1, failed: 1, no_text: 0, pending: 3, requested: 2 },
     extraction: { available: true, schedule: 'night', window: '01:00–06:00 Uhr' }, progress });
   assert.equal(page.progress, progress);
+});
+
+test('factHighlight hebt den Kernwert je Art hervor und markiert ihn im Zitat', () => {
+  const amount = factHighlight('Beitrag inkl. Steuer von 66,92 € gesamt 419,10 €', 'amount');
+  assert.equal(amount.hero, '419,10 €');
+  assert.deepEqual(amount.parts.map(part => part.mark), [false, true]);
+  assert.equal(factHighlight('ab dem 1. Oktober 2025 gültig', 'date').hero, '1. Oktober 2025');
+  assert.equal(factHighlight('Zeitraum 01.01.2021 - 31.12.2021', 'date').hero, '01.01.2021');
+  assert.equal(factHighlight('IBAN: DE82210700240191662600BIC: DEUTDEDB210', 'reference').hero, 'DE82210700240191662600');
+  assert.equal(factHighlight('Vorgangsnummer 3098951280 Kiel', 'reference').hero, '3098951280');
+  const other = factHighlight('Die Kündigung muss schriftlich erfolgen', 'other');
+  assert.equal(other.hero, null);
+  assert.deepEqual(other.parts, [{ text: 'Die Kündigung muss schriftlich erfolgen', mark: false }]);
+});
+
+test('factDisplay zeigt Bezeichnung und Wert – aus der KI oder aus dem Zitat abgeleitet', () => {
+  assert.deepEqual(factDisplay({ text: 'Ihr Jahresbeitrag inkl. Steuer 419,10 €', kind: 'amount', label: 'Jahresbeitrag',
+    value: '419,10 €' }), { label: 'Jahresbeitrag', value: '419,10 €', long: false });
+  assert.deepEqual(factDisplay({ text: 'Nettobetrag Teile 295,15', kind: 'amount' }),
+    { label: 'Nettobetrag Teile', value: '295,15', long: false });
+  // Kein brauchbarer Text vor dem Wert: Stichwort oder Art als Bezeichnung.
+  assert.deepEqual(factDisplay({ text: '419,10 €', kind: 'amount' }), { label: 'Betrag', value: '419,10 €', long: false });
+  assert.deepEqual(factDisplay({ text: 'Kiel 2120 vom - bis01.01.2021', kind: 'date', subject: 'Versicherung' }),
+    { label: 'Versicherung', value: '01.01.2021', long: false });
+  // Ohne Kernwert bleibt das Zitat; zusammengeklebte Ziffern werden getrennt.
+  assert.deepEqual(factDisplay({ text: 'Zahlbar bis01.02.2024 ohne Abzug', kind: 'other', subject: 'Zahlung' }),
+    { label: 'Zahlung', value: 'Zahlbar bis 01.02.2024 ohne Abzug', long: true });
+});
+
+test('filterFacts sucht auch in Bezeichnung und Wert', () => {
+  const facts = [{ text: 'Forderung 419,10 €', label: 'Jahresbeitrag', value: '419,10 €', sources: [] },
+    { text: 'Kundennummer 1942', sources: [] }];
+  assert.deepEqual(filterFacts(facts, 'jahresbeitrag').map(fact => fact.label), ['Jahresbeitrag']);
+});
+
+test('digestMeta nennt Anzahl der Fakten und Datum der Auswertung', () => {
+  assert.equal(digestMeta(null), '');
+  assert.equal(digestMeta({ digest: { headline: 'x' }, fact_count: 25, created_at: '2026-12-21T09:00:00Z' }),
+    'aus 25 Fakten · 21.12.2026');
+  assert.equal(digestMeta({ digest: { headline: 'x' }, fact_count: 1 }), 'aus 1 Fakt');
 });

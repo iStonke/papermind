@@ -287,6 +287,26 @@ def create_summary(file_id: UUID, files: Files = Depends()):
         raise HTTPException(503, str(exc)) from exc
 
 
+@router.get("/{file_id}/digest")
+def read_digest(file_id: UUID, files: Files = Depends()):
+    """„Das Wichtigste“: gespeicherte KI-Auswertung der Fakten samt Hinweis, ob sie veraltet ist."""
+    from app.services.case_file_digest import CaseFileDigestService
+    return CaseFileDigestService(files.db, files.owner).read(file_id)
+
+
+@router.post("/{file_id}/digest")
+def create_digest(file_id: UUID, files: Files = Depends()):
+    """Wertet die Fakten neu aus – ausschließlich mit dem lokalen Modell."""
+    from app.services.case_file_digest import CaseFileDigestService
+    from app.services.note_ai import NoteAIProviderError
+    try:
+        return CaseFileDigestService(files.db, files.owner).generate(file_id)
+    except ValueError as exc:  # KI in den Einstellungen deaktiviert
+        raise HTTPException(400, str(exc)) from exc
+    except NoteAIProviderError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @router.get("/{file_id}/facts")
 def read_facts(file_id: UUID, files: Files = Depends()):
     """Belegte Zitate der Wissensbasis aus den Dokumenten dieses Dossiers."""

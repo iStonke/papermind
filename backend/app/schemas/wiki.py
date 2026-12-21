@@ -68,6 +68,8 @@ class WikiClaimCandidate(BaseModel):
     stable_key: str = Field(min_length=1, max_length=160)
     text: str = Field(min_length=1, max_length=8000)
     subject: str | None = Field(default=None, max_length=1000)
+    # Kurze Bezeichnung für die Ansicht (z. B. „Jahresbeitrag“); nur Beschriftung, kein Beleg.
+    label: str | None = Field(default=None, max_length=80)
     predicate: str | None = Field(default=None, max_length=80)
     object_text: str | None = Field(default=None, max_length=4000)
     claim_type: WikiClaimType = WikiClaimType.fact
@@ -84,7 +86,7 @@ class WikiClaimCandidate(BaseModel):
             raise ValueError("stable_key must not be empty")
         return normalized
 
-    @field_validator("text", "subject", "predicate", "object_text")
+    @field_validator("text", "subject", "label", "predicate", "object_text")
     @classmethod
     def normalize_text(cls, value: str | None) -> str | None:
         if value is None:
@@ -124,6 +126,7 @@ class WikiClaimRead(BaseModel):
     stable_key: str
     text: str
     subject: str | None = None
+    label: str | None = None
     predicate: str | None = None
     object_text: str | None = None
     claim_type: WikiClaimType

@@ -105,21 +105,9 @@
             <CaseFileStatus :state="summary" :generating="summaryGenerating" :load-error="summaryError"
               :generation-error="summaryGenerationError" @reload="loadSummary"
               @generate="generateSummary" @cancel="cancelSummaryGeneration" />
-            <!-- Wichtige Fakten: wenige belegte Beträge und Termine; ohne Fakten fehlt der Block ganz. -->
-            <template v-if="glance.length">
-              <div class="bar">
-                <h2>Wichtige Fakten</h2>
-                <v-btn variant="text" size="small" @click="selectTab('facts')">Alle Fakten</v-btn>
-              </div>
-              <button v-for="fact in glance" :key="fact.key" class="line glance"
-                :title="'Vorschau: ' + formatFilename(fact.sources[0].title)" @click="inspectGlance(fact)">
-                <v-icon size="18">{{ factKind(fact.kind).icon }}</v-icon>
-                <span class="glance-body">
-                  <span class="glance-text">{{ fact.text }}</span>
-                  <small>{{ formatFilename(fact.sources[0].title) }}<template v-if="fact.sources[0].page"> · S. {{ fact.sources[0].page }}</template></small>
-                </span>
-              </button>
-            </template>
+            <!-- Das Wichtigste: KI-Auswertung der Fakten; ohne Fakten fehlt der Block ganz. -->
+            <CaseFileDigest v-if="showDigest" :state="digest" :generating="digestGenerating" :error="digestError"
+              class="overview-digest" @generate="generateDigest" @open="row => inspect(row)" />
             <template v-if="gallery.length">
               <div class="bar">
                 <h2>{{ gallery.length === 1 ? 'Dokument' : 'Neueste Dokumente' }}</h2>
@@ -199,10 +187,14 @@
             <v-btn variant="text" @click="kind = 'all'">Alle Einträge anzeigen</v-btn>
           </div>
         </template>
-        <CaseFileFacts v-else-if="active === 'facts'" :file-id="fileId" :data="facts" :loading="factsLoading"
-          :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy" :evaluating="factsEvaluating"
-          @open="inspectFact" @reload="loadFacts" @hide="hideFact" @show="showFact" @retract="retractFact"
-          @to-note="factsToNote" @evaluate="evaluateFacts" />
+        <div v-else-if="active === 'facts'" class="facts-tab">
+          <CaseFileDigest v-if="showDigest" :state="digest" :generating="digestGenerating" :error="digestError"
+            @generate="generateDigest" @open="inspectFact" />
+          <CaseFileFacts :file-id="fileId" :data="facts" :loading="factsLoading"
+            :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy" :evaluating="factsEvaluating"
+            @open="inspectFact" @reload="loadFacts" @hide="hideFact" @show="showFact" @retract="retractFact"
+            @to-note="factsToNote" @evaluate="evaluateFacts" />
+        </div>
         <template v-else>
           <div v-if="active === 'people'" class="directory">
             <article v-for="person in people" :key="person.id" class="profile">
@@ -426,12 +418,13 @@ import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
-import { factDocuments, factKind, factsNoteBody, factsStart, glanceFacts, sourceRow } from '../utils/caseFileFacts.js';
+import { factDocuments, factsNoteBody, factsStart } from '../utils/caseFileFacts.js';
 import { useNotifications } from '../stores/notifications.js';
 import { useUiStore } from '../stores/ui.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFileStatus from './CaseFileStatus.vue';
+import CaseFileDigest from './CaseFileDigest.vue';
 import CaseFileFacts from './CaseFileFacts.vue';
 import CaseFileFactsProgress from './CaseFileFactsProgress.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
@@ -725,6 +718,7 @@ watch(() => props.revision, load, { immediate: true });
 onBeforeUnmount(() => {
   request?.abort(); summaryRequest?.abort(); summaryGenerationRequest?.abort();
   searchController?.abort(); factsRequest?.abort(); clearTimeout(factsPoll);
+  digestRequest?.abort(); digestGeneration?.abort();
 });
 
 // ── Fakten ──────────────────────────────────────────────────────────────────
@@ -745,7 +739,48 @@ async function loadFacts() {
     if (factsRequest === controller) factsLoading.value = false;
   }
 }
-watch(() => file.value ? props.revision + ':' + file.value.document_count : '', key => { if (key) loadFacts(); }, { immediate: true });
+watch(() => file.value ? props.revision + ':' + file.value.document_count : '', key => {
+  if (key) { loadFacts(); loadDigest(); }
+}, { immediate: true });
+
+// ── Das Wichtigste ──────────────────────────────────────────────────────────
+// KI-Auswertung der Fakten (nur lokales Modell). Neu erstellt im Hintergrund, wenn sich
+// die Fakten ändern, oder sofort über „Jetzt auswerten“ / „Neu auswerten“.
+const digest = ref(null);
+const digestGenerating = ref(false);
+const digestError = ref('');
+let digestRequest;
+let digestGeneration;
+const showDigest = computed(() => !!(digest.value?.digest || digest.value?.can_generate || digestGenerating.value));
+async function loadDigest() {
+  digestRequest?.abort();
+  const controller = new AbortController();
+  digestRequest = controller;
+  try {
+    const data = await apiGet(base + '/digest', { signal: controller.signal });
+    if (!controller.signal.aborted) digest.value = data;
+  } catch {
+    // Ohne Auswertung bleibt der Reiter voll nutzbar; der Block entfällt dann.
+  }
+}
+async function generateDigest() {
+  if (digestGenerating.value) return;
+  const controller = new AbortController();
+  digestGeneration = controller;
+  digestGenerating.value = true;
+  digestError.value = '';
+  try {
+    const data = await apiPost(base + '/digest', {}, { signal: controller.signal });
+    if (!controller.signal.aborted) digest.value = data;
+  } catch (e) {
+    if (!controller.signal.aborted) digestError.value = e.message || 'Die Fakten konnten nicht ausgewertet werden.';
+  } finally {
+    if (digestGeneration === controller) {
+      digestGenerating.value = false;
+      digestGeneration = null;
+    }
+  }
+}
 // Ein Klick auf den Beleg öffnet das Dokument auf der Seite des Zitats; ←/→ blättern durch die Belege.
 const factFocus = ref(null);
 function inspectFact(row) {
@@ -759,6 +794,7 @@ async function factAction(fact, run, fallback) {
   factBusy.value = fact.key;
   try {
     facts.value = await run();
+    void loadDigest();
     return true;
   } catch (e) {
     notifyError(e, fallback);
@@ -782,13 +818,12 @@ async function retractFact(fact, done) {
   if (await factAction(fact, () => apiPost(base + '/facts/retract', { key: fact.key }), 'Der Fakt konnte nicht gemeldet werden.')) done?.();
 }
 /** Ausgewählte Fakten als Zitat-Blöcke in eine neue, mit dem Dossier verknüpfte Notiz; danach öffnen. */
-async function factsToNote(selection, done) {
+async function factsToNote(facts) {
   factNoteBusy.value = true;
   let note = null;
   try {
-    note = await noteStore.create({ title: 'Fakten · ' + file.value.title, body_json: factsNoteBody(selection) });
+    note = await noteStore.create({ title: 'Fakten · ' + file.value.title, body_json: factsNoteBody(facts) });
     await apiPost(base + '/links', { kind: 'note', target_id: note.id });
-    done?.();
     await load();
     emit('open-note', note.id);
   } catch (e) {
@@ -831,10 +866,6 @@ function pollFacts() {
     clearTimeout(factsPoll);
     if (facts.value?.coverage?.requested) factsPoll = setTimeout(pollFacts, FACTS_POLL_MS);
   });
-}
-const glance = computed(() => glanceFacts(facts.value?.facts));
-function inspectGlance(fact) {
-  inspect(sourceRow(fact.sources[0]), glance.value.map(entry => sourceRow(entry.sources[0])));
 }
 const factRows = computed(() => factDocuments(facts.value?.facts || [])
   .map(row => row.document_id === factFocus.value?.document_id ? { ...row, page: factFocus.value.page } : row));
@@ -961,7 +992,8 @@ onMounted(() => {
   if (detailEl.value) resizeObserver.observe(detailEl.value);
 });
 onBeforeUnmount(() => resizeObserver?.disconnect());
-const docked = computed(() => wide.value && !!file.value && active.value !== 'overview');
+// Überblick und Fakten nutzen die ganze Breite; die Vorschau öffnet dort als Fläche darüber.
+const docked = computed(() => wide.value && !!file.value && !['overview', 'facts'].includes(active.value));
 // Vollbild: die Vorschau der Lese-Spalte als große Fläche über dem ganzen Dossier
 // (Übergang im DocumentPreviewOverlay). Zurückgesetzt wird erst beim nächsten
 // Öffnen: Beim Schließen sprang die ausblendende Fläche sonst per Teleport in
@@ -1245,14 +1277,9 @@ article.row:not(.point):last-of-type { border-bottom: 0; }
 b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere; }
 .body p { margin-top: 6px; font-size: .87rem; }
 .line small { max-width: 48%; overflow-wrap: anywhere; }
-.glance { align-items: flex-start; }
-.glance > .v-icon { margin-top: 2px; color: var(--muted); }
-.glance-body { display: grid; flex: 1; min-width: 0; gap: 3px; }
-.glance-text {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-  font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere;
-}
-.glance small { max-width: none; color: var(--muted); font-size: .76rem; }
+/* Fakten-Reiter: oben „Das Wichtigste“, darunter die Wertliste. */
+.facts-tab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+.overview-digest { margin-block: 8px 4px; }
 .year-title { width: 100%; font-size: 1.05rem; font-weight: 620; padding: 12px 0; }
 .year-title::after { content: ''; height: 1px; flex: 1; background: var(--line); }
 .track { border-left: 2px solid var(--wash); margin: 0 0 12px 16px; padding: 4px 0 4px 26px; }

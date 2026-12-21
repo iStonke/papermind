@@ -175,6 +175,7 @@ class WikiClaim(Base):
     stable_key: Mapped[str] = mapped_column(String(160), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     subject: Mapped[str | None] = mapped_column(Text, nullable=True)
+    label: Mapped[str | None] = mapped_column(String(80), nullable=True)
     predicate: Mapped[str | None] = mapped_column(String(80), nullable=True)
     object_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     claim_type: Mapped[str] = mapped_column(String(24), nullable=False)

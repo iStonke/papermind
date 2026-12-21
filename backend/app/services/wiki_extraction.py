@@ -24,7 +24,8 @@ from app.services.wiki_trust import compact_text, normalized_evidence_text
 
 logger = logging.getLogger("papermind.wiki.extraction")
 
-WIKI_EXTRACTION_PROMPT_VERSION = "source-claims-v3"
+# v4: zusätzlich Bezeichnung (label) und Kernwert (value) für den Fakten-Steckbrief.
+WIKI_EXTRACTION_PROMPT_VERSION = "source-claims-v4"
 MAX_SOURCE_CHARS = 14_000
 MAX_CLAIMS = 12
 # One model call per part: on the Pi (CPU only) a whole document in one prompt
@@ -32,7 +33,7 @@ MAX_CLAIMS = 12
 PART_CHARS = 4_000
 PART_CLAIMS = 6
 NUM_CTX = 4096
-NUM_PREDICT = 900
+NUM_PREDICT = 1100
 # The extraction runs only in the background lane; local models need minutes.
 MIN_TIMEOUT_SECONDS = 300.0
 
@@ -128,6 +129,8 @@ def build_wiki_extraction_payload(
             {
                 "stable_key": "kurzer-stabiler-schluessel",
                 "subject": "Gegenstand oder null",
+                "label": "kurze Bezeichnung, hoechstens 4 Woerter, z. B. Jahresbeitrag",
+                "value": "Kernwert wortgetreu aus dem Zitat, hoechstens 8 Woerter, z. B. 419,10 EUR",
                 "confidence": "0.0 bis 1.0",
                 "chunk_id": "id aus SOURCE_CHUNK, z. B. C1",
                 "quote": "wortgetreues, zusammenhaengendes Zitat aus genau diesem Chunk",
@@ -146,7 +149,11 @@ def build_wiki_extraction_payload(
         "5. Bevorzuge Fristen, Vertragsdaten, Betraege, Referenznummern, Leistungsinhalte und klare Beziehungen.\n"
         f"6. Zerlege kombinierte Aussagen. Gib bei Unsicherheit keine Aussage aus. Maximal {PART_CLAIMS} Aussagen.\n"
         "7. Zitiere so viel, dass das Zitat allein verstaendlich ist: mit Bezeichnung oder Satz, "
-        "z. B. 'Rechnungsbetrag: 225,00 EUR' statt nur '225,00'. Keine nackten Zahlen, Daten oder Kennungen.\n\n"
+        "z. B. 'Rechnungsbetrag: 225,00 EUR' statt nur '225,00'. Keine nackten Zahlen, Daten oder Kennungen.\n"
+        "8. label benennt den Fakt knapp auf Deutsch (hoechstens 4 Woerter), z. B. 'Jahresbeitrag', "
+        "'Versicherungszeitraum', 'Kuendigungsfrist'. Keine Zahlen im label.\n"
+        "9. value ist der Kern des Zitats, wortgetreu daraus kopiert: Betrag, Datum, Nummer oder eine kurze Wortgruppe "
+        "wie 'innerhalb eines Monats'. Hoechstens 8 Woerter.\n\n"
         f"JSON-SCHEMA:\n{json.dumps(schema, ensure_ascii=False, indent=2)}\n\n"
         f"DOCUMENT_ID: {document.id}\n"
         f"DOCUMENT_TITLE: {compact_text(document.display_name or document.original_filename or 'Dokument', 240)}\n\n"
@@ -163,6 +170,27 @@ def build_wiki_extraction_payload(
         },
         by_id,
     )
+
+
+LABEL_MAX_WORDS = 4
+VALUE_MAX_WORDS = 8
+
+
+def _label(raw: object) -> str | None:
+    """Bezeichnung für die Ansicht: kurz, ohne Ziffern und ohne Satzzeichen am Rand."""
+    label = compact_text(raw if isinstance(raw, str) else "", 80).strip(" .,:;-–")
+    if not label or len(label.split()) > LABEL_MAX_WORDS or re.search(r"\d", label):
+        return None
+    return label
+
+
+def _value(raw: object, quote: str) -> str | None:
+    """Kernwert nur, wenn er (ohne Leerzeichen verglichen) wörtlich im Zitat steht."""
+    value = compact_text(raw if isinstance(raw, str) else "", 200).strip(" .,:;")
+    if not value or len(value.split()) > VALUE_MAX_WORDS:
+        return None
+    squeeze = lambda text: re.sub(r"\s+", "", normalized_evidence_text(text))
+    return value if squeeze(value) in squeeze(quote) else None
 
 
 def parse_wiki_extraction_response(
@@ -206,8 +234,11 @@ def parse_wiki_extraction_response(
                     # a quote into a stronger statement and have that published.
                     "text": quote,
                     "subject": item.get("subject"),
+                    "label": _label(item.get("label")),
                     "predicate": "source_quote",
-                    "object_text": None,
+                    # Kernwert nur, wenn er wörtlich im Zitat steht (Leerzeichen zählen nicht:
+                    # OCR klebt Wörter oft zusammen). Sonst leitet die Ansicht ihn selbst ab.
+                    "object_text": _value(item.get("value"), quote),
                     "claim_type": "fact",
                     "confidence": item.get("confidence"),
                     "valid_from": item.get("valid_from"),

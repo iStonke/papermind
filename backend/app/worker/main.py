@@ -2528,21 +2528,25 @@ def _wiki_backfill_allowed(check: "_LaneCheck | None") -> bool:
     return schedule.in_night_window(schedule.local_now(), schedule.window_of(check.settings))
 
 
-def _run_case_summary(owner_id: uuid.UUID, file_id: uuid.UUID, admission) -> None:
+def _run_case_summary(owner_id: uuid.UUID, file_id: uuid.UUID, admission, kind: str = "summary") -> None:
+    from app.services.case_file_digest import CaseFileDigestService
     from app.services.case_file_summary import CaseFileSummaryService
 
+    service = CaseFileDigestService if kind == "digest" else CaseFileSummaryService
     with write_activity(admission=admission):
         with SessionLocal() as db:
-            CaseFileSummaryService(db, owner_id).generate(file_id)
+            service(db, owner_id).generate(file_id)
 
 
 def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
-    """Aktualisiert höchstens einen „Stand der Dinge“ in eigener Spur.
+    """Aktualisiert höchstens einen „Stand der Dinge“ oder eine Fakten-Auswertung
+    („Das Wichtigste“) in eigener Spur – erst die Zusammenfassungen, dann die Auswertungen.
 
     Läuft nur, wenn Dokument-, Import- und Wiki-Spuren frei sind: Das lokale Modell
     braucht auf dem Pi Minuten und soll Importe nicht ausbremsen.
     """
     from app.services import background_lanes
+    from app.services import case_file_digest
     from app.services.case_file_summary import next_due, planned_refresh
     from app.services.maintenance import MaintenanceActive, acquire_write_activity
 
@@ -2551,16 +2555,19 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
         if not future.done():
             return False
         file_id = loop.summary_file_id
+        kind = getattr(loop, "summary_kind", "summary")
         try:
             future.result()
-            logger.info("case summary refreshed file_id=%s", file_id)
+            logger.info("case %s refreshed file_id=%s", kind, file_id)
             _report_lane(background_lanes.tally, "case_summary", ok=True, trigger=_summary_trigger(loop))
             # Rückstand (z. B. nach dem ersten Start) zügig abarbeiten – weiterhin einzeln.
             loop.last_case_summary_check_at = 0.0
         except Exception as exc:  # noqa: BLE001 - KI-Ausfall darf den Worker nicht stören
-            logger.warning("case summary refresh failed file_id=%s err=%s", file_id, exc)
+            logger.warning("case %s refresh failed file_id=%s err=%s", kind, file_id, exc)
             _report_lane(background_lanes.tally, "case_summary", ok=False, error=exc, trigger=_summary_trigger(loop))
-            loop.summary_backoff[file_id] = time.monotonic() + CASE_SUMMARY_RETRY_SECONDS
+            # Fehlgeschlagene Auswertungen warten getrennt von Zusammenfassungen desselben Dossiers.
+            key = ("digest", file_id) if kind == "digest" else file_id
+            loop.summary_backoff[key] = time.monotonic() + CASE_SUMMARY_RETRY_SECONDS
         loop.summary_future = None
         loop.summary_file_id = None
     check = getattr(loop, "lane_check", None)
@@ -2578,9 +2585,19 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
         return False
     loop.last_case_summary_check_at = now
     loop.summary_backoff = {key: until for key, until in loop.summary_backoff.items() if until > now}
+    forced = getattr(loop, "summary_forced", False)
+    kind = "summary"
     try:
         with SessionLocal() as db:
-            due = next_due(db, skip=frozenset(loop.summary_backoff), force=getattr(loop, "summary_forced", False))
+            due = next_due(db, skip=frozenset(key for key in loop.summary_backoff if not isinstance(key, tuple)),
+                           force=forced)
+            if due is None:
+                allowed, night = case_file_digest.schedule_allows(db, force=forced)
+                if allowed:
+                    kind = "digest"
+                    due = case_file_digest.next_due(
+                        db, skip=frozenset(key[1] for key in loop.summary_backoff if isinstance(key, tuple)),
+                        force=forced, night=night)
     except Exception:  # noqa: BLE001
         logger.exception("case summary check failed")
         return False
@@ -2594,9 +2611,10 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
     except MaintenanceActive:
         return False
     try:
-        loop.summary_future = loop.summary_executor.submit(_run_case_summary, owner_id, file_id, admission)
+        loop.summary_future = loop.summary_executor.submit(_run_case_summary, owner_id, file_id, admission, kind)
         loop.summary_file_id = file_id
-        logger.info("case summary refresh started file_id=%s reason=%s", file_id, reason)
+        loop.summary_kind = kind
+        logger.info("case %s refresh started file_id=%s reason=%s", kind, file_id, reason)
         _report_lane(background_lanes.start, "case_summary")
         return True
     except BaseException:
@@ -2729,7 +2747,9 @@ class _MainLoopState:
         self.summary_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="case-summary")
         self.summary_future: Future | None = None
         self.summary_file_id: uuid.UUID | None = None
-        self.summary_backoff: dict[uuid.UUID, float] = {}
+        # Schlüssel: Dossier-ID (Zusammenfassung) oder ("digest", Dossier-ID) (Fakten-Auswertung).
+        self.summary_backoff: dict = {}
+        self.summary_kind = "summary"
         self.summary_forced = False
         self.quotes_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wiki-quotes")
         self.quotes_future: Future | None = None

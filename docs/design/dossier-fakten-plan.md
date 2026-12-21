@@ -299,3 +299,31 @@ Umsetzung:
   solange offene, nicht angeforderte Dokumente da sind. Während Anforderungen
   warten, zeigt die Abdeckung einen kleinen Spinner, und der Reiter lädt alle 20 s
   still nach (nicht bei verborgenem Tab).
+
+## 11. Steckbrief und „Das Wichtigste“ (21.12.2026)
+
+Rückmeldung: Die Fakten waren eine Textwand aus OCR-Zitaten (Lesefehler, Doppelungen,
+Wert doppelt als Pille und im Zitat), schlecht fokussiert. Kartenwand und Tabelle wurden
+verworfen; umgesetzt sind zwei Schritte.
+
+**Bezeichnungen aus der KI (Anweisung `source-claims-v4`, Migration 137).** Die Entnahme
+liefert je Fakt zusätzlich `label` (höchstens vier Wörter, ohne Ziffern; neue Spalte
+`wiki_claims.label`) und `value` (in `object_text`, nur wenn er ohne Leerzeichen verglichen
+wörtlich im Zitat steht). Das Zitat bleibt unverändert der Beleg. Gleiche Bezeichnung mit
+gleichem Wert wird zu einem Fakt mit mehreren Belegen, Nullbeträge fallen weg.
+`wiki_quote_extractions.prompt_version` macht Dokumente mit älterer Anweisung wieder offen
+(Hintergrund und „Jetzt auswerten“); bis dahin leitet die Ansicht Bezeichnung und Wert
+aus dem Zitat ab (`factDisplay`). Die Ansicht ist eine Wertliste: Bezeichnung klein, Wert
+fett, Zitat und Quelle auf Klick. Die Auswahl mehrerer Fakten entfällt; „In Notiz
+übernehmen“ gibt es je Fakt im ⋯-Menü.
+
+**„Das Wichtigste“ (Migration 138 `case_file_digests`).** Die lokale KI liest die
+sichtbaren Fakten (Kürzel F1 …, Beträge/Termine/Kennungen zuerst, höchstens ~12 000 Zeichen)
+und liefert einen Kernsatz, höchstens vier Kennzahlen (Bezeichnung, Wert, kurze Einordnung)
+und höchstens drei Hinweise. Geprüft wird hart (`case_file_digest.resolve`): Jede Kennzahl
+verweist auf einen Fakt und ihr Wert steht dort; jede Zahl in Kernsatz, Einordnung oder
+Hinweis steht in einem Fakt; sonst fällt das Element weg. Gespeichert wird der
+Fakt-Schlüssel, so verschwinden Kennzahlen ausgeblendeter Fakten sofort. Erstellt wird im
+Lauf „Stand der Dinge“ (gleicher Zeitplan, gleiches Wissensmodell, nach den
+Zusammenfassungen) bei geänderten Fakten oder Modellwechsel, sofort über „Jetzt auswerten“.
+Das Band steht oben im Fakten-Reiter und ersetzt im Überblick den Block „Wichtige Fakten“.

@@ -20,6 +20,7 @@ from app.services import background_schedule, wiki_quotes
 from app.services.case_file_rules import member_ids
 from app.services.settings import SettingsService
 from app.services.wiki import WikiService
+from app.services.wiki_extraction import WIKI_EXTRACTION_PROMPT_VERSION as PROMPT_VERSION
 
 # Rauschen: Einzelwörter („möglich“), kurze Seitenköpfe („SEITE DREI (C)“) und
 # unsichere Entnahmen fallen heraus. Kurze Beträge oder Daten („3x 48,- €“) bleiben.
@@ -41,7 +42,7 @@ REFERENCE = re.compile(
 )
 
 FACTS = """
-    SELECT c.id, c.text, c.subject, c.confidence, c.source_document_id AS document_id,
+    SELECT c.id, c.text, c.subject, c.label, c.object_text AS value, c.confidence, c.source_document_id AS document_id,
            e.page_from, e.quote_hash, e.start_offset,
            coalesce(nullif(d.display_name, ''), d.original_filename) AS title, d.document_date
     FROM wiki_claims c
@@ -60,7 +61,7 @@ KEY = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 RETRACT_REASON = "Im Dossier als falsch gemeldet"
 # Ausgewertet heißt: Das lokale Modell hat den aktuellen Text durchgesehen (Lauf
 # „Fakten entnehmen“). Eine Quellseite allein genügt nicht – sie entsteht auch ohne KI.
-COVERAGE = """
+COVERAGE = f"""
     SELECT count(*) FILTER (WHERE current AND q.status = 'ok') AS evaluated,
            count(*) FILTER (WHERE current AND q.status = 'failed') AS failed,
            count(*) FILTER (WHERE NOT has_text) AS no_text,
@@ -69,7 +70,7 @@ COVERAGE = """
                 FILTER (WHERE current AND q.status = 'failed'))[1] AS last_error
     FROM documents d
     LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
-    CROSS JOIN LATERAL (SELECT q.document_id IS NOT NULL AND q.text_hash IS NOT DISTINCT FROM d.text_hash AS current,
+    CROSS JOIN LATERAL (SELECT q.document_id IS NOT NULL AND {wiki_quotes.CURRENT} AS current,
                                EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id) AS has_text,
                                EXISTS (SELECT 1 FROM wiki_quote_requests r WHERE r.document_id = d.id) AS requested) state
     WHERE d.owner_id = :owner AND d.id = ANY(CAST(:ids AS uuid[]))
@@ -77,11 +78,11 @@ COVERAGE = """
 
 # Fortschritt nach „Jetzt auswerten“: Stand je Dokument mit Text. „running“ nur,
 # solange der Start frisch ist – ein abgestürzter Lauf soll nicht ewig „läuft“ zeigen.
-PROGRESS = """
+PROGRESS = f"""
     SELECT d.id, coalesce(nullif(d.display_name, ''), d.original_filename) AS title,
            CASE WHEN r.started_at > now() - interval '2 hours' THEN 'running'
                 WHEN r.document_id IS NOT NULL THEN 'waiting'
-                WHEN q.text_hash IS NOT DISTINCT FROM d.text_hash AND q.document_id IS NOT NULL THEN q.status
+                WHEN q.document_id IS NOT NULL AND {wiki_quotes.CURRENT} THEN q.status
                 ELSE 'open' END AS state,
            q.quote_count, q.last_error, q.attempted_at, r.requested_at, r.started_at
     FROM documents d
@@ -128,8 +129,21 @@ def kind_of(value):
     return "other"
 
 
-def is_noise(value, confidence, kind=None):
+# „0,00“ oder „0,00 €“ als Kernwert sagt nichts aus.
+ZERO = re.compile(r"^0+(?:[,.]0+)?\s*(?:€|EUR)?$", re.IGNORECASE)
+
+
+MONEY = re.compile(r"(?<![\d.,])\d{1,3}(?:\.\d{3})*,\d{2}(?!\d)")
+
+
+def is_noise(value, confidence, kind=None, core=None):
     if confidence is not None and confidence < MIN_CONFIDENCE:
+        return True
+    if core and ZERO.match(core.strip()):
+        return True
+    # Ohne Kernwert: ein Zitat, dessen Beträge alle null sind („Nettobetrag Fahrzeuge 0,00“).
+    amounts = MONEY.findall(value) if not core else []
+    if amounts and all(ZERO.match(amount) for amount in amounts):
         return True
     if len(value.split()) < MIN_WORDS:
         return True
@@ -147,31 +161,46 @@ def _sort_key(row):
             row["page_from"] or 0, row["start_offset"] or 0)
 
 
+def _clean(value):
+    return " ".join(str(value or "").split()) or None
+
+
 def collect(rows):
-    """Datenbankzeilen → Fakten: Rauschen weg, gleiche Zitate zusammengeführt."""
+    """Datenbankzeilen → Fakten: Rauschen weg, Gleiches zusammengeführt.
+
+    Gleich ist dasselbe Zitat oder – mit Bezeichnung aus der KI – dieselbe Bezeichnung
+    mit demselben Wert („Jahresbeitrag 419,10 €“ aus drei Stellen ist ein Fakt mit drei Belegen).
+    """
     facts = OrderedDict()
     for row in sorted(rows, key=_sort_key):
-        value = " ".join(str(row["text"] or "").split())
-        if not value or is_noise(value, row["confidence"]):
+        quote = _clean(row["text"])
+        label, value = _clean(row.get("label")), _clean(row.get("value"))
+        if not quote or is_noise(quote, row["confidence"], core=value):
             continue
         source = {"id": str(row["document_id"]), "title": row["title"] or "Ohne Titel",
                   "date": row["document_date"].isoformat() if row["document_date"] else None,
                   "page": row["page_from"]}
-        norm = normalized(value)
-        key = f"{row['document_id']}:{row['quote_hash'] or hashlib.sha256(norm.encode()).hexdigest()}"
-        fact = facts.get(norm)
+        key = f"{row['document_id']}:{row['quote_hash'] or hashlib.sha256(normalized(quote).encode()).hexdigest()}"
+        group = f"label:{normalized(label)}|{normalized(value)}" if label and value else f"quote:{normalized(quote)}"
+        fact = facts.get(group)
         if fact is None:
-            facts[norm] = fact = {
+            facts[group] = fact = {
                 "key": key,
-                "text": value,
-                "kind": kind_of(value),
-                "subject": " ".join(str(row["subject"] or "").split()) or None,
+                "text": quote,
+                "label": label,
+                "value": value,
+                # Die Art ergibt sich aus Bezeichnung und Wert, sonst aus dem Zitat.
+                "kind": kind_of(f"{label} {value}" if label and value else quote),
+                "subject": _clean(row["subject"]),
+                "quotes": [],
                 # Dasselbe Zitat in mehreren Dokumenten: Ausblenden und Melden wirken auf alle Belege.
                 "keys": [],
                 "claim_ids": [],
                 "sources": [],
                 "hidden": False,
             }
+        if quote not in fact["quotes"]:
+            fact["quotes"].append(quote)
         if key not in fact["keys"]:
             fact["keys"].append(key)
         fact["claim_ids"].append(str(row["id"]))
@@ -200,7 +229,8 @@ class CaseFileFactsService:
         return ids, facts
 
     def _coverage(self, ids):
-        row = self.db.execute(text(COVERAGE), {"owner": self.owner, "ids": ids}).mappings().one() if ids else {}
+        row = self.db.execute(text(COVERAGE), {"owner": self.owner, "ids": ids,
+                                               "prompt_version": PROMPT_VERSION}).mappings().one() if ids else {}
         evaluated, failed, no_text, requested = (int(row.get(name) or 0)
                                                  for name in ("evaluated", "failed", "no_text", "requested"))
         # requested: wartet nach „Jetzt auswerten“ vorn in der Schlange.
@@ -212,7 +242,8 @@ class CaseFileFactsService:
         """Stand der angeforderten Auswertung – nur, solange Dokumente angefordert sind."""
         if not ids or not coverage["requested"]:
             return None
-        rows = self.db.execute(text(PROGRESS), {"owner": self.owner, "ids": ids}).mappings().all()
+        rows = self.db.execute(text(PROGRESS), {"owner": self.owner, "ids": ids,
+                                                "prompt_version": PROMPT_VERSION}).mappings().all()
         rows = sorted(rows, key=lambda row: (
             STATE_ORDER[row["state"]],
             # Wartende in Reihenfolge der Schlange, erledigte die jüngsten zuerst.

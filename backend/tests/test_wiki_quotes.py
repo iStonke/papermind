@@ -71,6 +71,42 @@ class PartsTest(unittest.TestCase):
         self.assertEqual((result.ok, result.claims, result.error), (False, (), "Zeitüberschreitung des lokalen Modells"))
 
 
+class LabelValueTest(unittest.TestCase):
+    def parse(self, item, chunk_text):
+        part = chunk(0, chunk_text)
+        response = {"claims": [{"stable_key": "k", "chunk_id": "C1", "confidence": 0.9, **item}]}
+        return wiki_extraction.parse_wiki_extraction_response(json.dumps(response), document_id=uuid.uuid4(),
+                                                              chunks_by_id={"C1": part})
+
+    def test_label_and_verbatim_value_are_kept(self):
+        [claim] = self.parse({"quote": "Kiel 2120 vom - bis01.01.2021 - 31.12.2021", "label": "Versicherungszeitraum",
+                              "value": "01.01.2021 - 31.12.2021"}, "Kiel 2120 vom - bis01.01.2021 - 31.12.2021 Ende")
+        self.assertEqual((claim.label, claim.object_text, claim.predicate),
+                         ("Versicherungszeitraum", "01.01.2021 - 31.12.2021", "source_quote"))
+        self.assertEqual(claim.text, "Kiel 2120 vom - bis01.01.2021 - 31.12.2021")
+
+    def test_glued_ocr_words_still_match_and_invented_values_are_dropped(self):
+        quote = "Zahlbar bis01.02.2024 ohne Abzug"
+        [glued] = self.parse({"quote": quote, "label": "Fälligkeit", "value": "bis 01.02.2024"}, quote)
+        self.assertEqual(glued.object_text, "bis 01.02.2024")
+        [invented] = self.parse({"quote": quote, "label": "Fälligkeit", "value": "15.02.2024"}, quote)
+        self.assertIsNone(invented.object_text)
+
+    def test_long_labels_or_labels_with_digits_are_dropped(self):
+        quote = "Beitrag 2024: 419,10 EUR"
+        [long_label] = self.parse({"quote": quote, "label": "Der neue Beitrag für das Jahr", "value": "419,10 EUR"}, quote)
+        [digits] = self.parse({"quote": quote, "label": "Beitrag 2024", "value": "419,10 EUR"}, quote)
+        self.assertEqual((long_label.label, digits.label), (None, None))
+        self.assertEqual(digits.object_text, "419,10 EUR")
+
+    def test_prompt_asks_for_label_and_value(self):
+        document = SimpleNamespace(id=uuid.uuid4(), display_name="Brief", original_filename="b.pdf")
+        payload, _ = wiki_extraction.build_wiki_extraction_payload(document, [chunk(0, "Text")], model="m")
+        self.assertIn('"label"', payload["prompt"])
+        self.assertIn('"value"', payload["prompt"])
+        self.assertEqual(wiki_extraction.WIKI_EXTRACTION_PROMPT_VERSION, "source-claims-v4")
+
+
 @unittest.skipUnless(_schema_ready(), "Isolated PostgreSQL schema required")
 class QuoteLaneIntegrationTest(unittest.TestCase):
     QUOTE = "Die Kündigungsfrist beträgt drei Monate zum Quartalsende."
@@ -148,6 +184,20 @@ class QuoteLaneIntegrationTest(unittest.TestCase):
         self.assertEqual(self.next(), (self.owner, document_id))
         WikiService(self.db, self.owner).refresh_document(document_id)
         self.assertIsNone(self.status(document_id))
+
+    def test_an_older_prompt_version_evaluates_again(self):
+        document_id = self.document()
+        wiki_quotes.record(self.db, owner_id=self.owner, document_id=document_id, status="ok", text_hash="v1",
+                           model="test-modell")
+        self.db.commit()
+        self.assertIsNone(self.next())
+        self.assertEqual(wiki_quotes.request(self.db, self.owner, [document_id]), 0)
+        self.db.execute(text("UPDATE wiki_quote_extractions SET prompt_version='source-claims-v3' WHERE document_id=:id"),
+                        {"id": document_id})
+        self.db.commit()
+        self.assertEqual(self.next(), (self.owner, document_id))
+        self.assertEqual(wiki_quotes.request(self.db, self.owner, [document_id]), 1)
+        self.db.rollback()
 
     def test_after_three_failures_only_a_new_model_tries_again(self):
         document_id = self.document()
