@@ -312,6 +312,13 @@ def show_fact(file_id: UUID, key: str, files: Files = Depends()):
     return CaseFileFactsService(files.db, files.owner).show(files.rules(file_id), key)
 
 
+@router.post("/{file_id}/facts/evaluate")
+def evaluate_facts(file_id: UUID, files: Files = Depends()):
+    """Noch nicht ausgewertete Dokumente dieses Dossiers jetzt auswerten lassen."""
+    from app.services.case_file_facts import CaseFileFactsService
+    return CaseFileFactsService(files.db, files.owner).evaluate(files.rules(file_id))
+
+
 @router.post("/{file_id}/facts/retract")
 def retract_fact(file_id: UUID, body: FactInput, files: Files = Depends()):
     """Fakt als falsch melden: Er wird in der Wissensbasis zurückgezogen."""

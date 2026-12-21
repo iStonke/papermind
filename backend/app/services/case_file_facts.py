@@ -10,6 +10,7 @@ ohnehin an jedem Dokument und bleiben draußen.
 import hashlib
 import re
 from collections import OrderedDict
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -63,14 +64,57 @@ COVERAGE = """
     SELECT count(*) FILTER (WHERE current AND q.status = 'ok') AS evaluated,
            count(*) FILTER (WHERE current AND q.status = 'failed') AS failed,
            count(*) FILTER (WHERE NOT has_text) AS no_text,
+           count(*) FILTER (WHERE has_text AND requested AND NOT (current AND q.status = 'ok')) AS requested,
            (array_agg(q.last_error ORDER BY q.attempted_at DESC)
                 FILTER (WHERE current AND q.status = 'failed'))[1] AS last_error
     FROM documents d
     LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
     CROSS JOIN LATERAL (SELECT q.document_id IS NOT NULL AND q.text_hash IS NOT DISTINCT FROM d.text_hash AS current,
-                               EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id) AS has_text) state
+                               EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id) AS has_text,
+                               EXISTS (SELECT 1 FROM wiki_quote_requests r WHERE r.document_id = d.id) AS requested) state
     WHERE d.owner_id = :owner AND d.id = ANY(CAST(:ids AS uuid[]))
 """
+
+# Fortschritt nach „Jetzt auswerten“: Stand je Dokument mit Text. „running“ nur,
+# solange der Start frisch ist – ein abgestürzter Lauf soll nicht ewig „läuft“ zeigen.
+PROGRESS = """
+    SELECT d.id, coalesce(nullif(d.display_name, ''), d.original_filename) AS title,
+           CASE WHEN r.started_at > now() - interval '2 hours' THEN 'running'
+                WHEN r.document_id IS NOT NULL THEN 'waiting'
+                WHEN q.text_hash IS NOT DISTINCT FROM d.text_hash AND q.document_id IS NOT NULL THEN q.status
+                ELSE 'open' END AS state,
+           q.quote_count, q.last_error, q.attempted_at, r.requested_at, r.started_at
+    FROM documents d
+    LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
+    LEFT JOIN wiki_quote_requests r ON r.document_id = d.id
+    WHERE d.owner_id = :owner AND d.id = ANY(CAST(:ids AS uuid[]))
+      AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id)
+"""
+# Dauer je Dokument: Mittel der letzten erfolgreichen Entnahmen (lokales Modell auf dem Pi).
+AVERAGE_SECONDS = """
+    SELECT avg(duration_seconds) FROM (
+        SELECT duration_seconds FROM wiki_quote_extractions
+        WHERE owner_id = :owner AND status = 'ok' AND duration_seconds IS NOT NULL
+        ORDER BY attempted_at DESC LIMIT 10) recent
+"""
+# Woran ein angefordertes Dokument wartet, wenn gerade keins aus dem Dossier läuft.
+# Angeforderte starten sofort (auch neben Dokumentarbeit); nur Sicherung, „Stand der
+# Dinge“ (dasselbe Modell) und ein schon laufendes Dokument gehen vor.
+WAITING_FOR = """
+    SELECT CASE
+        WHEN EXISTS (SELECT 1 FROM backup_runs WHERE status = 'running'
+                     AND started_at > now() - interval '6 hours') THEN 'maintenance'
+        WHEN EXISTS (SELECT 1 FROM background_lanes WHERE key = 'case_summary' AND state = 'running') THEN 'summary'
+        WHEN EXISTS (SELECT 1 FROM background_lanes WHERE key = 'wiki_quotes' AND state = 'running') THEN 'other'
+    END
+"""
+# So lange darf die Übernahme einer Anforderung dauern, bevor wir von einer Störung ausgehen.
+STALLED_AFTER_SECONDS = 90
+STATE_ORDER = {"running": 0, "waiting": 1, "failed": 2, "ok": 2, "open": 3}
+
+
+def _iso(value):
+    return value.isoformat() if value else None
 
 
 def kind_of(value):
@@ -157,9 +201,58 @@ class CaseFileFactsService:
 
     def _coverage(self, ids):
         row = self.db.execute(text(COVERAGE), {"owner": self.owner, "ids": ids}).mappings().one() if ids else {}
-        evaluated, failed, no_text = (int(row.get(name) or 0) for name in ("evaluated", "failed", "no_text"))
+        evaluated, failed, no_text, requested = (int(row.get(name) or 0)
+                                                 for name in ("evaluated", "failed", "no_text", "requested"))
+        # requested: wartet nach „Jetzt auswerten“ vorn in der Schlange.
         return {"documents": len(ids), "evaluated": evaluated, "failed": failed, "no_text": no_text,
-                "pending": max(len(ids) - evaluated - no_text, 0), "last_error": row.get("last_error")}
+                "pending": max(len(ids) - evaluated - no_text, 0), "requested": requested,
+                "last_error": row.get("last_error")}
+
+    def _progress(self, ids, coverage):
+        """Stand der angeforderten Auswertung – nur, solange Dokumente angefordert sind."""
+        if not ids or not coverage["requested"]:
+            return None
+        rows = self.db.execute(text(PROGRESS), {"owner": self.owner, "ids": ids}).mappings().all()
+        rows = sorted(rows, key=lambda row: (
+            STATE_ORDER[row["state"]],
+            # Wartende in Reihenfolge der Schlange, erledigte die jüngsten zuerst.
+            (row["requested_at"].timestamp() if row["state"] == "waiting" else
+             -(row["attempted_at"].timestamp()) if row["attempted_at"] else 0),
+            row["title"] or ""))
+        items = [{"id": str(row["id"]), "title": row["title"], "state": row["state"],
+                  "quotes": row["quote_count"] if row["state"] == "ok" else None,
+                  "error": row["last_error"] if row["state"] == "failed" else None,
+                  "started_at": _iso(row["started_at"]) if row["state"] == "running" else None}
+                 for row in rows]
+        running = [row for row in rows if row["state"] == "running"]
+        waiting = sum(row["state"] == "waiting" for row in rows)
+        remaining = len(running) + waiting
+        average = self._scalar(AVERAGE_SECONDS)
+        eta = None
+        if average and remaining:
+            # Das laufende Dokument ist schon zum Teil durch.
+            now = datetime.now(timezone.utc)
+            eta = float(average) * waiting + sum(max(float(average) - (now - row["started_at"]).total_seconds(), 0.0)
+                                          for row in running)
+        return {
+            "total": len(items),
+            "done": sum(item["state"] in ("ok", "failed") for item in items),
+            "remaining": remaining,
+            "average_seconds": int(average) if average else None,
+            "eta_seconds": None if eta is None else int(eta),
+            "waiting_for": None if running else self._waiting_for(rows),
+            "items": items,
+        }
+
+    def _waiting_for(self, rows):
+        """starting · maintenance · summary · other · stalled (Worker übernimmt nicht)."""
+        reason = self._scalar(WAITING_FOR)
+        if reason:
+            return reason
+        requested = [row["requested_at"] for row in rows if row["state"] == "waiting" and row["requested_at"]]
+        if requested and (datetime.now(timezone.utc) - min(requested)).total_seconds() > STALLED_AFTER_SECONDS:
+            return "stalled"
+        return "starting"
 
     def _extraction(self):
         """Ob und wann der Lauf „Fakten entnehmen“ arbeitet – für die Leertexte des Reiters."""
@@ -177,7 +270,20 @@ class CaseFileFactsService:
 
     def read(self, file_row):
         ids, facts = self._facts(file_row)
-        return {"facts": facts, "coverage": self._coverage(ids), "extraction": self._extraction()}
+        coverage = self._coverage(ids)
+        return {"facts": facts, "coverage": coverage, "progress": self._progress(ids, coverage),
+                "extraction": self._extraction()}
+
+    def evaluate(self, file_row):
+        """„Jetzt auswerten“: die noch offenen Dokumente des Dossiers vorn in den Lauf
+        „Fakten entnehmen“ stellen – unabhängig vom Zeitplan, auch gescheiterte erneut."""
+        reason = wiki_quotes.unavailable(SettingsService(self.db, self.owner).get_settings())
+        if reason:
+            raise HTTPException(400, reason)
+        ids = [str(doc) for doc in member_ids(self.db, self.owner, file_row)]
+        queued = wiki_quotes.request(self.db, self.owner, ids)
+        self.db.commit()
+        return {**self.read(file_row), "queued": queued}
 
     def _fact(self, file_row, key):
         """Fakt dieses Dossiers zu einem Belegschlüssel – fremde Schlüssel gibt es nicht."""

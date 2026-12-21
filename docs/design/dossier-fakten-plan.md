@@ -1,6 +1,6 @@
 # Bereich „Fakten“ im Dossier – Plan
 
-Stand: 19.12.2026 · Status: **Etappe 1 umgesetzt (d7e7f64), Etappe 2 umgesetzt (37848fc), Nachtrag „Fakten entnehmen“ (Abschnitt 9)**
+Stand: 21.12.2026 · Status: **Etappe 1 umgesetzt (d7e7f64), Etappe 2 umgesetzt (37848fc), Nachtrag „Fakten entnehmen“ (1cbcff0, Abschnitt 9), Etappe 3 umgesetzt (Abschnitt 10)**
 
 Ziel: Im Dossier sehe ich die **wichtigsten Fakten aller seiner Dokumente auf
 einen Blick**: Beträge, Termine, Nummern, Vertragsinhalte. Jeder Fakt trägt
@@ -204,12 +204,9 @@ Migration 134 `case_file_hidden_facts`:
 
 ### Etappe 3 – Überblick und Lücken schließen
 - Block „Wichtige Fakten“ im Überblick.
-- „Jetzt auswerten“: stößt den Wissensaufbau gezielt für die noch nicht
-  ausgewerteten Dokumente des Dossiers an.
-  - Vorher klären: Erzwingt `POST /api/wiki/documents/{id}/refresh` die
-    KI-Entnahme, oder kompiliert er nur neu?
-  - Die Auswertung läuft im Hintergrund unter „Wissensaufbau“, nachts oder
-    sofort, je nach Einstellung.
+- „Jetzt auswerten“: stellt die noch nicht ausgewerteten Dokumente des Dossiers
+  vorn in den Lauf „Fakten entnehmen“ (seit Abschnitt 9 nicht mehr der
+  Wissensaufbau). Umsetzung siehe Abschnitt 10.
 
 ## 7. Risiken und Gegenmaßnahmen
 
@@ -261,3 +258,44 @@ Umsetzung:
 - **Ehrlicher Reiter:** Abdeckung zählt nur Dokumente, die das Modell wirklich
   durchgesehen hat; Leertexte unterscheiden „KI aus“, „noch nicht ausgewertet
   (nachts 01:00–06:00 Uhr)“, „gescheitert (Grund)“ und „nichts gefunden“.
+
+## 10. Etappe 3: Überblick und „Jetzt auswerten“ (21.12.2026)
+
+- **Block „Wichtige Fakten“** im Überblick unter „Stand der Dinge“: höchstens fünf
+  Fakten in Backend-Reihenfolge (neueste Dokumente zuerst). Beträge und Termine
+  zuerst, Nummern füllen auf; „Weitere Fakten“ (oft Floskeln) bleiben dem Reiter
+  vorbehalten. Ohne passende Fakten fehlt der Block. Klick öffnet die Vorschau auf
+  der Belegseite, ←/→ blättern durch die Fakten des Blocks; „Alle Fakten“ wechselt
+  zum Reiter.
+- **„Jetzt auswerten“** (`POST /api/case-files/{id}/facts/evaluate`): legt für die
+  offenen Dokumente des Dossiers Anforderungen in `wiki_quote_requests`
+  (Migration 136, RLS) an. Ausgenommen sind Dokumente ohne Text und solche, deren
+  aktueller Text schon ausgewertet ist; nach ausgeschöpften Versuchen kommen sie
+  erneut dran. Ist die lokale KI aus, antwortet der Endpunkt mit 400 und dem Grund.
+- **Worker – sofortiger Start:** Die Lane-Prüfung (alle 5 s) meldet, ob
+  Anforderungen warten; „Fakten entnehmen“ startet dann innerhalb weniger
+  Sekunden. Angeforderte Dokumente laufen außerhalb des Zeitplans und **neben**
+  Dokumentarbeit und Wissensaufbau (der kein Sprachmodell mehr nutzt); dabei nimmt
+  der Lauf nur angeforderte Dokumente. Vorrang behalten nur Sicherung/Wartung,
+  „Stand der Dinge“ (dasselbe Modell) und ein schon laufendes Dokument. Weiterhin
+  ein Dokument zur Zeit. Der Versuch löscht die Anforderung, auch wenn er scheitert.
+- **Leerzustand wie die anderen Reiter:** Startseite mit Frage und Karten
+  (`factsStart`): leeres Dossier → „Dokument zuordnen“ / „Automatisch füllen“;
+  KI aus → „Lokale KI einrichten“ bzw. „Wissen einschalten“; noch nicht
+  ausgewertet oder nichts gefunden → „Jetzt auswerten“ / „Zeitplan ansehen“.
+- **Fortschritt:** Solange Dokumente angefordert sind, liefert `GET …/facts` ein
+  Feld `progress`: erledigt/gesamt, Stand je Dokument (läuft seit … / wartet /
+  n Fakten / gescheitert), Restzeit aus dem Mittel der letzten zehn Entnahmen
+  (`wiki_quote_extractions.duration_seconds`, das laufende Dokument anteilig) und,
+  wenn gerade nichts aus dem Dossier läuft, woran der Lauf wartet: startet gleich,
+  Datensicherung, „Stand der Dinge“, anderes Dokument – oder `stalled`, wenn der
+  Worker die Anforderung nach 90 s noch nicht übernommen hat (Warnhinweis).
+  `wiki_quote_requests.started_at` markiert das laufende Dokument (älter als
+  2 Std. gilt als abgebrochen). Angezeigt im Leerzustand und als Karte über den Fakten.
+- **Reiter vereinfacht:** Umschalter „Nach Art | Nach Dokument“ entfernt (nur noch
+  nach Art); während der Auswertung entfällt die Abdeckung rechts, die
+  Fortschrittskarte zeigt den Stand. Größere Abstände zwischen den Faktkarten.
+- **Reiter:** Knopf „Jetzt auswerten“ auch neben der Abdeckung,
+  solange offene, nicht angeforderte Dokumente da sind. Während Anforderungen
+  warten, zeigt die Abdeckung einen kleinen Spinner, und der Reiter lädt alle 20 s
+  still nach (nicht bei verborgenem Tab).

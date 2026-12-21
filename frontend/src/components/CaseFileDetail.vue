@@ -88,11 +88,14 @@
       <div :key="active" class="scroll">
         <section v-if="showStart" class="welcome">
           <h2>{{ startPage.title }}</h2>
-          <div class="starters" :style="{ '--columns': startPage.actions.length }">
+          <p v-if="startPage.text" class="welcome-text">{{ startPage.text }}</p>
+          <CaseFileFactsProgress v-if="startPage.progress" :progress="startPage.progress" class="welcome-progress" />
+          <div v-if="startPage.actions.length" class="starters" :style="{ '--columns': startPage.actions.length }">
             <button v-for="item in startPage.actions" :key="item.title" @click="item.run()">
               <span class="art"><v-icon :icon="item.icon" size="32" /></span>
               <strong>{{ item.title }}</strong>
               <small>{{ item.hint }}</small>
+              <v-progress-circular v-if="item.busy" indeterminate size="18" width="2" class="starter-busy" />
             </button>
           </div>
           <button v-if="active === 'overview'" class="connect" @click="pick('related')"><v-icon size="17">mdi-link-variant-plus</v-icon> Dossier verknüpfen</button>
@@ -100,6 +103,21 @@
         <div v-else-if="active === 'overview'" class="overview">
           <div class="main">
             <CaseFileStatus :file-id="fileId" :revision="revision" />
+            <!-- Wichtige Fakten: wenige belegte Beträge und Termine; ohne Fakten fehlt der Block ganz. -->
+            <template v-if="glance.length">
+              <div class="bar">
+                <h2>Wichtige Fakten</h2>
+                <v-btn variant="text" size="small" @click="selectTab('facts')">Alle Fakten</v-btn>
+              </div>
+              <button v-for="fact in glance" :key="fact.key" class="line glance"
+                :title="'Vorschau: ' + formatFilename(fact.sources[0].title)" @click="inspectGlance(fact)">
+                <v-icon size="18">{{ factKind(fact.kind).icon }}</v-icon>
+                <span class="glance-body">
+                  <span class="glance-text">{{ fact.text }}</span>
+                  <small>{{ formatFilename(fact.sources[0].title) }}<template v-if="fact.sources[0].page"> · S. {{ fact.sources[0].page }}</template></small>
+                </span>
+              </button>
+            </template>
             <template v-if="gallery.length">
               <div class="bar">
                 <h2>{{ gallery.length === 1 ? 'Dokument' : 'Neueste Dokumente' }}</h2>
@@ -180,8 +198,9 @@
           </div>
         </template>
         <CaseFileFacts v-else-if="active === 'facts'" :file-id="fileId" :data="facts" :loading="factsLoading"
-          :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy" @open="inspectFact" @reload="loadFacts"
-          @hide="hideFact" @show="showFact" @retract="retractFact" @to-note="factsToNote" />
+          :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy" :evaluating="factsEvaluating"
+          @open="inspectFact" @reload="loadFacts" @hide="hideFact" @show="showFact" @retract="retractFact"
+          @to-note="factsToNote" @evaluate="evaluateFacts" />
         <template v-else>
           <div v-if="active === 'people'" class="directory">
             <article v-for="person in people" :key="person.id" class="profile">
@@ -405,12 +424,14 @@ import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
-import { factDocuments, factsNoteBody } from '../utils/caseFileFacts.js';
+import { factDocuments, factKind, factsNoteBody, factsStart, glanceFacts, sourceRow } from '../utils/caseFileFacts.js';
 import { useNotifications } from '../stores/notifications.js';
+import { useUiStore } from '../stores/ui.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFileStatus from './CaseFileStatus.vue';
 import CaseFileFacts from './CaseFileFacts.vue';
+import CaseFileFactsProgress from './CaseFileFactsProgress.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
 import BaseDialog from './BaseDialog.vue';
 import DocumentPreviewOverlay from './DocumentPreviewOverlay.vue';
@@ -597,7 +618,20 @@ const startPage = computed(() => {
     return { title: 'Noch erfüllt kein Dokument die Regeln', actions: [
       { ...automationAction, title: 'Regeln anpassen', hint: 'Bedingungen prüfen oder erweitern' }, documentAction] };
   }
+  if (active.value === 'facts') return factsStartPage.value;
   return startPages[active.value];
+});
+const uiStore = useUiStore();
+// Leerer Fakten-Reiter: dieselbe Startseite wie die anderen Reiter; Karten je nach Stand der Auswertung.
+const factsStartPage = computed(() => {
+  const page = factsStart(facts.value);
+  const run = {
+    documents: () => pick('document'),
+    automation: automationAction.run,
+    evaluate: evaluateFacts,
+  };
+  return { ...page, actions: page.actions.map(item => ({ ...item, busy: item.key === 'evaluate' && factsEvaluating.value,
+    run: run[item.key] || (() => uiStore.openSettings(item.category)) })) };
 });
 // In schmaler Ansicht scrollt die Tab-Liste; der aktive Tab bleibt sichtbar.
 const tabNav = ref(null);
@@ -605,9 +639,8 @@ watch(() => file.value && active.value, async () => {
   await nextTick();
   tabNav.value?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }, { immediate: true });
-// Der Fakten-Reiter zeigt seine Leerzustände selbst (Wissensbasis aus, noch nicht ausgewertet …).
 const showStart = computed(() => {
-  if (active.value === 'facts') return false;
+  if (active.value === 'facts') return !!facts.value && !factsFailure.value && !facts.value.facts.length;
   return active.value === 'overview' ? empty.value : !current.value.count;
 });
 function selectTab(tab) {
@@ -632,7 +665,7 @@ async function load() {
   }
 }
 watch(() => props.revision, load, { immediate: true });
-onBeforeUnmount(() => { request?.abort(); searchController?.abort(); factsRequest?.abort(); });
+onBeforeUnmount(() => { request?.abort(); searchController?.abort(); factsRequest?.abort(); clearTimeout(factsPoll); });
 
 // ── Fakten ──────────────────────────────────────────────────────────────────
 // Belegte Zitate aus der Wissensbasis; geladen mit dem Dossier, damit der Reiter
@@ -703,6 +736,45 @@ async function factsToNote(selection, done) {
   } finally {
     factNoteBusy.value = false;
   }
+}
+/** „Jetzt auswerten“: offene Dokumente des Dossiers vorn in den Lauf „Fakten entnehmen“ stellen. */
+const factsEvaluating = ref(false);
+async function evaluateFacts() {
+  if (factsEvaluating.value) return;
+  factsEvaluating.value = true;
+  try {
+    const data = await apiPost(base + '/facts/evaluate');
+    facts.value = data;
+    const queued = data.queued || 0;
+    notify({ type: 'info', timeoutMs: 6000, message: queued
+      ? `${queued === 1 ? '1 Dokument wird' : queued + ' Dokumente werden'} ausgewertet, sobald der Hintergrund frei ist.`
+      : 'Die Dokumente sind bereits zur Auswertung angefordert.' });
+  } catch (e) {
+    notifyError(e, 'Die Auswertung konnte nicht angefordert werden.');
+  } finally {
+    factsEvaluating.value = false;
+  }
+}
+// Solange angeforderte Dokumente warten, die Fakten alle 20 s still nachladen.
+const FACTS_POLL_MS = 20000;
+let factsPoll;
+watch(() => facts.value?.coverage?.requested || 0, requested => {
+  clearTimeout(factsPoll);
+  if (requested > 0) factsPoll = setTimeout(pollFacts, FACTS_POLL_MS);
+});
+function pollFacts() {
+  if (document.hidden || factsLoading.value) {
+    factsPoll = setTimeout(pollFacts, FACTS_POLL_MS);
+    return;
+  }
+  loadFacts().finally(() => {
+    clearTimeout(factsPoll);
+    if (facts.value?.coverage?.requested) factsPoll = setTimeout(pollFacts, FACTS_POLL_MS);
+  });
+}
+const glance = computed(() => glanceFacts(facts.value?.facts));
+function inspectGlance(fact) {
+  inspect(sourceRow(fact.sources[0]), glance.value.map(entry => sourceRow(entry.sources[0])));
 }
 const factRows = computed(() => factDocuments(facts.value?.facts || [])
   .map(row => row.document_id === factFocus.value?.document_id ? { ...row, page: factFocus.value.page } : row));
@@ -1112,6 +1184,14 @@ article.row:not(.point):last-of-type { border-bottom: 0; }
 b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere; }
 .body p { margin-top: 6px; font-size: .87rem; }
 .line small { max-width: 48%; overflow-wrap: anywhere; }
+.glance { align-items: flex-start; }
+.glance > .v-icon { margin-top: 2px; color: var(--muted); }
+.glance-body { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.glance-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+.glance small { max-width: none; color: var(--muted); font-size: .76rem; }
 .year-title { width: 100%; font-size: 1.05rem; font-weight: 620; padding: 12px 0; }
 .year-title::after { content: ''; height: 1px; flex: 1; background: var(--line); }
 .track { border-left: 2px solid var(--wash); margin: 0 0 12px 16px; padding: 4px 0 4px 26px; }
@@ -1226,6 +1306,10 @@ aside .bar { margin-bottom: 6px; }
 .starters strong { font-size: .96rem; font-weight: 620; }
 .starters button:is(:hover,:focus-visible) { border-color: var(--accent); }
 .connect { color: var(--ink); font-size: .85rem; margin-top: 16px; padding: 8px; }
+.welcome-text { max-width: 520px; margin: -10px auto 22px; color: var(--muted); font-size: .88rem; line-height: 1.6; }
+.starters button { position: relative; }
+.welcome-progress { margin-bottom: 22px; }
+.starter-busy { position: absolute; top: 12px; right: 12px; color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
   .art { transition: transform 180ms ease-out; }
   .starters button:is(:hover,:focus-visible) .art { transform: translateY(-4px); }

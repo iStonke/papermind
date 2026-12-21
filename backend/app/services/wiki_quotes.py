@@ -8,11 +8,14 @@ wiederholt. Jetzt:
 * ein Dokument pro Durchgang, Dossier-Dokumente zuerst, neueste zuerst;
 * Ergebnis je Dokument in ``wiki_quote_extractions`` (ok / gescheitert mit Grund);
 * Gescheiterte frühestens nach ``RETRY_AFTER`` erneut, höchstens ``MAX_ATTEMPTS``
-  Versuche je Text und Modell („Jetzt ausführen“ überspringt nur die Wartezeit).
+  Versuche je Text und Modell („Jetzt ausführen“ überspringt nur die Wartezeit);
+* „Jetzt auswerten“ im Dossier stellt dessen Dokumente in ``wiki_quote_requests``
+  nach vorn – außerhalb des Zeitplans und auch nach ausgeschöpften Versuchen.
 """
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -39,25 +42,46 @@ _OPEN = """
              AND (q.attempts < :max_attempts OR q.model IS DISTINCT FROM :model)
              AND (:force OR q.attempted_at < now() - CAST(:retry_after AS interval))))
 """
+# Ausdrücklich angefordert („Jetzt auswerten“): alles, was nicht schon zum aktuellen Text passt.
+_REQUESTED = """
+    r.document_id IS NOT NULL AND d.is_deleted = false AND d.embedding_status = 'done'
+    AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id)
+    AND NOT (q.status IS NOT DISTINCT FROM 'ok' AND q.text_hash IS NOT DISTINCT FROM d.text_hash)
+"""
 NEXT = f"""
     SELECT d.id, d.owner_id FROM documents d
     LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
-    WHERE {_OPEN} AND NOT (d.id = ANY(CAST(:skip AS uuid[])))
+    LEFT JOIN wiki_quote_requests r ON r.document_id = d.id
+    WHERE ((NOT :requested_only AND {_OPEN}) OR ({_REQUESTED}))
+      AND NOT (d.id = ANY(CAST(:skip AS uuid[])))
       AND (CAST(:owner AS uuid) IS NULL OR d.owner_id = CAST(:owner AS uuid))
-    ORDER BY EXISTS (SELECT 1 FROM case_file_links l WHERE l.document_id = d.id) DESC,
+    ORDER BY r.requested_at NULLS LAST,
+             EXISTS (SELECT 1 FROM case_file_links l WHERE l.document_id = d.id) DESC,
              d.created_at DESC, d.id
     LIMIT 1
 """
 PENDING = f"""
     SELECT count(*) FROM documents d
     LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
-    WHERE {_OPEN}
+    LEFT JOIN wiki_quote_requests r ON r.document_id = d.id
+    WHERE ({_OPEN}) OR ({_REQUESTED})
+"""
+# Anfordern: nur Dokumente mit Text, deren aktueller Text noch nicht ausgewertet ist.
+REQUEST = """
+    INSERT INTO wiki_quote_requests (document_id, owner_id)
+    SELECT d.id, d.owner_id FROM documents d
+    LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
+    WHERE d.owner_id = :owner AND d.id = ANY(CAST(:ids AS uuid[])) AND d.is_deleted = false
+      AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id)
+      AND NOT (q.status IS NOT DISTINCT FROM 'ok' AND q.text_hash IS NOT DISTINCT FROM d.text_hash)
+    ON CONFLICT (document_id) DO NOTHING
 """
 RECORD = """
     INSERT INTO wiki_quote_extractions
-        (document_id, owner_id, status, text_hash, model, quote_count, attempts, last_error, attempted_at)
+        (document_id, owner_id, status, text_hash, model, quote_count, attempts, last_error, attempted_at,
+         duration_seconds)
     VALUES (:document_id, :owner_id, CAST(:status AS varchar), :text_hash, :model, :quote_count,
-            CASE WHEN CAST(:status AS varchar) = 'failed' THEN 1 ELSE 0 END, :error, now())
+            CASE WHEN CAST(:status AS varchar) = 'failed' THEN 1 ELSE 0 END, :error, now(), :duration)
     ON CONFLICT (document_id) DO UPDATE SET
         attempts = CASE
             WHEN excluded.status = 'ok' THEN 0
@@ -65,7 +89,8 @@ RECORD = """
               OR wiki_quote_extractions.model IS DISTINCT FROM excluded.model THEN 1
             ELSE wiki_quote_extractions.attempts + 1 END,
         status = excluded.status, text_hash = excluded.text_hash, model = excluded.model,
-        quote_count = excluded.quote_count, last_error = excluded.last_error, attempted_at = now()
+        quote_count = excluded.quote_count, last_error = excluded.last_error, attempted_at = now(),
+        duration_seconds = excluded.duration_seconds
 """
 
 
@@ -87,15 +112,30 @@ def _params(model: str, *, force: bool = False) -> dict:
             "retry_after": f"{int(RETRY_AFTER.total_seconds())} seconds"}
 
 
-def next_document(db: Session, *, force: bool = False, skip=(), owner_id=None) -> tuple[uuid.UUID, uuid.UUID] | None:
+def next_document(db: Session, *, force: bool = False, skip=(), owner_id=None,
+                  requested_only: bool = False) -> tuple[uuid.UUID, uuid.UUID] | None:
     """(owner_id, document_id) des nächsten offenen Dokuments – systemweit (Worker-Sitzung),
-    mit ``owner_id`` nur für einen Besitzer."""
+    mit ``owner_id`` nur für einen Besitzer. ``requested_only``: nur angeforderte
+    Dokumente (außerhalb des Zeitplans)."""
     settings = SettingsService(db).get_settings()
     if unavailable(settings):
         return None
-    row = db.execute(text(NEXT), {**_params(settings.ollama.model, force=force),
+    row = db.execute(text(NEXT), {**_params(settings.ollama.model, force=force), "requested_only": requested_only,
                                   "skip": [str(item) for item in skip], "owner": owner_id}).first()
     return (row.owner_id, row.id) if row else None
+
+
+def has_requests(db: Session) -> bool:
+    """Gibt es angeforderte Dokumente? (Worker-Sitzung, systemweit)"""
+    return bool(db.execute(text("SELECT EXISTS (SELECT 1 FROM wiki_quote_requests)")).scalar())
+
+
+def request(db: Session, owner_id, document_ids) -> int:
+    """„Jetzt auswerten“: Dokumente nach vorn stellen. Ergebnis: Anzahl neu angeforderter."""
+    ids = [str(item) for item in document_ids]
+    if not ids:
+        return 0
+    return db.execute(text(REQUEST), {"owner": owner_id, "ids": ids}).rowcount or 0
 
 
 def pending_count(db: Session, settings=None) -> int:
@@ -115,10 +155,14 @@ def _snapshot(document: Document):
                            original_filename=document.original_filename), chunks
 
 
-def record(db: Session, *, owner_id, document_id, status, text_hash, model, quote_count=0, error=None) -> None:
+def record(db: Session, *, owner_id, document_id, status, text_hash, model, quote_count=0, error=None,
+           duration=None) -> None:
     db.execute(text(RECORD), {"document_id": document_id, "owner_id": owner_id, "status": status,
                               "text_hash": text_hash, "model": (model or "")[:160] or None,
-                              "quote_count": quote_count, "error": (error or None) and error[:500]})
+                              "quote_count": quote_count, "error": (error or None) and error[:500],
+                              "duration": None if duration is None else int(round(duration))})
+    # Eine Anforderung gilt mit dem Versuch als erledigt – auch wenn er scheitert.
+    db.execute(text("DELETE FROM wiki_quote_requests WHERE document_id = :document_id"), {"document_id": document_id})
 
 
 def extract(db: Session, owner_id: uuid.UUID, document_id: uuid.UUID) -> dict:
@@ -141,16 +185,20 @@ def extract(db: Session, owner_id: uuid.UUID, document_id: uuid.UUID) -> dict:
     model = settings.ollama.model
     service = WikiClaimExtractionService(base_url=settings.ollama.base_url, model=model,
                                          timeout_seconds=settings.ollama.timeout_seconds)
-    db.rollback()
+    # Für den Fakten-Reiter: An diesem angeforderten Dokument arbeitet das Modell gerade.
+    db.execute(text("UPDATE wiki_quote_requests SET started_at = now() WHERE document_id = :id"), {"id": document_id})
+    db.commit()
+    started = time.monotonic()
     result = service.extract(snapshot, chunks)
+    duration = time.monotonic() - started
     if not result.ok:
         record(db, owner_id=owner_id, document_id=document_id, status="failed", text_hash=text_hash,
-               model=model, error=result.error)
+               model=model, error=result.error, duration=duration)
         db.commit()
         return {"status": "failed", "quotes": 0, "error": result.error}
     if result.claims:
         WikiService(db, owner_id).refresh_document(document_id, commit=False, quotes=result)
     record(db, owner_id=owner_id, document_id=document_id, status="ok", text_hash=text_hash,
-           model=model, quote_count=len(result.claims))
+           model=model, quote_count=len(result.claims), duration=duration)
     db.commit()
     return {"status": "ok", "quotes": len(result.claims), "error": None}

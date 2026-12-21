@@ -10,25 +10,21 @@
 
     <template v-else-if="data">
       <div v-if="data.facts.length" class="cf-facts__head">
-        <div class="cf-facts__modes" role="group" aria-label="Gruppierung">
-          <button v-for="option in modes" :key="option.value" type="button" :aria-pressed="mode === option.value"
-            @click="setMode(option.value)">{{ option.title }}</button>
-        </div>
         <label class="cf-facts__search">
           <v-icon size="16">mdi-magnify</v-icon>
           <input v-model="query" type="search" placeholder="Fakten durchsuchen" aria-label="Fakten durchsuchen">
         </label>
-        <span class="cf-facts__coverage" :title="coverageHint">{{ coverage }}</span>
+        <!-- Während der Auswertung zeigt die Fortschrittskarte den Stand; die Abdeckung wäre doppelt. -->
+        <span v-if="!data.progress" class="cf-facts__coverage" :title="coverageHint">{{ coverage }}</span>
+        <v-btn v-if="openCount" variant="text" size="small" class="cf-facts__evaluate" :loading="evaluating"
+          :title="openCount === 1 ? 'Das offene Dokument jetzt auswerten' : `Die ${openCount} offenen Dokumente jetzt auswerten`"
+          @click="emit('evaluate')">Jetzt auswerten</v-btn>
       </div>
 
-      <div v-if="!data.facts.length" class="cf-facts__empty">
-        <v-icon size="28">mdi-format-quote-open</v-icon>
-        <p><b v-if="status.title">{{ status.title }}</b> {{ status.text }}</p>
-        <v-btn v-if="status.action" variant="text" size="small" prepend-icon="mdi-cog-outline"
-          @click="ui.openSettings(status.action.category)">{{ status.action.label }}</v-btn>
-      </div>
+      <CaseFileFactsProgress v-if="data.progress && data.facts.length" :progress="data.progress" :limit="4"
+        class="cf-facts__progress" />
 
-      <p v-else-if="!visibleFacts.length" class="cf-facts__none">
+      <p v-if="!visibleFacts.length" class="cf-facts__none">
         Alle Fakten dieses Dossiers sind ausgeblendet.
       </p>
       <p v-else-if="!groups.length" class="cf-facts__none">Keine Fakten passen zu „{{ query }}“.</p>
@@ -47,17 +43,16 @@
             <input type="checkbox" class="cf-facts__select" :checked="selected.has(fact.key)"
               :aria-label="'Für Notiz auswählen: ' + fact.text" @change="select(fact.key)">
             <p>
-              <span v-if="fact.subject && mode === 'kind' && group.key === 'other'" class="cf-facts__subject">{{ fact.subject }}</span>
+              <span v-if="fact.subject && group.key === 'other'" class="cf-facts__subject">{{ fact.subject }}</span>
               {{ fact.text }}
             </p>
             <div class="cf-facts__sources">
-              <button v-for="source in mode === 'kind' ? fact.sources : fact.sources.slice(0, 1)" :key="source.id" type="button"
+              <button v-for="source in fact.sources" :key="source.id" type="button"
                 class="cf-facts__source" :title="'Vorschau: ' + formatFilename(source.title) + pageText(source)"
                 @click="emit('open', sourceRow(source))">
                 <v-icon size="14">mdi-file-document-outline</v-icon>
-                <span v-if="mode === 'kind'" class="cf-facts__source-title">{{ formatFilename(source.title) }}</span>
+                <span class="cf-facts__source-title">{{ formatFilename(source.title) }}</span>
                 <span v-if="source.page" class="cf-facts__page">S. {{ source.page }}</span>
-                <span v-else-if="mode !== 'kind'" class="cf-facts__page">Öffnen</span>
               </button>
             </div>
             <v-menu location="bottom end" :offset="4">
@@ -116,11 +111,11 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
-import { useUiStore } from '../stores/ui.js';
 import {
-  coverageLabel, coverageNote, factsStatus, filterFacts, groupByDocument, groupByKind, sourceRow,
+  coverageLabel, coverageNote, evaluable, filterFacts, groupByKind, sourceRow,
 } from '../utils/caseFileFacts.js';
 import BaseDialog from './BaseDialog.vue';
+import CaseFileFactsProgress from './CaseFileFactsProgress.vue';
 
 const props = defineProps({
   fileId: { type: String, required: true },
@@ -130,22 +125,12 @@ const props = defineProps({
   /** Schlüssel des Fakts, an dem gerade gearbeitet wird (Ausblenden, Melden). */
   busy: { type: String, default: '' },
   noteBusy: { type: Boolean, default: false },
+  /** „Jetzt auswerten“ wird gerade angefordert. */
+  evaluating: { type: Boolean, default: false },
 });
 // to-note: (facts, done) – done() leert die Auswahl, sobald die Notiz angelegt ist.
-const emit = defineEmits(['open', 'reload', 'hide', 'show', 'retract', 'to-note']);
-const ui = useUiStore();
+const emit = defineEmits(['open', 'reload', 'hide', 'show', 'retract', 'to-note', 'evaluate']);
 const { formatFilename } = useDocumentTitles();
-
-const MODE_KEY = 'pm.caseFiles.factsMode';
-const modes = [{ value: 'kind', title: 'Nach Art' }, { value: 'document', title: 'Nach Dokument' }];
-const mode = ref(readMode());
-function readMode() {
-  try { return localStorage.getItem(MODE_KEY) === 'document' ? 'document' : 'kind'; } catch { return 'kind'; }
-}
-function setMode(value) {
-  mode.value = value;
-  try { localStorage.setItem(MODE_KEY, value); } catch { /* privater Modus */ }
-}
 
 const query = ref('');
 const collapsed = ref(new Set());
@@ -183,10 +168,10 @@ function toggle(key) {
 }
 
 const shown = computed(() => filterFacts(visibleFacts.value, query.value));
-const groups = computed(() => mode.value === 'document' ? groupByDocument(shown.value) : groupByKind(shown.value));
+const groups = computed(() => groupByKind(shown.value));
 const coverage = computed(() => coverageLabel(props.data?.coverage));
 const coverageHint = computed(() => coverageNote(props.data));
-const status = computed(() => factsStatus(props.data));
+const openCount = computed(() => evaluable(props.data));
 function pageText(source) {
   return source.page ? ', Seite ' + source.page : '';
 }
@@ -194,28 +179,20 @@ function pageText(source) {
 
 <style scoped>
 /* minmax(0, 1fr): lange Titel ohne Leerzeichen dürfen die Spalte nicht aufweiten. */
-.cf-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+.cf-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; min-width: 0; }
 .cf-facts__group, .cf-facts__group ul { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .cf-facts__head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
-.cf-facts__modes {
-  display: inline-flex; padding: 3px; border-radius: 10px; background: rgba(var(--v-theme-on-surface), .06);
-}
-.cf-facts__modes button {
-  padding: 4px 12px; border-radius: 8px; font-size: .8rem; font-weight: 560; color: var(--muted);
-  transition: background-color var(--pm-motion-fast, .15s) ease, color var(--pm-motion-fast, .15s) ease;
-}
-.cf-facts__modes button:hover { color: rgb(var(--v-theme-on-surface)); }
-.cf-facts__modes button[aria-pressed=true] {
-  background: rgba(var(--v-theme-on-surface), .12); color: rgb(var(--v-theme-on-surface)); box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
-}
 .cf-facts__search {
   flex: 1 1 200px; max-width: 320px; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
   border: 1px solid var(--line, rgba(var(--v-theme-on-surface), .12)); border-radius: 10px; color: var(--muted);
 }
 .cf-facts__search:focus-within { border-color: rgb(var(--v-theme-primary)); }
 .cf-facts__search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: .85rem; }
-.cf-facts__coverage { margin-left: auto; font-size: .76rem; color: var(--muted); cursor: help; }
-.cf-facts__group { display: grid; gap: 6px; }
+.cf-facts__coverage { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: .76rem; color: var(--muted); cursor: help; }
+.cf-facts__progress { width: 100%; margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; }
+.cf-facts__evaluate { margin-left: auto; }
+.cf-facts__coverage + .cf-facts__evaluate { margin-left: -8px; }
+.cf-facts__group { display: grid; gap: 12px; }
 .cf-facts__group-head {
   display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 4px; border-radius: 8px; text-align: left;
 }
@@ -227,7 +204,7 @@ function pageText(source) {
   margin-left: auto; min-width: 22px; padding: 0 7px; border-radius: 999px; font-size: .72rem; font-weight: 650; text-align: center;
   background: rgba(var(--v-theme-on-surface), .07); color: var(--muted);
 }
-.cf-facts__group ul { list-style: none; margin: 0; padding: 0 0 0 28px; display: grid; gap: 4px; }
+.cf-facts__group ul { list-style: none; margin: 0; padding: 0 0 0 28px; display: grid; gap: 12px; }
 .cf-facts__fact {
   position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 9px 40px 9px 12px;
   border-radius: 12px; border: 1px solid var(--line, rgba(var(--v-theme-on-surface), .1)); background: rgb(var(--v-theme-surface));
@@ -281,11 +258,6 @@ function pageText(source) {
 .cf-facts__source:is(:hover, :focus-visible) { background: var(--wash); }
 .cf-facts__source-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cf-facts__page { color: var(--muted); white-space: nowrap; }
-.cf-facts__empty {
-  display: grid; justify-items: center; gap: 10px; padding: 48px 20px; text-align: center; color: var(--muted);
-}
-.cf-facts__empty p { max-width: 440px; font-size: .9rem; line-height: 1.6; }
-.cf-facts__empty b { color: var(--ink); font-weight: 600; }
 .cf-facts__none, .cf-facts__error { font-size: .88rem; color: var(--muted); }
 .cf-facts__error { color: rgb(var(--v-theme-error)); }
 .cf-facts__link { text-decoration: underline; }

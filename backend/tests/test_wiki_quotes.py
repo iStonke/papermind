@@ -134,6 +134,8 @@ class QuoteLaneIntegrationTest(unittest.TestCase):
 
         result = self.run_extract(document_id, [answer(self.QUOTE)])
         self.assertEqual(result["status"], "ok")
+        self.assertIsNotNone(self.db.execute(text("SELECT duration_seconds FROM wiki_quote_extractions "
+                                                  "WHERE document_id=:id"), {"id": document_id}).scalar())
         self.assertEqual(tuple(self.status(document_id)), ("ok", 0, None, 1))
         quotes = self.db.execute(text("SELECT text FROM wiki_claims WHERE source_document_id=:id "
                                       "AND predicate='source_quote' AND status='active'"), {"id": document_id}).scalars().all()
@@ -161,6 +163,31 @@ class QuoteLaneIntegrationTest(unittest.TestCase):
         self.run_extract(document_id, httpx.ReadTimeout("slow"))
         # Modellwechsel zählt neu.
         self.assertEqual(self.status(document_id)[1], 1)
+
+    def test_requested_documents_go_first_even_after_exhausted_attempts(self):
+        exhausted, fresh, done = self.document(), self.document(), self.document()
+        wiki_quotes.record(self.db, owner_id=self.owner, document_id=exhausted, status="failed", text_hash="v1",
+                           model="test-modell", error="x")
+        self.db.execute(text("UPDATE wiki_quote_extractions SET attempts=3 WHERE document_id=:id"), {"id": exhausted})
+        wiki_quotes.record(self.db, owner_id=self.owner, document_id=done, status="ok", text_hash="v1",
+                           model="test-modell")
+        self.db.commit()
+        # Außerhalb des Zeitplans: ohne Anforderung nichts.
+        self.assertIsNone(self.next(requested_only=True))
+        self.assertEqual(self.next(), (self.owner, fresh))
+
+        # Schon ausgewertete Dokumente werden nicht angefordert.
+        self.assertEqual(wiki_quotes.request(self.db, self.owner, [exhausted, done]), 1)
+        self.db.commit()
+        self.assertTrue(wiki_quotes.has_requests(self.db))
+        self.assertEqual(self.next(requested_only=True), (self.owner, exhausted))
+        self.assertEqual(self.next(), (self.owner, exhausted), "angefordert vor allen anderen")
+
+        # Der Versuch erledigt die Anforderung – auch wenn er scheitert.
+        self.run_extract(exhausted, httpx.ReadTimeout("slow"))
+        self.assertIsNone(self.next(requested_only=True))
+        self.assertEqual(self.next(), (self.owner, fresh))
+        self.assertEqual(self.status(exhausted)[1], 4)
 
     def test_switched_off_extraction_does_nothing(self):
         self.document()

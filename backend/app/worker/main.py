@@ -97,6 +97,7 @@ CASE_SUMMARY_CHECK_INTERVAL_SECONDS = 300
 CASE_SUMMARY_RETRY_SECONDS = 6 * 3600
 # „Fakten entnehmen“: ohne offene Dokumente nur alle 5 Min. nachsehen.
 WIKI_QUOTES_CHECK_INTERVAL_SECONDS = 300
+WIKI_QUOTES_REQUEST_CHECK_SECONDS = 5
 WIKI_QUOTES_RETRY_SECONDS = 6 * 3600
 # Zustand der ereignisgetriebenen Läufe für den Reiter „Hintergrund“ abgleichen.
 LANE_SNAPSHOT_INTERVAL_SECONDS = 60
@@ -2066,10 +2067,12 @@ LANE_FUNCTIONS = {
 class _LaneCheck:
     """Ergebnis einer Prüfung: fällige geplante Läufe, Anforderungen, Einstellungen."""
 
-    def __init__(self, app_settings, due, requested):
+    def __init__(self, app_settings, due, requested, quote_requests=False):
         self.settings = app_settings
         self.due = due
         self.requested = requested
+        # „Jetzt auswerten“ aus einem Dossier: angeforderte Dokumente für „Fakten entnehmen“.
+        self.quote_requests = quote_requests
 
 
 def _check_lanes() -> "_LaneCheck | None":
@@ -2078,7 +2081,7 @@ def _check_lanes() -> "_LaneCheck | None":
     Fälligkeit zählt ab dem letzten Ende in der Datenbank – Neustarts holen nichts
     doppelt nach, und ein nie gelaufener Lauf startet beim ersten Durchgang.
     """
-    from app.services import background_lanes
+    from app.services import background_lanes, wiki_quotes
     from app.services import background_schedule as schedule
 
     try:
@@ -2088,6 +2091,12 @@ def _check_lanes() -> "_LaneCheck | None":
     except Exception as exc:  # noqa: BLE001 - ohne Tabelle (Migration fehlt) einfach später
         logger.warning("background lane check failed err=%s", exc)
         return None
+    try:
+        with SessionLocal() as db:
+            quote_requests = wiki_quotes.has_requests(db)
+    except Exception as exc:  # noqa: BLE001 - ohne Tabelle (Migration fehlt) keine Anforderungen
+        logger.warning("wiki quote request check failed err=%s", exc)
+        quote_requests = False
     local = schedule.local_now()
     window = schedule.window_of(app_settings)
     requested = {key for key, item in stored.items() if item["state"] == "requested"}
@@ -2098,7 +2107,7 @@ def _check_lanes() -> "_LaneCheck | None":
         last = item["last_finished_at"] if item else None
         if key in requested or schedule.is_due(mode, last, local=local, window=window, interval=interval):
             due.append(key)
-    return _LaneCheck(app_settings, due, requested)
+    return _LaneCheck(app_settings, due, requested, quote_requests)
 
 
 def _scheduled_next_due(key, app_settings):
@@ -2664,19 +2673,29 @@ def _dispatch_wiki_quotes(loop: "_MainLoopState") -> bool:
         loop.last_quotes_check_at = 0.0
         trigger = "manual"
     now = time.monotonic()
-    if now - loop.last_quotes_check_at < WIKI_QUOTES_CHECK_INTERVAL_SECONDS:
+    # Angeforderte Dokumente („Jetzt auswerten“) starten zügig, auch außerhalb des Zeitplans.
+    requests = bool(getattr(check, "quote_requests", False))
+    interval = WIKI_QUOTES_REQUEST_CHECK_SECONDS if requests else WIKI_QUOTES_CHECK_INTERVAL_SECONDS
+    if now - loop.last_quotes_check_at < interval:
         return False
-    if not _quotes_allowed(check, loop.quotes_forced):
+    allowed = _quotes_allowed(check, loop.quotes_forced)
+    if not allowed and not requests:
         return False
-    if loop.document_dispatch.busy or (loop.wiki_future is not None and not loop.wiki_future.done()) \
-            or (loop.summary_future is not None and not loop.summary_future.done()) \
+    # Sicherung/Wartung und „Stand der Dinge“ (dasselbe lokale Modell) gehen immer vor.
+    if (loop.summary_future is not None and not loop.summary_future.done()) \
             or any(not future.done() for future in loop.controlled_futures.values()):
+        return False
+    # Dokumentarbeit und Wissensaufbau (ohne Sprachmodell) bremsen nur den geplanten
+    # Rückstand – wer „Jetzt auswerten“ drückt, soll nicht warten.
+    busy = loop.document_dispatch.busy or (loop.wiki_future is not None and not loop.wiki_future.done())
+    if busy and not requests:
         return False
     loop.last_quotes_check_at = now
     loop.quotes_backoff = {key: until for key, until in loop.quotes_backoff.items() if until > now}
     try:
         with SessionLocal() as db:
-            due = wiki_quotes.next_document(db, force=loop.quotes_forced, skip=loop.quotes_backoff)
+            due = wiki_quotes.next_document(db, force=loop.quotes_forced, skip=loop.quotes_backoff,
+                                            requested_only=busy or not allowed)
     except Exception:  # noqa: BLE001
         logger.exception("wiki quotes check failed")
         return False

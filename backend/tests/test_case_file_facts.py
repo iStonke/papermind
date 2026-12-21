@@ -1,5 +1,6 @@
 import hashlib
 import unittest
+from unittest import mock
 import uuid
 from datetime import date
 from uuid import uuid4
@@ -145,7 +146,8 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
         outsider = self.document(a.owner, "fremd.pdf", date(2026, 5, 2))
         file_id = api.create(api.FileInput(title="Praxis"), a)["id"]
         self.assertEqual(api.read_facts(file_id, a)["coverage"], {"documents": 0, "evaluated": 0, "failed": 0,
-                                                                  "no_text": 0, "pending": 0, "last_error": None})
+                                                                  "no_text": 0, "pending": 0, "requested": 0,
+                                                                  "last_error": None})
         for doc in (member, unevaluated):
             api.link(file_id, api.LinkInput(kind="document", target_id=doc), a)
         self.evaluate(a.owner, member, [
@@ -165,7 +167,7 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
                          [{"id": str(member), "title": "rechnung.pdf", "date": "2026-04-30", "page": 2}])
         # Ohne Text gibt es nichts zu entnehmen; das zählt nicht als offen.
         self.assertEqual(result["coverage"], {"documents": 2, "evaluated": 1, "failed": 0, "no_text": 1,
-                                              "pending": 0, "last_error": None})
+                                              "pending": 0, "requested": 0, "last_error": None})
         self.assertEqual(set(result["extraction"]), {"available", "reason", "settings", "schedule", "window", "next_at"})
 
         # Eine gescheiterte Entnahme ist offen und nennt ihren Grund.
@@ -176,8 +178,46 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
                  doc=unevaluated, owner=a.owner)
         self.db.commit()
         self.assertEqual(api.read_facts(file_id, a)["coverage"], {
-            "documents": 2, "evaluated": 1, "failed": 1, "no_text": 0, "pending": 1,
+            "documents": 2, "evaluated": 1, "failed": 1, "no_text": 0, "pending": 1, "requested": 0,
             "last_error": "Zeitüberschreitung des lokalen Modells"})
+
+        # „Jetzt auswerten“ stellt nur das offene Dokument vorn an – ausgewertete bleiben, wie sie sind.
+        with mock.patch("app.services.wiki_quotes.unavailable", return_value="Die lokale KI ist ausgeschaltet."):
+            with self.assertRaises(api.HTTPException) as refused:
+                api.evaluate_facts(file_id, a)
+        self.assertEqual(refused.exception.status_code, 400)
+        with mock.patch("app.services.wiki_quotes.unavailable", return_value=None):
+            result = api.evaluate_facts(file_id, a)
+            self.assertEqual(result["queued"], 1)
+            self.assertEqual(result["coverage"]["requested"], 1)
+            self.assertEqual(api.evaluate_facts(file_id, a)["queued"], 0, "schon angefordert")
+        self.assertEqual(self.sql("SELECT document_id FROM wiki_quote_requests WHERE owner_id=:owner",
+                                  owner=a.owner).scalars().all(), [unevaluated])
+
+        # Fortschritt: angefordert wartet, ausgewertet zählt als erledigt; mit Start „läuft“.
+        progress = api.read_facts(file_id, a)["progress"]
+        self.assertEqual({key: progress[key] for key in ("total", "done", "remaining")},
+                         {"total": 2, "done": 1, "remaining": 1})
+        self.assertEqual([(item["title"], item["state"], item["quotes"]) for item in progress["items"]],
+                         [("brief.pdf", "waiting", None), ("rechnung.pdf", "ok", 6)])
+        self.assertEqual(progress["waiting_for"], "starting")
+        # Übernimmt der Worker die Anforderung nicht, sagt der Reiter das.
+        self.sql("UPDATE wiki_quote_requests SET requested_at=now() - interval '5 minutes' WHERE document_id=:doc",
+                 doc=unevaluated)
+        self.db.commit()
+        self.assertEqual(api.read_facts(file_id, a)["progress"]["waiting_for"], "stalled")
+        self.sql("UPDATE wiki_quote_extractions SET duration_seconds=120 WHERE document_id=:doc", doc=member)
+        self.sql("UPDATE wiki_quote_requests SET started_at=now() WHERE document_id=:doc", doc=unevaluated)
+        self.db.commit()
+        progress = api.read_facts(file_id, a)["progress"]
+        self.assertEqual(progress["items"][0]["state"], "running")
+        self.assertIsNotNone(progress["items"][0]["started_at"])
+        self.assertEqual((progress["average_seconds"], progress["waiting_for"]), (120, None))
+        self.assertTrue(115 <= progress["eta_seconds"] <= 120, "laufendes Dokument: Rest der Durchschnittsdauer")
+        # Ohne Anforderung kein Fortschritt.
+        self.sql("DELETE FROM wiki_quote_requests WHERE document_id=:doc", doc=unevaluated)
+        self.db.commit()
+        self.assertIsNone(api.read_facts(file_id, a)["progress"])
 
         # Gelöschte Dokumente liefern keine Fakten mehr; fremde Besitzer sehen das Dossier nicht.
         self.sql("UPDATE documents SET is_deleted=true WHERE id=:id", id=member)

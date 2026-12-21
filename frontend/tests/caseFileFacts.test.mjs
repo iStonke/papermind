@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  coverageLabel, factDocuments, filterFacts, groupByDocument, groupByKind, sourceRow,
+  coverageLabel, factDocuments, filterFacts, groupByKind, sourceRow,
 } from '../src/utils/caseFileFacts.js';
 
 const invoice = { id: 'doc-2', title: 'Rechnung April.pdf', date: '2026-04-30', page: 1 };
@@ -17,12 +17,6 @@ test('groups by kind in fixed order and drops empty groups', () => {
   assert.deepEqual(groups.map(group => [group.key, group.facts.map(fact => fact.key)]),
     [['amount', ['a']], ['date', ['c']], ['other', ['b']]]);
   assert.equal(groups[0].title, 'Beträge');
-});
-
-test('groups by the first source document in backend order', () => {
-  const groups = groupByDocument(facts);
-  assert.deepEqual(groups.map(group => [group.key, group.facts.map(fact => fact.key)]), [['doc-2', ['a', 'c']], ['doc-1', ['b']]]);
-  assert.equal(groups[0].subtitle, '30.04.2026');
 });
 
 test('search matches quote, keyword and document title, ignoring case and accents', () => {
@@ -54,28 +48,92 @@ test('note body holds one quote block per fact with document and page', async ()
   assert.equal(body.content[1].attrs.page, 2);
 });
 
-test('empty facts tab says why: model off, not yet evaluated, failed or nothing found', async () => {
-  const { factsStatus, coverageNote, coverageLabel: label } = await import('../src/utils/caseFileFacts.js');
+test('empty facts tab is a start page like the other tabs: question plus next steps', async () => {
+  const { factsStart, coverageNote, coverageLabel: label } = await import('../src/utils/caseFileFacts.js');
   const night = { available: true, schedule: 'night', window: '01:00–06:00 Uhr' };
-  const coverage = (values) => ({ documents: 19, evaluated: 0, failed: 0, no_text: 0, pending: 19, last_error: null, ...values });
+  const coverage = (values) => ({ documents: 19, evaluated: 0, failed: 0, no_text: 0, pending: 19, requested: 0, last_error: null, ...values });
+  const keys = page => page.actions.map(item => item.key);
 
-  const off = factsStatus({ coverage: coverage(), extraction: { available: false, reason: 'Die lokale KI ist ausgeschaltet.', settings: 'local_ai' } });
-  assert.equal(off.text, 'Die lokale KI ist ausgeschaltet.');
-  assert.deepEqual(off.action, { label: 'Einstellungen öffnen', category: 'local_ai' });
+  const blank = factsStart({ coverage: coverage({ documents: 0, pending: 0 }), extraction: { available: false } });
+  assert.equal(blank.title, 'Aus welchen Dokumenten kommen die Fakten?');
+  assert.deepEqual(keys(blank), ['documents', 'automation']);
 
-  const waiting = factsStatus({ coverage: coverage({ failed: 2, last_error: 'Zeitüberschreitung des lokalen Modells' }), extraction: night });
-  assert.equal(waiting.title, 'Noch nicht ausgewertet.');
-  assert.equal(waiting.text, 'Das lokale Sprachmodell sucht die wichtigsten Stellen aus 19 Dokumenten heraus – nachts (01:00–06:00 Uhr). '
-    + 'Bei 2 Dokumenten ist die Auswertung bisher gescheitert (Zeitüberschreitung des lokalen Modells); der Lauf versucht es erneut.');
-  assert.equal(waiting.action.category, 'background');
+  const off = factsStart({ coverage: coverage(), extraction: { available: false, reason: 'Die lokale KI ist ausgeschaltet.', settings: 'local_ai' } });
+  assert.deepEqual(off.actions.map(item => [item.key, item.category, item.title, item.hint]),
+    [['settings', 'local_ai', 'Lokale KI einrichten', 'Die lokale KI ist ausgeschaltet.']]);
 
-  const nothing = factsStatus({ coverage: coverage({ evaluated: 18, pending: 1 }), extraction: { ...night, schedule: 'immediate' } });
-  assert.equal(nothing.text, 'In 18 ausgewerteten Dokumenten hat das Modell keine wichtigen Fakten gefunden. '
-    + '1 weiteres Dokument folgt sobald der Hintergrund frei ist.');
-  assert.equal(factsStatus({ coverage: coverage({ evaluated: 1, pending: 0, documents: 1 }), extraction: night }).action, null);
-  assert.equal(factsStatus({ coverage: coverage({ pending: 0, no_text: 19 }), extraction: night }).text,
-    'Die Dokumente dieses Dossiers enthalten keinen erkannten Text.');
+  const waiting = factsStart({ coverage: coverage({ failed: 2, last_error: 'Zeitüberschreitung des lokalen Modells' }), extraction: night });
+  assert.equal(waiting.title, 'Noch nicht ausgewertet');
+  assert.equal(waiting.text, 'Bei 2 Dokumenten ist die Auswertung bisher gescheitert (Zeitüberschreitung des lokalen Modells); der Lauf versucht es erneut.');
+  assert.deepEqual(waiting.actions.map(item => [item.key, item.hint]),
+    [['evaluate', '19 Dokumente sofort durchsehen lassen'], ['settings', 'Nachts (01:00–06:00 Uhr)']]);
+
+  const nothing = factsStart({ coverage: coverage({ evaluated: 18, pending: 1 }), extraction: { ...night, schedule: 'immediate' } });
+  assert.equal(nothing.title, 'Keine wichtigen Fakten gefunden');
+  assert.equal(nothing.text, 'In 18 ausgewerteten Dokumenten hat das Modell nichts Wichtiges gefunden.');
+  assert.deepEqual(keys(nothing), ['evaluate', 'settings']);
+  assert.deepEqual(factsStart({ coverage: coverage({ evaluated: 1, pending: 0, documents: 1 }), extraction: night }).actions, []);
+  const noText = factsStart({ coverage: coverage({ pending: 0, no_text: 19 }), extraction: night });
+  assert.equal(noText.text, 'Die Dokumente dieses Dossiers enthalten keinen erkannten Text.');
 
   assert.equal(label({ documents: 5, evaluated: 4, no_text: 1 }), 'Aus allen 4 Dokumenten');
   assert.match(coverageNote({ coverage: coverage({ evaluated: 9, pending: 10 }), extraction: night }), /10 Dokumente warten noch – nachts/);
+});
+
+test('"Jetzt auswerten" offers only documents that are not yet requested', async () => {
+  const { factsStart, evaluable, coverageNote } = await import('../src/utils/caseFileFacts.js');
+  const night = { available: true, schedule: 'night', window: '01:00–06:00 Uhr' };
+  const coverage = (values) => ({ documents: 3, evaluated: 0, failed: 0, no_text: 0, pending: 3, requested: 0, last_error: null, ...values });
+
+  assert.equal(evaluable({ coverage: coverage(), extraction: night }), 3);
+  assert.equal(evaluable({ coverage: coverage(), extraction: { available: false } }), 0);
+
+  const requested = factsStart({ coverage: coverage({ requested: 3 }), extraction: night });
+  assert.equal(requested.title, 'Die Dokumente werden ausgewertet');
+  assert.deepEqual(requested.actions, []);
+  assert.match(requested.text, /^3 Dokumente sind zur Auswertung angefordert/);
+
+  const partly = factsStart({ coverage: coverage({ evaluated: 1, pending: 2, requested: 1 }), extraction: night });
+  assert.match(partly.text, /1 Dokument ist zur Auswertung angefordert/);
+  assert.deepEqual(partly.actions.map(item => [item.key, item.hint]),
+    [['evaluate', '1 Dokument sofort durchsehen lassen'], ['settings', 'Nachts (01:00–06:00 Uhr)']]);
+  assert.doesNotMatch(coverageNote({ coverage: coverage({ evaluated: 1, pending: 2, requested: 2 }), extraction: night }), /warten noch/);
+});
+
+test('overview shows at most five amounts and dates, topped up with numbers, in document order', async () => {
+  const { glanceFacts } = await import('../src/utils/caseFileFacts.js');
+  const fact = (key, kind, hidden = false) => ({ key, kind, hidden });
+  const facts = [fact('a', 'other'), fact('b', 'reference'), fact('c', 'amount'), fact('d', 'date', true),
+    fact('e', 'date'), fact('f', 'amount'), fact('g', 'reference')];
+  assert.deepEqual(glanceFacts(facts, 4).map(item => item.key), ['b', 'c', 'e', 'f']);
+  assert.deepEqual(glanceFacts(facts).map(item => item.key), ['b', 'c', 'e', 'f', 'g']);
+  assert.deepEqual(glanceFacts([fact('x', 'other')]), []);
+});
+
+test('evaluation progress: bar, remaining time, waiting reason and per-document state', async () => {
+  const { progressSummary, progressItemText, durationText, factsStart } = await import('../src/utils/caseFileFacts.js');
+  const items = [
+    { id: '1', title: 'a.pdf', state: 'running', started_at: '2026-12-21T10:00:00Z' },
+    { id: '2', title: 'b.pdf', state: 'waiting' },
+    { id: '3', title: 'c.pdf', state: 'ok', quotes: 3 },
+    { id: '4', title: 'd.pdf', state: 'failed', error: 'Zeitüberschreitung des lokalen Modells' },
+  ];
+  const progress = { total: 4, done: 2, remaining: 2, eta_seconds: 400, waiting_for: null, items };
+  assert.deepEqual(progressSummary(progress), { value: 50, label: '2 von 4 ausgewertet', eta: 'noch etwa 7 Min.', waiting: '', stalled: false });
+  const idle = progressSummary({ ...progress, items: items.slice(1), waiting_for: 'starting', eta_seconds: null });
+  assert.equal(idle.waiting, 'Startet in wenigen Sekunden …');
+  assert.equal(idle.eta, '');
+  const stalled = progressSummary({ ...progress, items: items.slice(1), waiting_for: 'stalled' });
+  assert.equal(stalled.stalled, true);
+  assert.match(stalled.waiting, /noch nicht übernommen/);
+
+  const now = Date.parse('2026-12-21T10:03:30Z');
+  assert.deepEqual(items.map(item => progressItemText(item, now)), ['läuft seit 3 Min.', 'wartet', '3 Fakten', 'gescheitert']);
+  assert.equal(progressItemText({ state: 'ok', quotes: 0 }), 'keine Fakten');
+  assert.equal(durationText(30), 'unter einer Minute');
+  assert.equal(durationText(4800), 'etwa 1 Std. 20 Min.');
+
+  const page = factsStart({ coverage: { documents: 4, evaluated: 1, failed: 1, no_text: 0, pending: 3, requested: 2 },
+    extraction: { available: true, schedule: 'night', window: '01:00–06:00 Uhr' }, progress });
+  assert.equal(page.progress, progress);
 });
