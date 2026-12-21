@@ -24,6 +24,24 @@ class ImportSourceUploadResponse(BaseModel):
     items: list[ImportSourceRead] = Field(default_factory=list)
 
 
+class ImportArchiveTitleRequest(BaseModel):
+    title: str = Field(default="", max_length=200)
+    subject: str = Field(default="", max_length=200)
+    document_date: date_cls | None = None
+
+
+class ImportArchiveTitleMatch(BaseModel):
+    id: uuid.UUID
+    title: str
+    document_date: date_cls | None
+
+
+class ImportArchiveTitleResponse(BaseModel):
+    title: str = ""
+    needs_year: bool = False
+    matches: list[ImportArchiveTitleMatch] = Field(default_factory=list)
+
+
 class ImportInboxItemRead(BaseModel):
     id: str
     source_file_id: str

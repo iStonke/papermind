@@ -489,6 +489,25 @@
               :text="proposalText(field)" :create="field === 'correspondent' && proposalNeedsCorrespondent"
               :disabled="isCommitting || Boolean(stagingStore.pendingCommit)" @accept="acceptMetadataProposal(field)" @dismiss="dismissMetadataProposal(field)" />
           </template>
+          <template #after-name>
+            <section v-if="archiveTitle" class="isd-archive-title" aria-label="Namensvorschlag aus dem Archiv"
+              @keydown.enter.stop>
+              <div class="isd-archive-title__header">
+                <span>Vorschlag aus dem Archiv</span>
+                <v-btn variant="tonal" color="primary" size="small"
+                  :disabled="archiveTitleAccepted || isCommitting || Boolean(stagingStore.pendingCommit) || correspondentDialogOpen"
+                  @click="acceptArchiveTitle">{{ archiveTitleAccepted ? 'Übernommen' : 'Übernehmen' }}</v-btn>
+              </div>
+              <strong class="isd-archive-title__name">{{ archiveTitle.title }}</strong>
+              <p v-if="archiveTitle.needs_year">Jahr im Dokumentnamen ergänzen.</p>
+              <ul aria-label="Passende Archivdokumente">
+                <li v-for="match in archiveTitle.matches" :key="match.id">
+                  {{ match.title }}
+                  <time v-if="match.document_date" :datetime="match.document_date">{{ isoToGermanDate(match.document_date) }}</time>
+                </li>
+              </ul>
+            </section>
+          </template>
           <template #correspondent-empty><v-list-item title="Kein Korrespondent gefunden" /></template>
           <template #correspondent-append>
             <div @keydown.enter.stop><button v-if="canCreateCorrespondent" type="button" class="isd-create-correspondent"
@@ -551,7 +570,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { authedUrl, authHeaders } from '../api/client.js';
 import BaseDialog from './BaseDialog.vue';
@@ -584,7 +603,7 @@ import { setImportAnalysisState, importProcessState } from '../utils/importProce
 import { createImportDiagnostics } from '../utils/importDiagnostics.js';
 import { useImportCommit } from '../composables/useImportCommit.js';
 import { useImportDraftPersistence } from '../composables/useImportDraftPersistence.js';
-import { suggestImportStageTitle, readImportStageAnalysis } from '../api/importStaging';
+import { suggestImportArchiveTitle, suggestImportStageTitle, readImportStageAnalysis } from '../api/importStaging';
 import { analysisPending, acceptAnalysisSnapshot, transientAnalysisError } from '../utils/importAnalysis.js';
 import { isIOS } from '../utils/platform';
 import { mapApiError, useNotifications } from '../stores/notifications';
@@ -859,6 +878,56 @@ function writeChosenMetadata(doc, field, value, origin) {
   form.revisions[field] = (form.revisions[field] || 0) + 1;
   form.aiFilled[field] = origin || false;
   delete form.proposals[field];
+}
+const archiveTitleRequest = computed(() => {
+  const doc = primaryDocument.value;
+  if (!props.modelValue || !doc?.pages.length) return '';
+  const revision = analysisRevision(doc, stagingStore.sourceMetaById);
+  const analysis = doc.meta.analysisRevision === revision ? doc.meta.titleSuggestionMeta : null;
+  const subject = meaningfulSuggestion(analysis?.subject).slice(0, 200);
+  const analyzedTitle = analysis && !doc.meta.titleSuggestionUsedFallback ? doc.meta.titleSuggestion : '';
+  const filename = stripPdfSuffix(doc.title);
+  const title = isGeneratedScanTitle(filename) || isDefaultScanTitle(filename) ? '' : meaningfulSuggestion(filename);
+  const manualTitle = docTitleTouched.value && !docTitleAiFilled.value;
+  const searchTitle = meaningfulSuggestion(manualTitle ? title : analyzedTitle || title).slice(0, 200);
+  if (!subject && !searchTitle) return '';
+  const documentDate = docDateTouched.value || docDate.value
+    ? parseDocumentDateInput(docDate.value).iso
+    : analysis?.date || null;
+  return JSON.stringify({ id: doc.id, revision, payload: { title: searchTitle, subject, document_date: documentDate } });
+});
+const archiveTitleResult = shallowRef(null);
+const archiveTitle = computed(() => archiveTitleResult.value?.request === archiveTitleRequest.value
+  ? archiveTitleResult.value.suggestion : null);
+const archiveTitleAccepted = computed(() => importForm.value.aiFilled.title === 'Archiv'
+  && primaryDocument.value?.title === archiveTitle.value?.title);
+watch(archiveTitleRequest, (request, _previous, onCleanup) => {
+  archiveTitleResult.value = null;
+  if (!request) return;
+  const controller = new AbortController();
+  const timer = window.setTimeout(async () => {
+    try {
+      const { payload } = JSON.parse(request);
+      const suggestion = await suggestImportArchiveTitle(payload, controller.signal);
+      if (!controller.signal.aborted && suggestion?.title && suggestion.matches?.length) {
+        archiveTitleResult.value = { request, suggestion };
+      }
+    } catch {
+      // The title field stays usable when the optional archive search is unavailable.
+    }
+  }, 300);
+  onCleanup(() => {
+    window.clearTimeout(timer);
+    controller.abort();
+  });
+}, { immediate: true });
+
+function acceptArchiveTitle() {
+  const doc = primaryDocument.value;
+  const proposal = archiveTitle.value;
+  if (!doc || !proposal || isCommitting.value || stagingStore.pendingCommit || correspondentDialogOpen.value) return;
+  writeChosenMetadata(doc, 'title', proposal.title, 'Archiv');
+  if (proposal.needs_year) void nextTick(() => document.querySelector('.isd-props [data-field="name"] input')?.focus());
 }
 function acceptMetadataProposal(field) {
   const doc = primaryDocument.value;
@@ -4374,6 +4443,25 @@ onBeforeUnmount(() => {
 }
 .isd-mail-origin .v-icon { flex: none; color: rgb(var(--v-theme-primary)); }
 .isd-mail-origin strong { font-weight: 600; color: rgb(var(--v-theme-on-surface)); }
+.isd-archive-title {
+  display: grid;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--pm-divider);
+  border-radius: 8px;
+  color: var(--pm-muted);
+  font-size: 11px;
+}
+.isd-archive-title__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
+.isd-archive-title__name { color: rgb(var(--v-theme-on-surface)); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.isd-archive-title p { margin: 0; }
+.isd-archive-title ul { margin: 1px 0 0; padding: 5px 0 0 13px; border-top: 1px solid var(--pm-divider); }
+.isd-archive-title li { overflow-wrap: anywhere; }
+.isd-archive-title time { display: inline-block; margin-inline-start: 4px; }
+@media (any-pointer: coarse) {
+  .isd-archive-title .v-btn { min-height: 44px; }
+}
 .mail-badge {
   display: inline-block;
   margin-left: 5px;

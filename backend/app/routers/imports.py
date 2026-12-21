@@ -27,6 +27,8 @@ from app.db.session import AppSessionLocal
 from app.models.user import User
 from app.schemas.common import ErrorResponse
 from app.schemas.import_staging import (
+    ImportArchiveTitleRequest,
+    ImportArchiveTitleResponse,
     ImportCommitRequest,
     ImportCommitResponse,
     ImportInboxAssignRequest,
@@ -42,6 +44,7 @@ from app.schemas.import_staging import (
     ImportSourceUploadResponse,
 )
 from app.schemas.import_staging import StageTitleSuggestRequest, StageTitleSuggestResponse
+from app.services.import_archive_titles import suggest_archive_title
 from app.services.import_inbox import ImportInboxService
 from app.services.import_staging import ImportStagingService
 
@@ -121,6 +124,15 @@ def _verify_inbox_api_key(
         service_name="Import inbox",
         rate_limit_bucket="import_inbox",
     )
+
+
+@router.post("/archive-title", response_model=ImportArchiveTitleResponse, summary="Suggest a name from related archive titles")
+def get_import_archive_title(
+    payload: ImportArchiveTitleRequest,
+    db: Session = Depends(get_db, scope="function"),
+    user: User = Depends(get_current_user),
+) -> ImportArchiveTitleResponse:
+    return suggest_archive_title(db, user.id, payload)
 
 
 @router.get("/stages/{stage_id}/analysis", summary="Read analysis progress without starting work")

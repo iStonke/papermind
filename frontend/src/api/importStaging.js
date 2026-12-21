@@ -2,6 +2,15 @@ import { apiFetch } from './client.js';
 
 const SUGGEST_TITLE_TIMEOUT_MS = 90_000;
 
+export function suggestImportArchiveTitle(payload, signal) {
+  return apiFetch('/api/import/archive-title', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    signal,
+    timeoutMs: 5000,
+  });
+}
+
 export function readImportStageAnalysis(stageId, { sourceFileIds, documentRevision, signal }) {
   const query = new URLSearchParams({ documentRevision });
   for (const sourceId of sourceFileIds) query.append('sourceFileIds', sourceId);

@@ -22,7 +22,7 @@ _MONTHS = set("januar januar jan februar feb maerz marz march mar april apr mai 
 _GENERIC = set("rechnung beitragsrechnung beitrag beleg vertrag bescheid nachweis dokument datei scan kopie quelle unterlagen invoice document receipt".split())
 
 
-def _title_parts(value: str) -> tuple[tuple[str, ...], frozenset[str]]:
+def title_parts(value: str) -> tuple[tuple[str, ...], frozenset[str]]:
     value = re.sub(r"\.[A-Za-z][A-Za-z0-9]{0,7}$", "", (value or "").strip()).casefold()
     for original, replacement in (("ä", "ae"), ("ö", "oe"), ("ü", "ue")):
         value = value.replace(original, replacement)
@@ -34,7 +34,7 @@ def _title_parts(value: str) -> tuple[tuple[str, ...], frozenset[str]]:
     return tokens, meaningful
 
 
-def _title_similarity(source, candidate) -> tuple[float, bool]:
+def title_similarity(source, candidate) -> tuple[float, bool]:
     source_tokens, source_terms = source
     tokens, terms = candidate
     if not source_terms or not terms:
@@ -48,7 +48,7 @@ def _title_similarity(source, candidate) -> tuple[float, bool]:
     return 0.0, False
 
 
-def _searchable_title():
+def searchable_title():
     title = func.lower(func.coalesce(func.nullif(func.trim(Document.display_name), ""), Document.original_filename))
     # Keep title candidate lookup portable between PostgreSQL and SQLite.
     for original, replacement in (("Ä", "ae"), ("ä", "ae"), ("Ö", "oe"), ("ö", "oe"), ("Ü", "ue"), ("ü", "ue"), ("ß", "ss")):
@@ -78,7 +78,7 @@ class RelatedDocumentService:
             document_tags, document_tags.c.tag_id == Tag.id,
         ).where(document_tags.c.document_id == document_id, Tag.owner_id == self.owner_id)).all()
         tag_ids = [tag.id for tag in source_tags]
-        source_title = _title_parts((source.display_name or "").strip() or source.original_filename)
+        source_title = title_parts((source.display_name or "").strip() or source.original_filename)
         if mode == RelatedDocumentMode.correspondent and source.correspondent_id is None:
             return RelatedDocumentListResponse()
         if mode == RelatedDocumentMode.tags and not tag_ids:
@@ -114,7 +114,7 @@ class RelatedDocumentService:
         else:
             # Stream candidate metadata instead of loading the whole library or
             # truncating before ranking; older series members remain discoverable.
-            title = _searchable_title()
+            title = searchable_title()
             title_matches = [title.contains(term, autoescape=True) for term in sorted(source_title[1], key=lambda term: (-len(term), term))[:8]]
             eligible = or_(same_correspondent, shared > 0, *title_matches)
         query = select(
@@ -137,7 +137,7 @@ class RelatedDocumentService:
                 rarity = float(row.shared_weight) / max(1, shared_count)
                 coverage_factor = 1 if shared_count >= 2 else min(1, max(0, (rarity - 1) / 1.5))
                 tag_score = min(16, 2 * float(row.shared_weight) + 4 * overlap * coverage_factor)
-                title_score, identical_title = _title_similarity(source_title, _title_parts((row.display_name or "").strip() or row.original_filename))
+                title_score, identical_title = title_similarity(source_title, title_parts((row.display_name or "").strip() or row.original_filename))
                 different_sender = bool(source.correspondent_id and row.correspondent_id and not row.same_correspondent)
                 series = identical_title and not different_sender and bool(row.same_correspondent or row.same_type or shared_count)
                 score = (4 * bool(row.same_correspondent) * factors['correspondent'] + bool(row.same_type) * factors['type']

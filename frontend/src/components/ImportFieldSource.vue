@@ -16,6 +16,10 @@
     title="Aus der E-Mail übernommen" aria-label="Aus der E-Mail übernommen">
     <v-icon start size="11" aria-hidden="true">mdi-email-outline</v-icon>Mail
   </v-chip>
+  <v-chip v-else-if="source === 'Archiv'" class="pm-metadata-ai-chip" size="x-small" variant="flat" rounded="pill" :ripple="false"
+    title="Aus dem Archivvorschlag übernommen" aria-label="Aus dem Archivvorschlag übernommen">
+    <v-icon start size="11" aria-hidden="true">mdi-archive-outline</v-icon>Archiv
+  </v-chip>
   <v-chip v-else-if="source" class="pm-metadata-ai-chip" size="x-small" variant="flat" rounded="pill" :ripple="false" title="Von der KI erkannt" aria-label="Von der KI erkannt">
     <v-icon start size="11" aria-hidden="true">mdi-creation</v-icon>KI
   </v-chip>

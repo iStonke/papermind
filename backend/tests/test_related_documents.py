@@ -6,6 +6,8 @@ from sqlalchemy import Boolean, Column, Date, DateTime, MetaData, Table, Text, U
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
+from app.schemas.import_staging import ImportArchiveTitleRequest
+from app.services.import_archive_titles import suggest_archive_title
 from app.services.related_documents import RelatedDocumentService
 from app.schemas.related_preferences import RelatedPreferences
 
@@ -38,12 +40,12 @@ class RelatedDocumentsTest(unittest.TestCase):
         self.db.execute(self.tags.insert().values(id=key, owner_id=owner or self.owner, name=name))
         return key
 
-    def document(self, title, tags=(), correspondent=None, kind='Rechnung', owner=None, deleted=False, day=1):
+    def document(self, title, tags=(), correspondent=None, kind='Rechnung', owner=None, deleted=False, day=1, year=2026):
         key = uuid.uuid4()
         self.db.execute(self.documents.insert().values(
             id=key, owner_id=owner or self.owner, original_filename=f'{title}.pdf', display_name=title,
             document_type=kind, correspondent_id=correspondent, is_deleted=deleted,
-            document_date=date(2026, 10, day), created_at=datetime(2026, 10, day)))
+            document_date=date(year, 10, day), created_at=datetime(year, 10, day)))
         for tag in tags:
             self.db.execute(self.links.insert().values(document_id=key, tag_id=tag))
         return key
@@ -197,6 +199,36 @@ class RelatedDocumentsTest(unittest.TestCase):
         self.assertEqual([item.id for item in before.items], [own])
         self.assertEqual([item.id for item in after.items], [own])
         self.assertEqual(before.total, after.total)
+
+    def test_import_suggests_recurring_archive_wording_with_new_document_year(self):
+        older = self.document('Hauptuntersuchung 2022', year=2022)
+        recent = self.document('Hauptuntersuchung 2024', year=2024)
+        self.document('Werkstatt TÜV Hauptuntersuchung 2025', year=2025)
+        self.document('Hauptuntersuchung 2025', year=2025, owner=self.other)
+        self.document('Hauptuntersuchung 2026', deleted=True)
+        request = ImportArchiveTitleRequest(
+            title='Werkstatt TÜV-Bericht', subject='Hauptuntersuchung', document_date=date(2026, 12, 21),
+        )
+        result = suggest_archive_title(self.db, self.owner, request)
+        self.assertEqual(result.title, 'Hauptuntersuchung 2026')
+        self.assertFalse(result.needs_year)
+        self.assertEqual([match.id for match in result.matches], [recent, older])
+
+    def test_import_never_reuses_old_years_or_other_document_numbers(self):
+        self.document('Hauptuntersuchung 2024', year=2024)
+        self.document('Hauptuntersuchung 2024 – 12345', year=2024)
+        self.document('Hauptuntersuchung November 2025', year=2025)
+        self.document('Hauptuntersuchung 2023', year=2025)
+        result = suggest_archive_title(self.db, self.owner, ImportArchiveTitleRequest(subject='Hauptuntersuchung'))
+        self.assertEqual(result.title, 'Hauptuntersuchung')
+        self.assertTrue(result.needs_year)
+        self.assertEqual([match.title for match in result.matches], ['Hauptuntersuchung 2024'])
+
+    def test_import_requires_a_meaningful_title_match(self):
+        self.document('Rechnung 2025', year=2025)
+        self.document('Rechnung Strom 2025', year=2025)
+        result = suggest_archive_title(self.db, self.owner, ImportArchiveTitleRequest(title='Rechnung 2026'))
+        self.assertEqual(result.matches, [])
 
 
 if __name__ == '__main__':
