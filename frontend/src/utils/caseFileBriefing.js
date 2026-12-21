@@ -31,6 +31,25 @@ export function briefingActive(state) {
 }
 
 /**
+ * Startseite des Fakten-Reiters, solange es Fakten, aber noch kein Briefing gibt
+ * (gleiche Form wie die Startseiten der anderen Reiter). ``null``: das Briefing
+ * selbst zeigen – es läuft, liegt vor, ist fehlgeschlagen oder ist noch nicht geladen.
+ */
+export function briefingStart(state, factCount) {
+  if (!state || !factCount || state.briefing || state.draft || briefingActive(state) || state.status === 'failed') return null;
+  const actions = [];
+  if (state.can_generate) {
+    actions.push({ key: 'generate', title: 'Jetzt auswerten', icon: 'mdi-creation', hint: 'Briefing sofort schreiben lassen' });
+  }
+  actions.push({ key: 'sheet', title: 'Einzelbelege ansehen', icon: 'mdi-format-list-bulleted',
+    hint: factCount === 1 ? '1 Fakt mit Quelle' : `${factCount} Fakten mit Quelle` });
+  return { title: 'Das Briefing entsteht im Hintergrund',
+    text: 'Die lokale KI fasst die Fakten in wenigen Themen zusammen – jede Zahl mit Beleg. '
+      + 'Das geschieht automatisch zusammen mit dem „Stand der Dinge“.',
+    actions };
+}
+
+/**
  * Statuszeile eines Durchgangs – oder null, wenn nichts läuft.
  * ``facts`` ist die Antwort von GET /facts: Solange dort Dokumente angefordert sind,
  * entnimmt „Fakten entnehmen“ noch, und das Briefing wartet darauf.

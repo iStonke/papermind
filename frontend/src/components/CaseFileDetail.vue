@@ -423,7 +423,7 @@ import { useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { factDocuments, factsNoteBody, factsStart } from '../utils/caseFileFacts.js';
-import { briefingActive, keyValues } from '../utils/caseFileBriefing.js';
+import { briefingActive, briefingStart, keyValues } from '../utils/caseFileBriefing.js';
 import { useNotifications } from '../stores/notifications.js';
 import { useUiStore } from '../stores/ui.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
@@ -625,7 +625,7 @@ const startPage = computed(() => {
     return { title: 'Noch erfüllt kein Dokument die Regeln', actions: [
       { ...automationAction, title: 'Regeln anpassen', hint: 'Bedingungen prüfen oder erweitern' }, documentAction] };
   }
-  if (active.value === 'facts') return factsStartPage.value;
+  if (active.value === 'facts') return briefingStartPage.value || factsStartPage.value;
   return startPages[active.value];
 });
 const uiStore = useUiStore();
@@ -647,7 +647,9 @@ watch(() => file.value && active.value, async () => {
   tabNav.value?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }, { immediate: true });
 const showStart = computed(() => {
-  if (active.value === 'facts') return !!facts.value && !factsFailure.value && !facts.value.facts.length;
+  if (active.value === 'facts') {
+    return !!facts.value && !factsFailure.value && (!facts.value.facts.length || (!!briefingStartPage.value && !factsSheet.value));
+  }
   return active.value === 'overview' ? empty.value : !current.value.count;
 });
 const overviewLoading = computed(() => summaryLoading.value && !summary.value && !!file.value &&
@@ -758,6 +760,14 @@ const briefingRequesting = ref(false);
 // Geprüfte Kernwerte des Briefings für die Karte „Stand der Dinge“.
 const briefingValues = computed(() => keyValues(briefing.value));
 const factsSheet = ref(false);
+// Fakten da, Briefing noch nicht: Startseite wie in den anderen Reitern.
+const briefingStartPage = computed(() => {
+  const page = facts.value?.facts.length ? briefingStart(briefing.value, facts.value.facts.filter(fact => !fact.hidden).length) : null;
+  if (!page) return null;
+  const run = { generate: requestBriefing, sheet: () => { factsSheet.value = true; } };
+  return { ...page, actions: page.actions.map(item => ({ ...item, busy: item.key === 'generate' && briefingRequesting.value,
+    run: run[item.key] })) };
+});
 let briefingRequest;
 let briefingPoll;
 async function loadBriefing() {

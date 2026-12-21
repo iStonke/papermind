@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  FLOW, briefingActive, briefingMeta, briefingStages, briefingStatus, bundleDocuments, clipText, evidenceOf, flowFocus,
+  FLOW, briefingActive, briefingStart, briefingMeta, briefingStages, briefingStatus, bundleDocuments, clipText, evidenceOf, flowFocus,
   flowLayout, keyValues, newSentenceIds, rejectedGroups, rejectedSentences, sentenceParts, strokeFor,
 } from '../src/utils/caseFileBriefing.js';
 
@@ -162,4 +162,21 @@ test('keyValues nimmt reihum je Thema geprüfte Werte mit Bezeichnung', () => {
   assert.deepEqual(keyValues(state, 2).map(item => item.key), ['a', 'c']);
   assert.equal(keyValues(state)[0].row.document_id, 'd1');
   assert.deepEqual(keyValues({ briefing: null }), []);
+});
+
+test('briefingStart zeigt die Startseite nur bei Fakten ohne Briefing', () => {
+  const idle = { status: 'idle', briefing: null, draft: null, can_generate: true };
+  const page = briefingStart(idle, 3);
+  assert.equal(page.title, 'Das Briefing entsteht im Hintergrund');
+  assert.deepEqual(page.actions.map(item => item.key), ['generate', 'sheet']);
+  assert.match(page.actions[1].hint, /^3 Fakten/);
+  assert.deepEqual(briefingStart({ ...idle, can_generate: false }, 1).actions.map(item => item.key), ['sheet']);
+  assert.equal(briefingStart(null, 3), null);
+  assert.equal(briefingStart(idle, 0), null);
+  assert.equal(briefingStart({ ...idle, status: 'running' }, 3), null);
+  // Nach einem Fehlschlag bleibt die Fehlermeldung des Briefings sichtbar.
+  const failed = { ...idle, status: 'failed', error: 'Modell nicht erreichbar' };
+  assert.equal(briefingStart(failed, 3), null);
+  assert.equal(briefingStatus(failed).tone, 'error');
+  assert.equal(briefingStart({ ...idle, briefing: { sections: [] } }, 3), null);
 });

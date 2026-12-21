@@ -82,14 +82,11 @@
       <p v-if="meta" class="briefing__meta">{{ meta }}</p>
     </div>
 
-    <div v-else-if="!active" class="briefing__empty">
-      <span class="briefing__art"><v-icon size="30">mdi-creation</v-icon></span>
-      <h3>Noch kein Briefing</h3>
-      <p v-if="state?.can_generate">Die lokale KI liest alle Fakten dieses Dossiers und fasst sie in wenigen Themen
-        zusammen – jede Zahl mit Beleg. Das geschieht automatisch im Hintergrund mit dem „Stand der Dinge“.</p>
-      <p v-else>Sobald aus den Dokumenten Fakten entnommen sind, schreibt die lokale KI daraus automatisch ein Briefing.</p>
-      <v-btn v-if="state?.can_generate" variant="text" prepend-icon="mdi-creation" :loading="requesting"
-        @click="emit('generate')">Nicht warten – jetzt auswerten</v-btn>
+    <!-- Den großen Leerzustand zeigt die Startseite des Reiters; hier nur ein Hinweis neben den Einzelbelegen. -->
+    <div v-else-if="!active && status?.tone !== 'error'" class="briefing__empty">
+      <p>Noch kein Briefing – es entsteht automatisch zusammen mit dem „Stand der Dinge“.</p>
+      <v-btn v-if="state?.can_generate" variant="text" size="small" prepend-icon="mdi-creation" :loading="requesting"
+        @click="emit('generate')">Jetzt auswerten</v-btn>
     </div>
   </section>
 </template>
@@ -315,13 +312,8 @@ function sourceText(row) {
   background-size: 200% 100%; animation: briefing-shimmer 1.6s ease-in-out infinite;
 }
 @keyframes briefing-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
-.briefing__empty { display: grid; justify-items: center; gap: 10px; padding: 48px 16px; text-align: center; }
-.briefing__empty h3 { font-size: 1.05rem; font-weight: 650; }
-.briefing__empty p { max-width: 46ch; font-size: .9rem; line-height: 1.55; color: var(--muted); }
-.briefing__art {
-  display: grid; place-items: center; width: 64px; height: 64px; border-radius: 20px;
-  background: rgba(var(--v-theme-primary), .1); color: rgb(var(--v-theme-primary));
-}
+.briefing__empty { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 18px 0; }
+.briefing__empty p { font-size: .9rem; line-height: 1.55; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   .briefing__body, .briefing__anchor, .briefing__section { transition: none; }
   .briefing__pending.is-current span, .briefing__caret, .briefing__headline { animation: none; }
