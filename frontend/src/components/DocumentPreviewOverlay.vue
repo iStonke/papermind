@@ -8,7 +8,8 @@
   kann der Wechsel animiert werden. Esc oder ein Klick daneben schließt.
 
   Optional: Slots `meta` (weitere Angaben in der Kopfzeile) und `actions`
-  (Knöpfe vor dem Blättern), beide mit `{ item }`. Einträge ohne
+  (Knöpfe vor dem Blättern), beide mit `{ item }`; `expandable` ergänzt einen
+  Vollbild-Knopf (Ereignis `toggle-expand`). Einträge ohne
   `document_id` brauchen einen eigenen `key` und erscheinen mit `text` als
   Textblatt (z. B. Notizen).
 
@@ -21,8 +22,9 @@
     <Transition name="doc-overlay">
       <div
         v-if="current"
+        ref="rootEl"
         class="doc-overlay"
-        :class="{ 'doc-overlay--detached': !containerEl, 'doc-overlay--compact': compact, 'is-static': staticMotion }"
+        :class="{ 'doc-overlay--detached': !containerEl, 'doc-overlay--compact': compact, 'doc-overlay--morph': morphing, 'is-static': staticMotion || closingByTransition }"
         role="region"
         :aria-label="`Vorschau: ${titleOf(current)}`"
         tabindex="-1"
@@ -30,22 +32,62 @@
         @click.self="close"
       >
         <header class="doc-overlay__bar">
-          <div class="doc-overlay__caption">
+          <!-- Kompakt (Lese-Spalte): Titel und Datum stehen schon in der Liste; nur Umfang und Position. -->
+          <div v-if="compact" class="doc-overlay__caption">
+            <span v-if="current.document_id && pageCount" class="doc-overlay__pages" :title="pageLabel">
+              <v-icon size="15" aria-hidden="true">mdi-file-document-outline</v-icon>
+              <strong>{{ pageCount }}</strong> {{ pageCount === 1 ? 'Seite' : 'Seiten' }}
+            </span>
+            <span v-else-if="!current.document_id" class="doc-overlay__pages">
+              <v-icon size="15" aria-hidden="true">mdi-note-text-outline</v-icon> Notiz
+            </span>
+            <!-- Blättern durch die Liste direkt neben dem Umfang. -->
+            <div v-if="items.length > 1" class="doc-overlay__steps">
+              <button
+                type="button"
+                class="doc-overlay__btn doc-overlay__btn--quiet"
+                :disabled="index <= 0"
+                aria-label="Vorheriges Dokument"
+                title="Vorheriges Dokument (←)"
+                @click="step(-1)"
+              ><v-icon size="20" aria-hidden="true">mdi-chevron-left</v-icon></button>
+              <span class="doc-overlay__counter" aria-live="polite"
+                :aria-label="`Dokument ${index + 1} von ${items.length}`">{{ index + 1 }}<span aria-hidden="true">/</span>{{ items.length }}</span>
+              <button
+                type="button"
+                class="doc-overlay__btn doc-overlay__btn--quiet"
+                :disabled="index >= items.length - 1"
+                aria-label="Nächstes Dokument"
+                title="Nächstes Dokument (→)"
+                @click="step(1)"
+              ><v-icon size="20" aria-hidden="true">mdi-chevron-right</v-icon></button>
+            </div>
+          </div>
+          <div v-else class="doc-overlay__caption">
             <h2 class="doc-overlay__title" :title="titleOf(current)">{{ titleOf(current) }}</h2>
             <p class="doc-overlay__meta">
-              <span v-if="current.document_type && !compact">{{ current.document_type }}</span>
-              <span v-if="pageLabel && !compact">{{ pageLabel }}</span>
+              <span v-if="current.document_type">{{ current.document_type }}</span>
+              <span v-if="pageLabel">{{ pageLabel }}</span>
               <span v-if="dateLabel">{{ dateLabel }}</span>
-              <slot v-if="!compact" name="meta" :item="current" />
+              <slot name="meta" :item="current" />
               <span v-if="items.length > 1" class="doc-overlay__position">{{ index + 1 }} / {{ items.length }}</span>
             </p>
           </div>
-          <div v-if="$slots.actions" class="doc-overlay__actions">
+          <div v-if="$slots.actions || expandable" class="doc-overlay__actions">
             <slot name="actions" :item="current" />
+            <button
+              v-if="expandable"
+              type="button"
+              class="doc-overlay__btn doc-overlay__btn--quiet"
+              :aria-label="expanded ? 'Vollbild verlassen' : 'Vollbild'"
+              :aria-pressed="expanded"
+              :title="expanded ? 'Vollbild verlassen' : 'Vollbild'"
+              @click="toggleExpand"
+            ><v-icon size="18" aria-hidden="true">{{ expanded ? 'mdi-arrow-collapse' : 'mdi-arrow-expand' }}</v-icon></button>
           </div>
           <div class="doc-overlay__nav">
             <button
-              v-if="items.length > 1"
+              v-if="!compact && items.length > 1"
               type="button"
               class="doc-overlay__btn"
               :disabled="index <= 0"
@@ -54,7 +96,7 @@
               @click="step(-1)"
             ><v-icon size="20" aria-hidden="true">mdi-chevron-left</v-icon></button>
             <button
-              v-if="items.length > 1"
+              v-if="!compact && items.length > 1"
               type="button"
               class="doc-overlay__btn"
               :disabled="index >= items.length - 1"
@@ -119,7 +161,8 @@
 
 <script setup>
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
+import { PREVIEW_STAGE } from '../utils/previewStageMotion.js';
 import { documentFileUrl } from '../api/documents.js';
 import { formatDocumentDateInputFromIso } from '../utils/dates.js';
 import { motionOff } from '../utils/expandPanel.js';
@@ -139,12 +182,15 @@ const props = defineProps({
   container: { type: String, default: '.corr-profile' },
   /** Fester Zielbereich; hat Vorrang vor `container`. */
   target: { type: Object, default: null },
-  /** Schlichter Kopf: nur Titel, Datum und Position; Metadaten-Slot entfällt. */
+  /** Schlichter Kopf: nur Seitenzahl und Position (zwischen den Pfeilen); Titel, Datum und Metadaten-Slot entfallen. */
   compact: { type: Boolean, default: false },
+  /** Zeigt einen Vollbild-Knopf (Ereignis `toggle-expand`); `expanded` steuert sein Symbol. */
+  expandable: { type: Boolean, default: false },
+  expanded: { type: Boolean, default: false },
   /** ↑/↓ blättern zusätzlich (Liste neben der Vorschau). */
   verticalKeys: { type: Boolean, default: false },
 });
-const emit = defineEmits(['update:modelValue', 'closed']);
+const emit = defineEmits(['update:modelValue', 'closed', 'toggle-expand']);
 
 const anchorEl = ref(null);
 const closestEl = ref(null);
@@ -172,11 +218,13 @@ function keyOf(item) {
 }
 const current = computed(() => props.items.find(item => keyOf(item) === props.modelValue) || null);
 const index = computed(() => props.items.findIndex(item => keyOf(item) === props.modelValue));
+const pageCount = computed(() => previewRef.value?.pageCount || 0);
 const pageLabel = computed(() => {
-  const count = previewRef.value?.pageCount;
+  const count = pageCount.value;
   if (!count) return '';
   return count === 1 ? '1 Seite' : `${count} Seiten`;
 });
+
 const dateLabel = computed(() => formatDocumentDateInputFromIso(current.value?.document_date));
 
 const { formatTitle } = useDocumentTitles();
@@ -185,11 +233,64 @@ function titleOf(item) {
   return formatTitle(item, 'Ohne Titel');
 }
 
+// ── Vollbild-Wechsel ────────────────────────────────────────────────────────
+// Die Fläche zieht per View Transition auf bzw. zurück. Benannt werden nur
+// deckende Teile (Blatt, Kopf-Gruppen): Sie wandern als eigene Bilder, die
+// milchige Fläche mit Weichzeichner blendet im Seitenbild mit. Ein benanntes
+// Element mit backdrop-filter würde zur Backdrop-Wurzel und die Unschärfe erst
+// am Ende sichtbar „einschnappen“.
+const EXPAND_MS = 320;
+const rootEl = ref(null);
+const morphing = ref(false);
+// PdfPreview rendert nach einer Größenänderung neu; die angekündigte Bewegung
+// schiebt das bis nach der Landung auf (follow: false – das Blatt skaliert
+// hier die View Transition, nicht PdfPreview selbst).
+const stageMotion = ref(null);
+provide(PREVIEW_STAGE, { motion: stageMotion, bottomInset: computed(() => 0) });
+
+async function toggleExpand() {
+  const change = async () => {
+    // Start erst hier: Der Browser ruft das Umschalten ggf. einige Frames nach dem Klick auf.
+    stageMotion.value = { start: performance.now(), duration: EXPAND_MS + 80, easing: 'linear', inset: 0, follow: false };
+    emit('toggle-expand');
+    await nextTick();
+  };
+  if (!rootEl.value || !document.startViewTransition || motionOff()) return change();
+  morphing.value = true;
+  await nextTick();
+  try {
+    await document.startViewTransition(change).finished;
+  } catch {
+    // Abgebrochener Übergang: Zustand ist trotzdem umgeschaltet.
+  } finally {
+    morphing.value = false;
+  }
+}
+
+// Schließen aus dem Vollbild: Eine Deckkraft-Animation der großen Fläche
+// müsste den Weichzeichner in jedem Frame neu berechnen. Stattdessen blendet
+// eine View Transition zwei fertige Seitenbilder über; die CSS-Ausblendung
+// entfällt dabei (is-static).
+const closingByTransition = ref(false);
+
 function close() {
   const id = props.modelValue;
   if (!id) return;
-  emit('update:modelValue', null);
-  emit('closed', id);
+  const finish = () => {
+    emit('update:modelValue', null);
+    emit('closed', id);
+  };
+  if (!props.expanded || !rootEl.value || !document.startViewTransition || motionOff()) {
+    finish();
+    return;
+  }
+  closingByTransition.value = true;
+  document.documentElement.classList.add('pm-preview-closing');
+  const transition = document.startViewTransition(async () => { finish(); await nextTick(); });
+  transition.finished.catch(() => {}).finally(() => {
+    closingByTransition.value = false;
+    document.documentElement.classList.remove('pm-preview-closing');
+  });
 }
 
 function step(delta) {
@@ -317,6 +418,41 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
 .doc-overlay--compact .doc-overlay__meta { flex-wrap: nowrap; white-space: nowrap; }
 .doc-overlay--compact .doc-overlay__nav { gap: 4px; }
 .doc-overlay--compact .doc-overlay__btn { width: 30px; height: 30px; }
+.doc-overlay--compact .doc-overlay__caption { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+.doc-overlay__steps { display: flex; align-items: center; gap: 2px; }
+/* Umfang des Dokuments als ruhige Plakette links. */
+.doc-overlay__pages {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pm-text) 6%, transparent);
+  color: var(--pm-muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.doc-overlay__pages strong { margin-right: -2px; color: var(--pm-text); font-weight: 650; }
+.doc-overlay__pages .v-icon { opacity: 0.75; }
+/* Position zwischen den Pfeilen. */
+.doc-overlay__counter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  color: var(--pm-muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+.doc-overlay__counter > span { margin: 0 3px; opacity: 0.55; }
+.doc-overlay__btn--quiet { background: transparent; }
+/* Nur während des Vollbild-Wechsels benannt (siehe toggleExpand). */
+.doc-overlay--morph .doc-overlay__stages { view-transition-name: pm-preview-sheet; }
+.doc-overlay--morph .doc-overlay__caption { view-transition-name: pm-preview-lead; }
+.doc-overlay--morph .doc-overlay__actions { view-transition-name: pm-preview-tools; }
+.doc-overlay--morph .doc-overlay__nav { view-transition-name: pm-preview-close; }
 .doc-overlay__btn:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; }
 
 .doc-overlay__stages { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
@@ -402,4 +538,35 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
 }
 .doc-overlay.is-static.doc-overlay-enter-active,
 .doc-overlay.is-static.doc-overlay-leave-active { transition: none; }
+</style>
+
+<style>
+/* Vollbild-Wechsel (View Transition): gleiche Kurve für alle wandernden Teile. */
+::view-transition-group(pm-preview-sheet),
+::view-transition-group(pm-preview-lead),
+::view-transition-group(pm-preview-tools),
+::view-transition-group(pm-preview-close) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+/* Blatt unverzerrt und mittig, während die Fläche auf-/zuzieht. */
+::view-transition-old(pm-preview-sheet),
+::view-transition-new(pm-preview-sheet) {
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+}
+/* Seiten-Chip und Pfeile bleiben links und werden nicht gestreckt. */
+::view-transition-old(pm-preview-lead),
+::view-transition-new(pm-preview-lead) {
+  width: auto;
+  height: 100%;
+  object-fit: none;
+  object-position: left center;
+}
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: 320ms; }
+/* Schließen aus dem Vollbild: nur Überblenden, etwas kürzer. */
+:root.pm-preview-closing::view-transition-old(root),
+:root.pm-preview-closing::view-transition-new(root) { animation-duration: 220ms; }
 </style>

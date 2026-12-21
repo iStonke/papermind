@@ -2976,7 +2976,8 @@ async function updateStageSize(box) {
     const page = el.querySelector(`.pdf-preview__page[data-page="${resizePage}"]`);
     if (page) el.scrollTop += page.getBoundingClientRect().top - el.getBoundingClientRect().top;
   }
-  if (anchorInfo && motion && pagesEl.value === el) followStageMotion(el, fromScale / computeScale(anchorInfo), motion);
+  // follow: false – das Blatt wird von außen bewegt (z. B. View Transition); nur das Neu-Rendern wartet.
+  if (anchorInfo && motion && motion.follow !== false && pagesEl.value === el) followStageMotion(el, fromScale / computeScale(anchorInfo), motion);
 }
 
 // The inset changes without resizing the box, so no ResizeObserver fires.

@@ -359,8 +359,9 @@
     </BaseDialog>
     <!-- Vorschau als Fläche über dem Dossier: ←/→ blättern in der Liste, aus der sie geöffnet wurde. -->
     <DocumentPreviewOverlay v-if="file" v-model="previewId" :items="previewItems" :thumbnail="previewThumb" container=".detail"
-      :target="docked ? readerEl : null" :vertical-keys="docked" :animate-switch="docked"
-      compact @closed="previewThumb = null">
+      :target="docked && !previewExpanded ? readerEl : null" :vertical-keys="docked" :animate-switch="docked"
+      compact :expandable="docked" :expanded="previewExpanded" @toggle-expand="previewExpanded = !previewExpanded"
+      @closed="previewThumb = null">
       <!-- Schlichter Kopf: Herkunft und alle Aktionen liegen im ⋯-Menü. -->
       <template #actions="{ item }">
         <v-menu location="bottom end" :offset="6">
@@ -829,8 +830,14 @@ onMounted(() => {
 });
 onBeforeUnmount(() => resizeObserver?.disconnect());
 const docked = computed(() => wide.value && !!file.value && active.value !== 'overview');
+// Vollbild: die Vorschau der Lese-Spalte als große Fläche über dem ganzen Dossier
+// (Übergang im DocumentPreviewOverlay). Zurückgesetzt wird erst beim nächsten
+// Öffnen: Beim Schließen sprang die ausblendende Fläche sonst per Teleport in
+// die Spalte zurück.
+const previewExpanded = ref(false);
+watch(previewId, (id, previous) => { if (id && !previous) previewExpanded.value = false; });
 // Die Vorschau gehört zu Liste und Darstellung, in der sie geöffnet wurde.
-watch(() => file.value ? active.value + '|' + docked.value : '', () => { previewId.value = null; });
+watch(() => file.value ? active.value + '|' + docked.value : '', () => { previewId.value = null; previewExpanded.value = false; });
 // Der gezeigte Eintrag bleibt in der Liste sichtbar, auch beim Blättern mit ↑/↓.
 watch(previewId, async id => {
   if (!id || !docked.value) return;
