@@ -99,8 +99,7 @@ AVERAGE_SECONDS = """
         ORDER BY attempted_at DESC LIMIT 10) recent
 """
 # Woran ein angefordertes Dokument wartet, wenn gerade keins aus dem Dossier läuft.
-# Angeforderte starten sofort (auch neben Dokumentarbeit); nur Sicherung, „Stand der
-# Dinge“ (dasselbe Modell) und ein schon laufendes Dokument gehen vor.
+# Im Nachtfenster gehen Sicherung, „Stand der Dinge“ und laufende Entnahmen vor.
 WAITING_FOR = """
     SELECT CASE
         WHEN EXISTS (SELECT 1 FROM backup_runs WHERE status = 'running'
@@ -258,7 +257,8 @@ class CaseFileFactsService:
         running = [row for row in rows if row["state"] == "running"]
         waiting = sum(row["state"] == "waiting" for row in rows)
         remaining = len(running) + waiting
-        average = self._scalar(AVERAGE_SECONDS)
+        waiting_for = None if running else self._waiting_for(rows)
+        average = self._scalar(AVERAGE_SECONDS) if waiting_for != "night" else None
         eta = None
         if average and remaining:
             # Das laufende Dokument ist schon zum Teil durch.
@@ -271,12 +271,15 @@ class CaseFileFactsService:
             "remaining": remaining,
             "average_seconds": int(average) if average else None,
             "eta_seconds": None if eta is None else int(eta),
-            "waiting_for": None if running else self._waiting_for(rows),
+            "waiting_for": waiting_for,
             "items": items,
         }
 
     def _waiting_for(self, rows):
-        """starting · maintenance · summary · other · stalled (Worker übernimmt nicht)."""
+        """Wartegrund für angeforderte Dokumente ohne laufende Entnahme."""
+        settings = SettingsService(self.db, self.owner).get_settings()
+        if not background_schedule.in_night_window(background_schedule.local_now(), background_schedule.window_of(settings)):
+            return "night"
         reason = self._scalar(WAITING_FOR)
         if reason:
             return reason
@@ -307,7 +310,7 @@ class CaseFileFactsService:
 
     def evaluate(self, file_row):
         """„Jetzt auswerten“: die noch offenen Dokumente des Dossiers vorn in den Lauf
-        „Fakten entnehmen“ stellen – unabhängig vom Zeitplan, auch gescheiterte erneut."""
+        „Fakten entnehmen“ stellen, auch gescheiterte. Start im Nachtfenster."""
         reason = wiki_quotes.unavailable(SettingsService(self.db, self.owner).get_settings())
         if reason:
             raise HTTPException(400, reason)

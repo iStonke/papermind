@@ -222,7 +222,7 @@ class QuoteLaneIntegrationTest(unittest.TestCase):
         wiki_quotes.record(self.db, owner_id=self.owner, document_id=done, status="ok", text_hash="v1",
                            model="test-modell")
         self.db.commit()
-        # Außerhalb des Zeitplans: ohne Anforderung nichts.
+        # Bei einer Suche nach Anfragen allein bleibt der automatische Rückstand liegen.
         self.assertIsNone(self.next(requested_only=True))
         self.assertEqual(self.next(), (self.owner, fresh))
 
@@ -232,6 +232,7 @@ class QuoteLaneIntegrationTest(unittest.TestCase):
         self.assertTrue(wiki_quotes.has_requests(self.db))
         self.assertEqual(self.next(requested_only=True), (self.owner, exhausted))
         self.assertEqual(self.next(), (self.owner, exhausted), "angefordert vor allen anderen")
+        self.assertEqual(self.next(include_requested=False), (self.owner, fresh))
 
         # Der Versuch erledigt die Anforderung – auch wenn er scheitert.
         self.run_extract(exhausted, httpx.ReadTimeout("slow"))
@@ -246,3 +247,16 @@ class QuoteLaneIntegrationTest(unittest.TestCase):
             service.return_value.get_settings.return_value = off
             self.assertIsNone(self.next(force=True))
             self.assertEqual(wiki_quotes.unavailable(off), "Die lokale KI ist ausgeschaltet.")
+
+    def test_manual_round_preserves_completed_work_and_recovers_pending_requests(self):
+        pending, done = self.document(), self.document()
+        wiki_quotes.record(self.db, owner_id=self.owner, document_id=done, status="ok", text_hash="v1",
+                           model="test-modell")
+        self.assertTrue(wiki_quotes.request_open(self.db, SETTINGS))
+        self.db.execute(text("UPDATE wiki_quote_requests SET started_at = now() WHERE document_id = :id"), {"id": pending})
+        self.db.commit()
+        wiki_quotes.recover_interrupted(self.db)
+        requests = self.db.execute(text("SELECT document_id, started_at FROM wiki_quote_requests WHERE owner_id = :owner"),
+                                   {"owner": self.owner}).all()
+        self.assertEqual(requests, [(pending, None)])
+        self.assertEqual(self.next(requested_only=True), (self.owner, pending))

@@ -420,7 +420,7 @@ class WikiQuotesLaneTest(unittest.TestCase):
         self.loop = SimpleNamespace(
             document_dispatch=SimpleNamespace(busy=False), wiki_future=None, summary_future=None, controlled_futures={},
             quotes_executor=worker_main.ThreadPoolExecutor(max_workers=1), quotes_future=None,
-            quotes_document_id=None, quotes_backoff={}, quotes_forced=False, last_quotes_check_at=0.0,
+            quotes_document_id=None, quotes_backoff={}, quotes_manual=False, last_quotes_check_at=0.0,
             lane_check=self._check("immediate"),
         )
         self.document_id = uuid.uuid4()
@@ -430,7 +430,7 @@ class WikiQuotesLaneTest(unittest.TestCase):
 
     @staticmethod
     def _check(mode, requested=(), quote_requests=False):
-        background = SimpleNamespace(wiki_quotes=mode, night_start_hour=1, night_end_hour=6)
+        background = SimpleNamespace(wiki_quotes=mode, night_start_hour=3, night_end_hour=6)
         return SimpleNamespace(settings=SimpleNamespace(background=background), requested=set(requested),
                                quote_requests=quote_requests)
 
@@ -468,7 +468,7 @@ class WikiQuotesLaneTest(unittest.TestCase):
         failed = [call for call in report.call_args_list if call.kwargs.get("ok") is False]
         self.assertEqual(failed[0].kwargs["error"], "Zeitüberschreitung des lokalen Modells")
 
-    def test_schedule_and_busy_worker_hold_it_back_until_requested(self) -> None:
+    def test_daytime_schedule_and_document_work_hold_back_extraction(self) -> None:
         due = mock.Mock(return_value=None)
         p = self._patches(due, {"status": "ok"})
         afternoon = datetime(2026, 12, 19, 14, 0).astimezone()
@@ -482,17 +482,17 @@ class WikiQuotesLaneTest(unittest.TestCase):
             self.loop.document_dispatch.busy = True
             self.assertFalse(worker_main._dispatch_wiki_quotes(self.loop))
             due.assert_not_called()
-            # „Jetzt ausführen“ übergeht den Nachtplan, nicht aber laufende Dokumentarbeit.
             self.loop.document_dispatch.busy = False
-            self.loop.lane_check = self._check("night", requested={"wiki_quotes"})
+            self.loop.lane_check = self._check("night", requested={"wiki_quotes"}, quote_requests=True)
             self.assertFalse(worker_main._dispatch_wiki_quotes(self.loop))
-            self.assertEqual(due.call_args.kwargs["force"], True)
-            self.assertFalse(self.loop.quotes_forced, "Runde ohne offene Dokumente ist beendet")
+            self.assertEqual(self.loop.lane_check.requested, {"wiki_quotes"})
+            due.assert_not_called()
 
-    def test_dossier_requests_start_even_while_documents_are_processed(self) -> None:
+    def test_dossier_requests_at_night_start_even_while_documents_are_processed(self) -> None:
         due = mock.Mock(return_value=(uuid.uuid4(), self.document_id))
         p = self._patches(due, {"status": "ok", "quotes": 1})
-        with p[0], p[1], p[2], p[3], p[4]:
+        with p[0], p[1], p[2], p[3], p[4], mock.patch("app.services.background_schedule.local_now",
+                                                        return_value=datetime(2026, 12, 19, 3).astimezone()):
             self.loop.lane_check = self._check("immediate", quote_requests=True)
             self.loop.document_dispatch.busy = True
             self.loop.wiki_future = mock.Mock(done=mock.Mock(return_value=False))
@@ -507,26 +507,36 @@ class WikiQuotesLaneTest(unittest.TestCase):
             self.assertFalse(worker_main._dispatch_wiki_quotes(self.loop))
             due.assert_not_called()
 
-    def test_dossier_requests_run_outside_the_schedule_but_only_requested_documents(self) -> None:
+    def test_global_manual_round_waits_until_three_and_finishes_only_current_document_at_cutoff(self) -> None:
         due = mock.Mock(return_value=(uuid.uuid4(), self.document_id))
         p = self._patches(due, {"status": "ok", "quotes": 1})
-        afternoon = datetime(2026, 12, 19, 14, 0).astimezone()
-        with p[0], p[1], p[2], p[3], p[4], \
-                mock.patch("app.services.background_schedule.local_now", return_value=afternoon):
-            for mode in ("night", "off"):
-                self.loop.lane_check = self._check(mode, quote_requests=True)
-                self.loop.last_quotes_check_at = 0.0
-                self.assertTrue(worker_main._dispatch_wiki_quotes(self.loop))
-                self.assertEqual(due.call_args.kwargs["requested_only"], True)
-                self.loop.quotes_future.result(timeout=5)
-                self.loop.quotes_future = None
-            # Im Zeitplan darf er alles Offene nehmen.
-            self.loop.lane_check = self._check("immediate", quote_requests=True)
-            self.loop.last_quotes_check_at = 0.0
-            self.assertTrue(worker_main._dispatch_wiki_quotes(self.loop))
-            self.assertEqual(due.call_args.kwargs["requested_only"], False)
-            self.loop.quotes_future.result(timeout=5)
-            # Anforderungen verkürzen die Wartezeit auf wenige Sekunden, nicht auf null.
-            self.loop.quotes_future = None
-            self.loop.last_quotes_check_at = worker_main.time.monotonic()
+        self.loop.lane_check = self._check("off", requested={"wiki_quotes"})
+        with p[0], p[1], p[2], p[3], p[4] as report, \
+                mock.patch("app.services.background_schedule.local_now") as local, \
+                mock.patch("app.services.wiki_quotes.request_open", return_value=True) as enqueue, \
+                mock.patch("app.services.background_lanes.plan") as plan:
+            local.return_value = datetime(2026, 12, 19, 2, 59).astimezone()
             self.assertFalse(worker_main._dispatch_wiki_quotes(self.loop))
+            enqueue.assert_not_called()
+            due.assert_not_called()
+            local.return_value = datetime(2026, 12, 19, 3).astimezone()
+            self.assertTrue(worker_main._dispatch_wiki_quotes(self.loop))
+            enqueue.assert_called_once()
+            plan.assert_called_once()
+            self.assertTrue(due.call_args.kwargs["requested_only"])
+            self.loop.quotes_future.result(timeout=5)
+            local.return_value = datetime(2026, 12, 19, 6).astimezone()
+            self.assertFalse(worker_main._dispatch_wiki_quotes(self.loop))
+            self.assertEqual(due.call_count, 1)
+            self.assertTrue(self.loop.lane_check.quote_requests)
+            tallies = [call for call in report.call_args_list if call.kwargs.get("ok") is True]
+            self.assertEqual([call.kwargs["trigger"] for call in tallies], ["manual"])
+
+    def test_immediate_mode_does_not_take_manually_requested_documents_during_the_day(self) -> None:
+        due = mock.Mock(return_value=None)
+        p = self._patches(due, {"status": "ok"})
+        self.loop.lane_check = self._check("immediate", quote_requests=True)
+        with p[0], p[1], p[2], p[3], p[4], mock.patch("app.services.background_schedule.local_now",
+                                                        return_value=datetime(2026, 12, 19, 14).astimezone()):
+            self.assertFalse(worker_main._dispatch_wiki_quotes(self.loop))
+        self.assertFalse(due.call_args.kwargs["include_requested"])

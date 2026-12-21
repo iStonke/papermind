@@ -10,7 +10,8 @@ wiederholt. Jetzt:
 * Gescheiterte frühestens nach ``RETRY_AFTER`` erneut, höchstens ``MAX_ATTEMPTS``
   Versuche je Text und Modell („Jetzt ausführen“ überspringt nur die Wartezeit);
 * „Jetzt auswerten“ im Dossier stellt dessen Dokumente in ``wiki_quote_requests``
-  nach vorn – außerhalb des Zeitplans und auch nach ausgeschöpften Versuchen.
+  nach vorn, auch nach ausgeschöpften Versuchen. Manuelle Anforderungen
+  werden nur im Nachtfenster abgearbeitet.
 """
 from __future__ import annotations
 
@@ -56,6 +57,7 @@ NEXT = f"""
     LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
     LEFT JOIN wiki_quote_requests r ON r.document_id = d.id
     WHERE ((NOT :requested_only AND {_OPEN}) OR ({_REQUESTED}))
+      AND (:include_requested OR r.document_id IS NULL)
       AND NOT (d.id = ANY(CAST(:skip AS uuid[])))
       AND (CAST(:owner AS uuid) IS NULL OR d.owner_id = CAST(:owner AS uuid))
     ORDER BY r.requested_at NULLS LAST,
@@ -77,6 +79,13 @@ REQUEST = f"""
     WHERE d.owner_id = :owner AND d.id = ANY(CAST(:ids AS uuid[])) AND d.is_deleted = false
       AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.doc_id = d.id)
       AND NOT (q.status IS NOT DISTINCT FROM 'ok' AND {CURRENT})
+    ON CONFLICT (document_id) DO NOTHING
+"""
+REQUEST_OPEN = f"""
+    INSERT INTO wiki_quote_requests (document_id, owner_id)
+    SELECT d.id, d.owner_id FROM documents d
+    LEFT JOIN wiki_quote_extractions q ON q.document_id = d.id
+    WHERE ({_OPEN})
     ON CONFLICT (document_id) DO NOTHING
 """
 RECORD = """
@@ -119,14 +128,15 @@ def _params(model: str, *, force: bool = False) -> dict:
 
 
 def next_document(db: Session, *, force: bool = False, skip=(), owner_id=None,
-                  requested_only: bool = False) -> tuple[uuid.UUID, uuid.UUID] | None:
+                  requested_only: bool = False, include_requested: bool = True) -> tuple[uuid.UUID, uuid.UUID] | None:
     """(owner_id, document_id) des nächsten offenen Dokuments – systemweit (Worker-Sitzung),
-    mit ``owner_id`` nur für einen Besitzer. ``requested_only``: nur angeforderte
-    Dokumente (außerhalb des Zeitplans)."""
+    mit ``owner_id`` nur für einen Besitzer. Außerhalb des Nachtfensters bleiben
+    angemeldete Dokumente auch beim automatischen Sofortmodus zurückgestellt."""
     settings = SettingsService(db).get_settings()
     if unavailable(settings):
         return None
     row = db.execute(text(NEXT), {**_params(settings.ollama.model, force=force), "requested_only": requested_only,
+                                  "include_requested": include_requested,
                                   "skip": [str(item) for item in skip], "owner": owner_id}).first()
     return (row.owner_id, row.id) if row else None
 
@@ -134,6 +144,21 @@ def next_document(db: Session, *, force: bool = False, skip=(), owner_id=None,
 def has_requests(db: Session) -> bool:
     """Gibt es angeforderte Dokumente? (Worker-Sitzung, systemweit)"""
     return bool(db.execute(text("SELECT EXISTS (SELECT 1 FROM wiki_quote_requests)")).scalar())
+
+
+def request_open(db: Session, settings) -> bool:
+    """Eine manuelle Runde als dauerhafte Einzelanforderungen vormerken."""
+    if unavailable(settings):
+        return False
+    db.execute(text(REQUEST_OPEN), _params(settings.ollama.model, force=True))
+    return True
+
+
+def recover_interrupted(db: Session) -> None:
+    """Beim Worker-Start bleibt der Auftrag erhalten, ein alter Startmarker verfällt."""
+    db.execute(text("UPDATE wiki_quote_requests SET started_at = NULL WHERE started_at IS NOT NULL"))
+    db.execute(text("UPDATE background_lanes SET state = 'idle' WHERE key = 'wiki_quotes' AND state = 'running'"))
+    db.commit()
 
 
 def request(db: Session, owner_id, document_ids) -> int:

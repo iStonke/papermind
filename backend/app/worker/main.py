@@ -2647,22 +2647,6 @@ def _run_wiki_quotes(owner_id: uuid.UUID, document_id: uuid.UUID, admission) -> 
             return wiki_quotes.extract(db, owner_id, document_id)
 
 
-def _quotes_allowed(check: "_LaneCheck | None", forced: bool) -> bool:
-    """Zeitplan background.wiki_quotes: nachts (Standard), sobald frei oder nur auf Anforderung."""
-    if forced:
-        return True
-    if check is None:
-        return False
-    mode = check.settings.background.wiki_quotes
-    if mode == "off":
-        return False
-    if mode == "night":
-        from app.services import background_schedule as schedule
-
-        return schedule.in_night_window(schedule.local_now(), schedule.window_of(check.settings))
-    return True
-
-
 def _dispatch_wiki_quotes(loop: "_MainLoopState") -> bool:
     """„Fakten entnehmen“: höchstens ein Dokument gleichzeitig in eigener Spur.
 
@@ -2671,15 +2655,15 @@ def _dispatch_wiki_quotes(loop: "_MainLoopState") -> bool:
     auf die KI warten. Gescheiterte Dokumente versucht der Lauf in einer späteren
     Runde erneut (siehe app.services.wiki_quotes).
     """
-    from app.services import background_lanes, wiki_quotes
+    from app.services import background_lanes, background_schedule as schedule, wiki_quotes
     from app.services.maintenance import MaintenanceActive, acquire_write_activity
 
-    trigger = "manual" if loop.quotes_forced else "schedule"
     future = loop.quotes_future
     if future is not None:
         if not future.done():
             return False
         document_id = loop.quotes_document_id
+        trigger = "manual" if loop.quotes_manual else "schedule"
         try:
             result = future.result()
         except Exception as exc:  # noqa: BLE001 - KI-Ausfall darf den Worker nicht stören
@@ -2692,48 +2676,55 @@ def _dispatch_wiki_quotes(loop: "_MainLoopState") -> bool:
         elif result.get("status") == "ok":
             logger.info("wiki quotes extracted document_id=%s quotes=%s", document_id, result.get("quotes"))
             _report_lane(background_lanes.tally, "wiki_quotes", ok=True, trigger=trigger)
+        else:
+            _report_lane(background_lanes.plan, "wiki_quotes", state="idle")
         loop.quotes_future = None
         loop.quotes_document_id = None
         # Rückstand zügig abarbeiten – weiterhin einzeln.
         loop.last_quotes_check_at = 0.0
     check = getattr(loop, "lane_check", None)
-    if check is not None and "wiki_quotes" in check.requested:
-        check.requested.discard("wiki_quotes")
-        loop.quotes_forced = True
-        loop.last_quotes_check_at = 0.0
-        trigger = "manual"
-    now = time.monotonic()
-    # Angeforderte Dokumente („Jetzt auswerten“) starten zügig, auch außerhalb des Zeitplans.
-    requests = bool(getattr(check, "quote_requests", False))
-    interval = WIKI_QUOTES_REQUEST_CHECK_SECONDS if requests else WIKI_QUOTES_CHECK_INTERVAL_SECONDS
-    if now - loop.last_quotes_check_at < interval:
+    if check is None:
         return False
-    allowed = _quotes_allowed(check, loop.quotes_forced)
-    if not allowed and not requests:
+    mode = check.settings.background.wiki_quotes
+    window = schedule.window_of(check.settings)
+    night = schedule.in_night_window(schedule.local_now(), window)
+    requested_round = night and "wiki_quotes" in check.requested
+    manual = night and (requested_round or check.quote_requests)
+    automatic = mode == "immediate" or (mode == "night" and night)
+    if not manual and not automatic:
+        return False
+    now = time.monotonic()
+    interval = WIKI_QUOTES_REQUEST_CHECK_SECONDS if manual else WIKI_QUOTES_CHECK_INTERVAL_SECONDS
+    if not requested_round and now - loop.last_quotes_check_at < interval:
         return False
     # Sicherung/Wartung und „Stand der Dinge“ (dasselbe lokale Modell) gehen immer vor.
     if (loop.summary_future is not None and not loop.summary_future.done()) \
             or any(not future.done() for future in loop.controlled_futures.values()):
         return False
-    # Dokumentarbeit und Wissensaufbau (ohne Sprachmodell) bremsen nur den geplanten
-    # Rückstand – wer „Jetzt auswerten“ drückt, soll nicht warten.
+    # Nur angeforderte Dokumente dürfen neben Dokumentarbeit vorgezogen werden.
     busy = loop.document_dispatch.busy or (loop.wiki_future is not None and not loop.wiki_future.done())
-    if busy and not requests:
+    if busy and not manual:
         return False
     loop.last_quotes_check_at = now
     loop.quotes_backoff = {key: until for key, until in loop.quotes_backoff.items() if until > now}
     try:
         with SessionLocal() as db:
-            due = wiki_quotes.next_document(db, force=loop.quotes_forced, skip=loop.quotes_backoff,
-                                            requested_only=busy or not allowed)
+            if requested_round:
+                # Erst beim Öffnen des Fensters übernehmen und als Einzelaufträge
+                # speichern. Ein Worker-Neustart verliert die Runde dadurch nicht.
+                if not wiki_quotes.request_open(db, check.settings):
+                    return False
+                background_lanes.plan(db, "wiki_quotes", state="idle")
+                check.requested.discard("wiki_quotes")
+                check.quote_requests = True
+            due = wiki_quotes.next_document(db, skip=loop.quotes_backoff, requested_only=True) if manual else None
+            manual = due is not None
+            if due is None and automatic and not busy:
+                due = wiki_quotes.next_document(db, skip=loop.quotes_backoff, include_requested=False)
     except Exception:  # noqa: BLE001
         logger.exception("wiki quotes check failed")
         return False
-    if due is None:
-        if loop.quotes_forced:
-            # Angeforderte Runde ist durch: Zustand „angefordert“ beenden.
-            _report_lane(background_lanes.plan, "wiki_quotes", state="idle")
-        loop.quotes_forced = False
+    if due is None or ((manual or mode == "night") and not schedule.in_night_window(schedule.local_now(), window)):
         return False
     owner_id, document_id = due
     try:
@@ -2743,6 +2734,7 @@ def _dispatch_wiki_quotes(loop: "_MainLoopState") -> bool:
     try:
         loop.quotes_future = loop.quotes_executor.submit(_run_wiki_quotes, owner_id, document_id, admission)
         loop.quotes_document_id = document_id
+        loop.quotes_manual = manual
         logger.info("wiki quotes started document_id=%s", document_id)
         _report_lane(background_lanes.start, "wiki_quotes")
         return True
@@ -2768,7 +2760,7 @@ class _MainLoopState:
         self.quotes_future: Future | None = None
         self.quotes_document_id: uuid.UUID | None = None
         self.quotes_backoff: dict[uuid.UUID, float] = {}
-        self.quotes_forced = False
+        self.quotes_manual = False
         self.last_quotes_check_at = 0.0
         # Erste Prüfung erst nach einem Intervall: der Worker startet zuerst die Dokumentarbeit.
         self.last_case_summary_check_at = time.monotonic()
@@ -2944,6 +2936,7 @@ def run() -> None:
         settings.storage_path,
     )
     _touch_worker_health(state="starting", force=True)
+    from app.services import wiki_quotes
     from app.services.backup import BackupBusy, BackupService
     from app.services.background_activity import recover_interrupted
     recover_interrupted(["preanalysis", "cleanup"])
@@ -2952,6 +2945,7 @@ def run() -> None:
             recover_interrupted(["backup"])
     except BackupBusy:
         pass
+    _report_lane(wiki_quotes.recover_interrupted)
     _reclaim_orphaned_jobs()
     reclaimed_audio_jobs = note_audio_jobs.reclaim_running()
     if reclaimed_audio_jobs:

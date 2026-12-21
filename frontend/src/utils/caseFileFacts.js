@@ -203,6 +203,7 @@ export function durationText(seconds) {
 const WAITING_FOR = {
   starting: 'Startet in wenigen Sekunden …',
   maintenance: 'Startet, sobald die laufende Datensicherung fertig ist.',
+  night: 'Die Auswertung wartet auf das nächste Nachtfenster.',
   summary: 'Startet, sobald „Stand der Dinge“ fertig ist – beide nutzen dasselbe lokale Modell.',
   other: 'Das Modell beendet gerade ein anderes Dokument; danach ist dieses Dossier dran.',
   stalled: 'Der Hintergrunddienst hat die Auswertung noch nicht übernommen. Er läuft vermutlich gerade nicht oder startet neu.',

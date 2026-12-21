@@ -235,7 +235,8 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
                                   owner=a.owner).scalars().all(), [unevaluated])
 
         # Fortschritt: angefordert wartet, ausgewertet zählt als erledigt; mit Start „läuft“.
-        progress = api.read_facts(file_id, a)["progress"]
+        with mock.patch("app.services.background_schedule.in_night_window", return_value=True):
+            progress = api.read_facts(file_id, a)["progress"]
         self.assertEqual({key: progress[key] for key in ("total", "done", "remaining")},
                          {"total": 2, "done": 1, "remaining": 1})
         self.assertEqual([(item["title"], item["state"], item["quotes"]) for item in progress["items"]],
@@ -245,7 +246,11 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
         self.sql("UPDATE wiki_quote_requests SET requested_at=now() - interval '5 minutes' WHERE document_id=:doc",
                  doc=unevaluated)
         self.db.commit()
-        self.assertEqual(api.read_facts(file_id, a)["progress"]["waiting_for"], "stalled")
+        with mock.patch("app.services.background_schedule.in_night_window", return_value=True):
+            self.assertEqual(api.read_facts(file_id, a)["progress"]["waiting_for"], "stalled")
+        with mock.patch("app.services.background_schedule.in_night_window", return_value=False):
+            progress = api.read_facts(file_id, a)["progress"]
+            self.assertEqual((progress["waiting_for"], progress["eta_seconds"]), ("night", None))
         self.sql("UPDATE wiki_quote_extractions SET duration_seconds=120 WHERE document_id=:doc", doc=member)
         self.sql("UPDATE wiki_quote_requests SET started_at=now() WHERE document_id=:doc", doc=unevaluated)
         self.db.commit()

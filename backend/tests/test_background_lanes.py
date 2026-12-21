@@ -266,7 +266,7 @@ def _row(key, **values):
 class OverviewTest(unittest.TestCase):
     now = datetime(2026, 12, 18, 13, 0, tzinfo=timezone.utc)
 
-    def render(self, rows, settings=None, backup=None, local=datetime(2026, 12, 18, 14, 0), pending=0):
+    def render(self, rows, settings=None, backup=None, local=datetime(2026, 12, 18, 14, 0), pending=0, requested=False):
         tz = timezone(timedelta(hours=1))
         backup = backup or {"config": {"enabled": True, "time": "03:00"}, "is_running": False,
                             "last_run": {"status": "success", "started_at": self.now, "finished_at": self.now},
@@ -275,7 +275,8 @@ class OverviewTest(unittest.TestCase):
                 mock.patch.object(background_overview, "SettingsService") as service, \
                 mock.patch("app.services.backup.BackupService") as backup_service, \
                 mock.patch.object(background_schedule, "local_now", return_value=local.replace(tzinfo=tz)), \
-                mock.patch("app.services.wiki_quotes.pending_count", return_value=pending):
+                mock.patch("app.services.wiki_quotes.pending_count", return_value=pending), \
+                mock.patch("app.services.wiki_quotes.has_requests", return_value=requested):
             service.return_value.get_settings.return_value = settings or _settings()
             backup_service.return_value.get_status.return_value = backup
             result = background_overview.overview(mock.Mock(), now=self.now)
@@ -344,6 +345,12 @@ class OverviewTest(unittest.TestCase):
         lanes_ = self.render([], settings=_settings(ollama=SimpleNamespace(enabled=False, model="x")))
         self.assertEqual((lanes_["wiki_quotes"]["state"], lanes_["wiki_quotes"]["can_run_now"]), ("off", False))
         self.assertEqual(lanes_["wiki_quotes"]["next"]["text"], "Die lokale KI ist ausgeschaltet")
+
+    def test_manually_queued_facts_display_the_next_night_window(self):
+        settings = _settings(background=_background(wiki_quotes="off", night_start_hour=3))
+        for rows, requested in (([_row("wiki_quotes", state="requested")], False), ([], True)):
+            lane = self.render(rows, settings=settings, pending=2, requested=requested)["wiki_quotes"]
+            self.assertEqual((lane["state"], lane["next"]["at"].hour), ("waiting", 3))
 
     def test_silent_worker_and_running_summary(self):
         lanes_ = self.render([

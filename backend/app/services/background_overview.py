@@ -174,13 +174,16 @@ def _wiki_quotes(row, settings, now, db=None):
     pending = wiki_quotes.pending_count(db, settings) if db is not None else 0
     waiting = _count(pending, "Dokument offen", "Dokumente offen") if pending else None
     mode = settings.background.wiki_quotes
+    local = background_schedule.local_now()
+    window = background_schedule.window_of(settings)
+    requested = bool(row and row["state"] == "requested") or (db is not None and wiki_quotes.has_requests(db))
+    if not background_schedule.in_night_window(local, window) and (mode == "night" or requested):
+        return {**result, **({"state": "waiting"} if requested else {}), "progress": waiting,
+                "next": {"at": background_schedule.next_night_start(local, window)}}
+    if requested:
+        return {**result, "state": "requested", "progress": waiting, "next": {"text": REQUESTED_TEXT}}
     if mode == "off":
-        return {**result, "state": "off", "next": {"text": "nur über „Jetzt ausführen“"}}
-    if mode == "night":
-        local = background_schedule.local_now()
-        window = background_schedule.window_of(settings)
-        if not background_schedule.in_night_window(local, window):
-            return {**result, "progress": waiting, "next": {"at": background_schedule.next_night_start(local, window)}}
+        return {**result, "state": "off", "next": {"text": "auf Anforderung im Nachtfenster"}}
     return {**result, "progress": waiting,
             "next": {"text": "sobald Importe erledigt sind" if pending else "beim nächsten neuen Dokument"}}
 
@@ -285,7 +288,7 @@ def overview(db, *, now=None):
             logger.warning("background overview lane failed key=%s err=%s", key, exc)
             built = {"state": "unknown", "last": {}, "next": {}}
         state = built.pop("state", None) or (row["state"] if row else "unknown")
-        if row and row["state"] == "requested" and built.get("can_run_now"):
+        if key != "wiki_quotes" and row and row["state"] == "requested" and built.get("can_run_now"):
             state, built["next"] = "requested", {"text": REQUESTED_TEXT}
         if state == "running":
             built["can_run_now"] = False
