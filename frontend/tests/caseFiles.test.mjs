@@ -29,7 +29,7 @@ test('personal case files retain sidebar settings and route', () => {
   assert.deepEqual(buildSidebarShowCaseFilesPatch(false), {ui: {sidebar_show_case_files:false}});
 });
 
-import { participants, timeline, dateLabel } from '../src/utils/caseFiles.js';
+import { participants, participantSummaries, timeline, dateLabel } from '../src/utils/caseFiles.js';
 
 const detail = {
   events: [{ id: 'later', occurred_on: '2026-03-01' }, { id: 'early', occurred_on: '2023-02-01' }],
@@ -59,6 +59,22 @@ test('manual roles and inferred participants merge independently of input order'
     assert.equal(people[0].title, 'Firma GmbH');
   }
   assert.equal(participants(detail.links.filter(row => !row.correspondent_id))[0].title, 'Firma');
+});
+
+test('participants lead with the most, then the newest documents', () => {
+  const doc = (id, sender_id, document_date) => ({ id, document_id: id, sender_id, sender: sender_id, document_date });
+  const people = participants([
+    { id: 'm', correspondent_id: 'Anna', title: 'Anna' }, doc('1', 'Berg', '2024-01-01'), doc('2', 'Chor', '2026-01-01'),
+    doc('3', 'Dorn', '2022-05-01'), doc('4', 'Dorn', null), doc('5', 'Dorn', '2025-05-01'),
+  ]);
+  assert.deepEqual(people.map(person => person.id), ['Dorn', 'Chor', 'Berg', 'Anna']);
+  assert.deepEqual(people[0].documents.map(row => row.id), ['5', '3', '4']);
+  const { rows } = participantSummaries(people, id => id === 'Anna' ? 'person' : null);
+  assert.deepEqual(rows.map(row => [row.count, row.removable, row.kind]),
+    [[3, false, null], [1, false, null], [1, false, null], [0, true, 'person']]);
+  assert.deepEqual(rows[0].coverIds, ['5', '3', '4']);
+  assert.deepEqual([rows[0].first, rows[0].last].map(date => date.getFullYear()), [2022, 2025]);
+  assert.equal(rows[3].first, null);
 });
 
 import { filterByOrigin } from '../src/utils/caseFiles.js';

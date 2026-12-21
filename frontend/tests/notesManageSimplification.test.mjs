@@ -208,6 +208,7 @@ test('quick-block preview cards omit the redundant slash badge', () => {
 
 test('compact notes and document cards share one list language and management cards use the content surface', () => {
   const listTokens = readFileSync(new URL('../src/theme/lists.css', import.meta.url), 'utf8');
+  const noteRowsSource = readFileSync(new URL('../src/theme/noteListRows.css', import.meta.url), 'utf8');
   // Gemeinsame Tokens für Titel, Metazeile, Datum, Hover und Auswahl …
   for (const token of ['--pm-list-title', '--pm-list-meta', '--pm-list-date', '--pm-list-hover', '--pm-list-selected', '--pm-list-accent']) {
     assert.match(listTokens, new RegExp(`${token}:`));
@@ -216,7 +217,7 @@ test('compact notes and document cards share one list language and management ca
   for (const token of ['--pm-list-title', '--pm-list-date', '--pm-list-selected', '--pm-list-accent']) {
     const documentToken = token === '--pm-list-selected' ? '--pm-list-card-selected' : token;
     assert.match(documentsWorkspaceSource, new RegExp(`var\\(${documentToken}\\)`));
-    assert.match(workspaceSource, new RegExp(`var\\(${token}\\)`));
+    assert.match(noteRowsSource, new RegExp(`var\\(${token}\\)`));
   }
   assert.match(gridSource, /\.nmg-card \{[\s\S]*?background: var\(--pm-content-surface/);
 });

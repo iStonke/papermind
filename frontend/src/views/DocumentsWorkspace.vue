@@ -335,7 +335,8 @@
 
         <CaseFilesWorkspace v-if="isCaseFilesRoute" class="panel panel-dossiers"
           @open-note="leaveDossierRoute(); openLinkedNoteInWorkspace($event)"
-          @open-document="leaveDossierRoute(); openDocumentFromDashboard($event)" />
+          @open-document="leaveDossierRoute(); openDocumentFromDashboard($event)"
+          @open-correspondent="leaveDossierRoute(); handleDashboardCorrespondent($event)" />
 
         <WikiWorkspace
           v-if="isWikiRoute"

@@ -82,8 +82,15 @@
           <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-plus" :aria-label="tools.action.label"
             :title="tools.action.label" @click="tools.action.run()"><span class="tool-label">{{ tools.action.short }}</span></v-btn>
         </div>
+        <div v-if="showNoteSuggestionsPanel" class="tab-actions">
+          <v-btn ref="noteSuggestionsButton" variant="text" size="small" prepend-icon="mdi-note-search-outline"
+            aria-label="Passende Notizen" title="Passende Notizen" aria-haspopup="dialog"
+            :aria-expanded="noteSuggestionsOpen" @click="noteSuggestionsOpen = true">
+            <span class="tool-label">Passende Notizen</span>
+          </v-btn>
+        </div>
       </div>
-      <!-- Breit: Liste links, feste Lese-Spalte rechts (außer im Überblick). -->
+      <!-- Breit: Liste links, feste Lese-Spalte rechts (außer in Überblick, Fakten und Beteiligte). -->
       <div class="content" :class="{ docked }">
       <div :key="active" class="scroll" :aria-busy="overviewLoading || undefined">
         <section v-if="showStart" class="welcome">
@@ -123,9 +130,11 @@
             </button>
             <template v-if="notes.length">
               <div class="bar"><h2>Notizen</h2></div>
-              <button v-for="note in notes.slice(0,3)" :key="note.id" class="line" @click="inspect(note)">
-                <v-icon size="18">mdi-note-outline</v-icon><b>{{ note.title }}</b>
-              </button>
+              <div class="overview-notes">
+                <button v-for="note in notes.slice(0,3)" :key="note.id" class="line" @click="inspect(note)">
+                  <v-icon size="18">mdi-note-outline</v-icon><b>{{ note.title }}</b>
+                </button>
+              </div>
             </template>
             <div v-if="!history.length && !notes.length" class="bar">
               <v-btn variant="tonal" prepend-icon="mdi-plus" @click="pick('document')">Dokument zuordnen</v-btn>
@@ -200,29 +209,36 @@
           </aside>
         </div>
         <template v-else>
-          <div v-if="active === 'people'" class="directory">
-            <article v-for="person in people" :key="person.id" class="profile">
-              <header>
-                <span class="avatar" aria-hidden="true">{{ initials(person.title) }}</span>
-                <h2>{{ person.title }}</h2>
-                <div class="controls">
-                  <button @click="editRole(person)" :aria-label="(person.role ? 'Rolle bearbeiten für ' : 'Rolle hinzufügen für ') + person.title">
-                    <v-icon size="15">{{ person.role ? 'mdi-pencil-outline' : 'mdi-plus' }}</v-icon>
-                    {{ person.role || 'Rolle hinzufügen' }}
-                  </button>
-                  <v-btn v-if="person.link" icon="mdi-link-off" variant="text" size="small" aria-label="Manuelle Zuordnung lösen" @click="unlink(person.link)" />
-                </div>
-                <small>{{ person.link ? 'Manuell zugeordnet' : 'Aus Dokumenten übernommen' }}</small>
-              </header>
-              <section v-if="person.documents.length">
-                <h3>{{ person.documents.length === 1 ? 'Zugehöriges Dokument' : 'Zugehörige Dokumente' }}</h3>
-                <CaseFileShowcase :documents="person.documents" compact @open="inspect" />
-              </section>
-            </article>
-          </div>
-          <template v-else>
+          <template v-if="active === 'people'">
+            <CaseFilePeople :file-id="fileId" :people="people" @open="inspect" @edit-role="editRole" @unlink="unlink"
+              @open-profile="emit('open-correspondent', $event)" />
+            <p v-if="file.documents_truncated" class="truncated">
+              Berücksichtigt sind die neuesten {{ documents.length }} von {{ file.document_count }} Dokumenten.
+            </p>
+          </template>
+          <ul v-else-if="active === 'notes'" class="notes-ws__list case-notes-list">
+            <li v-for="note in notes" :key="note.id" class="notes-ws__item"
+              :class="{ 'is-active': isPreviewed(note) }">
+              <button type="button" class="notes-ws__item-select"
+                :aria-current="isPreviewed(note) ? 'true' : undefined" @click="inspect(note)">
+                <span class="notes-ws__item-head">
+                  <span class="notes-ws__item-title" :class="{ 'is-untitled': !note.title?.trim() }">
+                    {{ note.title?.trim() || 'Ohne Titel' }}
+                  </span>
+                  <time v-if="note.note_created" class="notes-ws__item-date" :datetime="note.note_created">
+                    {{ dateLabel(note.note_created) }}
+                  </time>
+                </span>
+                <span class="notes-ws__item-snippet">{{ note.note_text?.trim() || 'Leer' }}</span>
+              </button>
+              <button type="button" class="notes-ws__item-action" title="Zuordnung lösen" aria-label="Zuordnung lösen" @click="unlink(note)">
+                <v-icon size="16">mdi-link-off</v-icon>
+              </button>
+            </li>
+          </ul>
+          <template v-else-if="active === 'docs'">
             <!-- Miniaturansicht der Dokumente: große Vorschaubilder im Raster. -->
-            <div v-if="active === 'docs' && docView === 'grid' && shownDocuments.length" class="doc-grid">
+            <div v-if="docView === 'grid' && shownDocuments.length" class="doc-grid">
               <article v-for="row in shownDocuments" :key="row.id" class="tile"
                 :class="{ automatic: row.origin === 'rule', previewed: isPreviewed(row) }" @contextmenu="openRowMenu(row, $event)">
                 <button class="tile-open" :aria-label="'PDF öffnen – ' + docTitle(row)" @click="inspect(row)">
@@ -237,39 +253,36 @@
                   :aria-label="'Aktionen für ' + docTitle(row)" @click="openRowMenu(row, $event)" />
               </article>
             </div>
-            <article v-for="row in active === 'docs' ? (docView === 'grid' ? [] : shownDocuments) : notes" :key="row.id" class="row"
-              :class="{ automatic: row.origin === 'rule', previewed: isPreviewed(row) }" @contextmenu="row.document_id && openRowMenu(row, $event)">
-              <button v-if="row.document_id" :aria-label="'PDF öffnen – ' + docTitle(row)" @click="inspect(row)">
+            <article v-for="row in docView === 'list' ? shownDocuments : []" :key="row.id" class="row doc-row"
+              :class="{ automatic: row.origin === 'rule', previewed: isPreviewed(row) }"
+              @contextmenu="openRowMenu(row, $event)">
+              <button :aria-label="'PDF öffnen – ' + docTitle(row)" @click="inspect(row)">
                 <CaseFilePaper :id="row.document_id" />
               </button>
-              <v-icon v-else :icon="current.icon" />
               <button class="body" @click="inspect(row)">
                 <b>{{ docTitle(row) }}</b>
                 <small><v-icon v-if="row.origin === 'rule'" size="13" class="origin-mark" aria-label="Automatisch zugeordnet"
-                  title="Automatisch über die Regeln zugeordnet">mdi-auto-fix</v-icon>{{ row.note_id ? dateLabel(row.note_created) : [dateLabel(row.document_date), row.sender, row.document_type].filter(Boolean).join(' · ') }}</small>
-                <p v-if="row.note_text" class="snippet">{{ row.note_text }}</p>
+                  title="Automatisch über die Regeln zugeordnet">mdi-auto-fix</v-icon>{{ [dateLabel(row.document_date), row.sender, row.document_type].filter(Boolean).join(' · ') }}</small>
               </button>
-              <v-btn v-if="row.document_id" icon="mdi-dots-horizontal" variant="text" size="small"
+              <v-btn icon="mdi-dots-horizontal" variant="text" size="small"
                 :aria-label="'Aktionen für ' + docTitle(row)" @click="openRowMenu(row, $event)" />
-              <v-btn v-else icon="mdi-link-off" variant="text" size="small" aria-label="Zuordnung lösen" @click="unlink(row)" />
             </article>
-            <div v-if="active === 'docs' && !shownDocuments.length" class="filter-empty">
+            <div v-if="!shownDocuments.length" class="filter-empty">
               <p>{{ origin === 'rule' ? 'Die Regeln haben noch keine Dokumente gefunden.' : 'Keine manuell zugeordneten Dokumente.' }}</p>
               <v-btn v-if="origin === 'rule'" variant="text" @click="emit('edit', file, { automation: true })">Regeln anpassen</v-btn>
               <v-btn v-else variant="text" @click="pick('document')">Dokument zuordnen</v-btn>
             </div>
-            <p v-if="active === 'docs' && file.documents_truncated" class="truncated">
+            <p v-if="file.documents_truncated" class="truncated">
               Angezeigt werden die neuesten {{ documents.length }} von {{ file.document_count }} Dokumenten.
             </p>
           </template>
         </template>
-        <CaseFileSuggestions v-if="showSuggestions && !(docked && active === 'docs')" :file="file"
+        <CaseFileSuggestions v-if="showSuggestions && active !== 'notes' && !(docked && active === 'docs')" :file="file"
           :kind="current.kind || 'document'" :saving="saving" @preview="inspect" @assign="assignSuggestion" />
       </div>
       <aside v-if="docked" ref="readerEl" class="reader" aria-label="Lese-Ansicht">
-        <div class="facts" :class="{ 'facts--documents': active === 'docs' }">
-          <!-- Im Dokumente-Tab zeigt die Spalte die Archiv-Vorschläge. -->
-          <template v-if="active !== 'docs'">
+        <div class="facts" :class="{ 'facts--suggestions': hasSuggestionSidebar }">
+          <template v-if="!hasSuggestionSidebar">
             <h2 class="facts-title">Auf einen Blick</h2>
             <dl class="facts-metrics">
               <div>
@@ -319,13 +332,18 @@
               <time :datetime="file.updated_at">{{ new Date(file.updated_at).toLocaleDateString('de-DE') }}</time>
             </footer>
           </template>
-          <!-- Im Dokumente-Tab stehen die Archiv-Vorschläge hier statt unter der Liste. -->
-          <CaseFileSuggestions v-if="showSuggestions && active === 'docs'" :file="file" kind="document" heading="Aus dem Archiv"
+          <CaseFileSuggestions v-else-if="showSuggestions" :file="file" :kind="current.kind"
             side :saving="saving" @preview="inspect" @assign="assignSuggestion" />
         </div>
       </aside>
       </div>
     </template>
+    <BaseDialog v-if="showNoteSuggestionsPanel" v-model="noteSuggestionsOpen" title="Passende Notizen"
+      aria-label="Passende Notizen" side-panel width="min(480px, 100vw)" max-width="100%" :show-footer="false"
+      @close="restoreNoteSuggestionsFocus">
+      <CaseFileSuggestions :file="file" kind="note" side hide-heading class="note-suggestions-panel"
+        :style="{ '--accent': file.color || 'var(--pm-accent)' }" :saving="saving" @assign="assignSuggestion" />
+    </BaseDialog>
     <v-menu v-model="rowMenu.open" :target="rowMenu.target" location="bottom end" :offset="4">
       <v-list v-if="rowMenu.row" density="compact" class="pm-menu" min-width="230">
         <v-list-item prepend-icon="mdi-eye" title="PDF öffnen" @click="inspect(rowMenu.row)" />
@@ -420,7 +438,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { useNotesStore } from '../stores/notes.js';
-import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
+import { dateLabel, filterByOrigin, initials, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { factDocuments, factsNoteBody, factsStart } from '../utils/caseFileFacts.js';
 import { briefingActive, briefingStart, keyValues } from '../utils/caseFileBriefing.js';
@@ -433,11 +451,12 @@ import CaseFileBriefing from './CaseFileBriefing.vue';
 import CaseFileFacts from './CaseFileFacts.vue';
 import CaseFileFactsProgress from './CaseFileFactsProgress.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
+import CaseFilePeople from './CaseFilePeople.vue';
 import BaseDialog from './BaseDialog.vue';
 import DocumentPreviewOverlay from './DocumentPreviewOverlay.vue';
 
 const props = defineProps({ fileId: String, items: Array, categoryNames: Map, revision: Number });
-const emit = defineEmits(['edit', 'open', 'back', 'updated', 'open-note', 'open-document', 'favorite']);
+const emit = defineEmits(['edit', 'open', 'back', 'updated', 'open-note', 'open-document', 'open-correspondent', 'favorite']);
 const route = useRoute();
 const router = useRouter();
 const noteStore = useNotesStore();
@@ -522,16 +541,15 @@ async function toggleFavorite() {
   file.value.is_favorite = value;
   emit('favorite', { id: file.value.id, value });
 }
-function initials(title) {
-  return title.split(/[\s-]+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
-}
 const people = computed(() => participants(file.value.links));
 // Verknüpfte Dossiers (in beide Richtungen über Verknüpfungen, keine Hierarchie).
 const related = computed(() => {
   const links = new Map(file.value.links.filter(row => row.related_id).map(row => [row.related_id, row]));
   return props.items.flatMap(row => links.has(row.id) ? [{ id: row.id, title: row.title, link: links.get(row.id) }] : []);
 });
-const showSuggestions = computed(() => active.value !== 'facts' && (active.value !== 'timeline' || kind.value !== 'event') && !(active.value === 'docs' && origin.value === 'rule'));
+const showSuggestions = computed(() => active.value !== 'facts'
+  && (active.value !== 'timeline' || (kind.value !== 'event' && documentTotal.value === 0))
+  && !(active.value === 'docs' && origin.value === 'rule'));
 const empty = computed(() => !!file.value && !file.value.links.length && !file.value.events.length && !related.value.length);
 const documentAction = { title: 'Dokument zuordnen', hint: 'Aus dem Archiv auswählen', icon: 'mdi-file-document-outline', run: () => pick('document') };
 const eventAction = { title: 'Ereignis festhalten', hint: 'Ein Datum mit Details ergänzen', icon: 'mdi-calendar-outline', run: () => editEvent() };
@@ -572,12 +590,11 @@ const tabs = computed(() => [
   { key: 'overview', title: 'Überblick' },
   { key: 'timeline', title: 'Chronologie', count: history.value.length },
   { key: 'docs', title: 'Dokumente', kind: 'document', count: file.value?.document_count ?? documents.value.length,
-    icon: 'mdi-file-document-outline',
     action: 'Dokument zuordnen' },
   { key: 'facts', title: 'Fakten', count: facts.value?.facts.filter(fact => !fact.hidden).length || 0 },
-  { key: 'people', title: 'Beteiligte', kind: 'correspondent', count: people.value.length, icon: 'mdi-account-group-outline',
+  { key: 'people', title: 'Beteiligte', kind: 'correspondent', count: people.value.length,
     action: 'Beteiligte hinzufügen' },
-  { key: 'notes', title: 'Notizen', kind: 'note', count: notes.value.length, icon: 'mdi-note-outline',
+  { key: 'notes', title: 'Notizen', kind: 'note', count: notes.value.length,
     action: 'Notiz zuordnen' },
 ]);
 // Der zuletzt gezeigte Tab wird je Dossier im Browser gemerkt; die
@@ -991,7 +1008,7 @@ function previewOrigin(item) {
 function thumbnailNear(element) {
   for (let node = element, depth = 0; node && depth < 5; node = node.parentElement, depth += 1) {
     if (node.classList?.contains('detail')) break;
-    const paper = node.classList?.contains('paper') ? node : node.querySelector?.('.paper');
+    const paper = node.classList?.contains('paper') ? node : node.querySelector?.('.paper, .cdg-doc__page');
     if (paper) return paper;
   }
   return null;
@@ -1021,8 +1038,17 @@ onMounted(() => {
   if (detailEl.value) resizeObserver.observe(detailEl.value);
 });
 onBeforeUnmount(() => resizeObserver?.disconnect());
-// Überblick und Fakten nutzen die ganze Breite; die Vorschau öffnet dort als Fläche darüber.
-const docked = computed(() => wide.value && !!file.value && !['overview', 'facts'].includes(active.value));
+// Überblick, Fakten und Beteiligte nutzen die ganze Breite; die Vorschau öffnet dort als Fläche darüber.
+const docked = computed(() => wide.value && !!file.value && !['overview', 'facts', 'people'].includes(active.value));
+const hasSuggestionSidebar = computed(() => active.value === 'docs' || active.value === 'notes');
+const showNoteSuggestionsPanel = computed(() => !!file.value && active.value === 'notes' && !docked.value);
+const noteSuggestionsOpen = ref(false);
+const noteSuggestionsButton = ref(null);
+watch(showNoteSuggestionsPanel, show => { if (!show) noteSuggestionsOpen.value = false; });
+async function restoreNoteSuggestionsFocus() {
+  await nextTick();
+  noteSuggestionsButton.value?.$el.focus();
+}
 // Vollbild: die Vorschau der Lese-Spalte als große Fläche über dem ganzen Dossier
 // (Übergang im DocumentPreviewOverlay). Zurückgesetzt wird erst beim nächsten
 // Öffnen: Beim Schließen sprang die ausblendende Fläche sonst per Teleport in
@@ -1036,7 +1062,7 @@ watch(() => file.value ? active.value + '|' + docked.value : '', () => { preview
 watch(previewId, async id => {
   if (!id || !docked.value) return;
   await nextTick();
-  detailEl.value?.querySelector('.scroll .previewed')?.scrollIntoView({ block: 'nearest' });
+  detailEl.value?.querySelector('.scroll :is(.previewed, .case-notes-list .is-active)')?.scrollIntoView({ block: 'nearest' });
 });
 const documentTotal = computed(() => file.value?.document_count ?? documents.value.length);
 const originSplit = computed(() => {
@@ -1150,6 +1176,8 @@ async function submit() {
 }
 </script>
 
+<style scoped src="../theme/noteListRows.css"></style>
+
 <style scoped>
 .detail {
   --ink: color-mix(in srgb, var(--accent) 78%, rgb(var(--v-theme-on-surface)));
@@ -1216,7 +1244,7 @@ nav span { font-size: .76rem; margin-left: 4px; }
 .content { display: flex; flex: 1; min-height: 0; }
 .content > .scroll { min-width: 0; }
 /* Listeneinträge werden auf breiten Flächen nicht endlos gestreckt. */
-.row, .year, .directory, .filter-empty, .truncated { max-width: 980px; }
+.row, .year, .filter-empty, .truncated { max-width: 980px; }
 .row.previewed { background: var(--wash); box-shadow: inset 3px 0 0 var(--accent); }
 .row.point.previewed { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 /* Lese-Spalte: Vorschau fest neben der Liste; ohne Auswahl die Eckdaten des Dossiers. */
@@ -1225,8 +1253,14 @@ nav span { font-size: .76rem; margin-left: 4px; }
   border-left: 1px solid var(--line); background: rgba(var(--v-theme-on-surface), .018);
 }
 .reader :deep(.doc-overlay) { background: rgb(var(--v-theme-surface)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.note-suggestions-panel {
+  --line: rgba(var(--v-theme-on-surface), .10);
+  --muted: rgba(var(--v-theme-on-surface), .68);
+  --ink: color-mix(in srgb, var(--accent) 78%, rgb(var(--v-theme-on-surface)));
+  --wash: color-mix(in srgb, var(--accent) 10%, transparent);
+}
 .facts { display: grid; gap: 18px; padding: 24px clamp(20px, 3cqw, 36px) 32px; }
-.facts--documents { min-height: 100%; padding-block: 24px; }
+.facts--suggestions { min-height: 100%; padding-block: 24px; }
 .facts-title { font-size: 1.05rem; font-weight: 650; letter-spacing: -.015em; }
 .facts-metrics { margin: 0; min-width: 0; }
 .facts dt { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: .79rem; }
@@ -1299,9 +1333,15 @@ aside { border-left: 1px solid var(--line); padding-left: 24px; min-width: 0; }
 .bar:not(:first-child) { margin-top: 24px; }
 h2 { font-size: 1rem; font-weight: 620; overflow-wrap: anywhere; min-width: 0; flex: 1; }
 .line, .row { width: 100%; padding: 14px 6px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .10); text-align: left; }
+.doc-row { padding-inline-start: 13px; }
+.case-notes-list { max-width: 980px; --notes-row-action-space: 28px; }
+.case-notes-list .notes-ws__item-action:hover {
+  background: color-mix(in srgb, var(--pm-accent, #006b75) 12%, transparent);
+  color: var(--pm-accent, #006b75);
+}
 .line:hover, .row:has(button.body:hover) { background: rgba(var(--v-theme-on-surface), .045); }
 /* Trennlinien nur zwischen Einträgen, nicht unter dem letzten. */
-article.row:not(.point):last-of-type { border-bottom: 0; }
+article.row:not(.point):last-of-type, .overview-notes > .line:last-child { border-bottom: 0; }
 .body, .line b { flex: 1; min-width: 0; text-align: left; }
 b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere; }
 .body p { margin-top: 6px; font-size: .87rem; }
@@ -1328,7 +1368,6 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 .point + .point { margin-top: 12px; }
 .marker { position: absolute; top: 20px; left: -42px; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 13%, rgb(var(--v-theme-surface))); }
 .truncated { margin: 12px 4px; font-size: .8rem; color: var(--muted); }
-.snippet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); }
 .form { display: grid; gap: 14px; padding-top: 6px; }
 .chosen-contact { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: rgba(var(--v-theme-primary), .055); overflow-wrap: anywhere; }
 .chosen-contact .avatar { flex: none; background: rgba(var(--v-theme-primary), .1); color: rgb(var(--v-theme-primary)); }
@@ -1400,23 +1439,10 @@ nav button[aria-pressed=true] span { background: var(--wash); }
 aside .line { gap: 12px; padding: 10px 6px; border: 0; border-radius: 12px; }
 aside .bar { margin-bottom: 6px; }
 .tools { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
-.tools button, .controls > button:first-child { display: flex; align-items: center; gap: 10px; padding: 10px; color: var(--ink); font-size: .86rem; font-weight: 550; border-radius: 10px; }
+.tools button { display: flex; align-items: center; gap: 10px; padding: 10px; color: var(--ink); font-size: .86rem; font-weight: 550; border-radius: 10px; }
 .tools button { width: 100%; }
-.tools button:hover, .controls > button:first-child { background: var(--wash); }
-.profile { display: grid; grid-template-columns: minmax(220px, 28%) minmax(0,1fr); gap: clamp(18px,3cqw,40px); padding: 24px 0; border-top: 1px solid var(--line); }
-/* Trennlinien nur zwischen Beteiligten; der erste schließt direkt an die Tab-Zeile an. */
-.profile:first-child { border-top: 0; padding-top: 8px; }
-.profile header { align-self: start; overflow-wrap: anywhere; }
-.profile .avatar { width: 62px; height: 62px; border-radius: 20px; font-size: 1.28rem; margin-bottom: 16px; }
-.profile h2 { font-size: 1.24rem; letter-spacing: -.02em; }
-.profile h3 { font-size: .9rem; font-weight: 600; margin-bottom: 14px; }
-.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
-.controls > button:first-child { padding: 6px 10px; gap: 6px; max-width: 100%; }
-.profile:not(:has(section)) { grid-template-columns: 1fr; }
+.tools button:hover { background: var(--wash); }
 @container (max-width: 780px) {
-  .profile { grid-template-columns: minmax(0,1fr); }
-  .profile .avatar { float: left; margin: 0 14px 10px 0; width: 48px; height: 48px; border-radius: 14px; }
-  .controls { clear: both; }
   .overview .bar h2 { flex-basis: auto; }
 }
 

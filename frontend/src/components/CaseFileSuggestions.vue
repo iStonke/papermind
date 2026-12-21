@@ -1,13 +1,16 @@
 <template>
   <section v-if="busy || failed || items.length || emptyInSidebar"
-    :class="{ side, 'side--empty': emptyInSidebar }" :aria-label="title" aria-live="polite">
-    <h2 v-if="items.length">{{ title }}<span v-if="side" class="count">{{ items.length }}</span></h2>
+    :class="{ side, 'side--empty': emptyInSidebar, 'suggestions-loaded': items.length && settingsStore.animationsEnabled }"
+    :aria-label="title" aria-live="polite">
+    <h2 v-if="items.length && !hideHeading">{{ title }}<span v-if="side" class="count">{{ items.length }}</span></h2>
     <p v-if="busy">Archiv wird durchsucht …</p>
     <p v-else-if="failed">Vorschläge nicht verfügbar. <button @click="retry++">Erneut versuchen</button></p>
     <div v-else-if="emptyInSidebar" class="empty">
-      <span class="empty__icon" aria-hidden="true"><v-icon size="29">mdi-file-search-outline</v-icon></span>
-      <h2>Keine passenden Dokumente</h2>
-      <p>Für dieses Dossier gibt es derzeit keine weiteren Vorschläge aus deinem Archiv.</p>
+      <span class="empty__icon" aria-hidden="true">
+        <v-icon size="29">{{ kind === 'note' ? 'mdi-note-search-outline' : 'mdi-file-search-outline' }}</v-icon>
+      </span>
+      <h2>{{ kind === 'note' ? 'Keine passenden Notizen' : 'Keine passenden Dokumente' }}</h2>
+      <p v-if="kind === 'document'">Für dieses Dossier gibt es derzeit keine weiteren Vorschläge aus deinem Archiv.</p>
     </div>
     <div v-else class="results">
       <article v-for="item in items" :key="item.id">
@@ -38,32 +41,33 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { apiGet } from '../api/client.js';
+import { useSettingsStore } from '../stores/settings.js';
 import { dateLabel } from '../utils/caseFiles.js';
 import CaseFilePaper from './CaseFilePaper.vue';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 
 const { formatFilename } = useDocumentTitles();
+const settingsStore = useSettingsStore();
 // Dokumenttitel folgen der Einstellung „Dateiendung anzeigen“.
 const label = item => (item.document_id ? formatFilename(item.title) : item.title);
 
 const props = defineProps({
   file: Object, saving: Boolean, kind: { type: String, required: true },
-  /** Eigene, kürzere Überschrift (z. B. in der Seitenspalte). */
-  heading: { type: String, default: '' },
   /** Kompakte Darstellung in einer Seitenspalte. */
   side: Boolean,
+  hideHeading: Boolean,
 });
 defineEmits(['preview', 'assign']);
 const headings = {
-  document: 'Passende Dokumente aus deinem Archiv',
+  document: 'Passende Dokumente',
   correspondent: 'Mögliche Beteiligte',
   note: 'Passende Notizen',
 };
-const title = computed(() => props.heading || headings[props.kind]);
+const title = computed(() => headings[props.kind]);
 const items = ref([]);
 const busy = ref(false);
 const failed = ref(false);
-const emptyInSidebar = computed(() => props.side && props.kind === 'document'
+const emptyInSidebar = computed(() => props.side && (props.kind === 'document' || props.kind === 'note')
   && !busy.value && !failed.value && !items.value.length);
 const retry = ref(0);
 watch([() => props.file, () => props.kind, retry], async ([file, kind], _, cleanup) => {
@@ -84,6 +88,12 @@ watch([() => props.file, () => props.kind, retry], async ([file, kind], _, clean
 </script>
 <style scoped>
 section { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 22px; }
+@media (prefers-reduced-motion: no-preference) {
+  .suggestions-loaded { animation: case-suggestions-in var(--pm-duration-normal, 210ms) var(--pm-easing-decel, ease-out); }
+}
+@keyframes case-suggestions-in {
+  from { opacity: 0; }
+}
 h2 { font-size: 1.05rem; margin-bottom: 16px; }
 p, small, time, .preview > span:not(.stage) { color: var(--muted); font-size: .79rem; }
 p button { text-decoration: underline; }

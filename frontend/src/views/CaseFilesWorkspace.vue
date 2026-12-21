@@ -3,7 +3,8 @@
     <CaseFileDetail v-if="fileId" :key="fileId" :file-id="fileId" :items="items"
       :category-names="categoryNames" :revision="revision" @edit="edit" @open="openFile"
       @back="openFile(null)" @updated="syncRow" @favorite="({ id, value }) => setFavorite(id, value)"
-      @open-note="emit('open-note', $event)" @open-document="emit('open-document', $event)" />
+      @open-note="emit('open-note', $event)" @open-document="emit('open-document', $event)"
+      @open-correspondent="emit('open-correspondent', $event)" />
     <template v-else>
     <PmListHeader v-model:search="filters.search" v-model:view-mode="mode" title="Dossiers"
       :search-disabled="!items.length" :view-modes="modes" search-label="Dossiers durchsuchen" search-placeholder="Dossiers durchsuchen …">
@@ -233,7 +234,7 @@ import PmListHeader from '../components/PmListHeader.vue';
 import PmEmptyState from '../components/PmEmptyState.vue';
 import BaseDialog from '../components/BaseDialog.vue';
 
-const emit = defineEmits(['open-note', 'open-document']);
+const emit = defineEmits(['open-note', 'open-document', 'open-correspondent']);
 const route = useRoute();
 const router = useRouter();
 const fileId = computed(() => route.params.fileId);

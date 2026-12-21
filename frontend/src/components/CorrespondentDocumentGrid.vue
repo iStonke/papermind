@@ -8,7 +8,7 @@
   am Ende nach. Das Laden der Dokumente bleibt beim Aufrufer.
 -->
 <template>
-  <div ref="rootEl" class="cdg" :class="[`cdg--${size}`, `cdg--${layout}`]">
+  <div ref="rootEl" class="cdg" :class="[`cdg--${size}`, `cdg--${layout}`, { 'cdg--frameless': frameless, 'cdg--fanned': fanned, 'is-fan-waiting': fanWaiting }]">
     <p v-if="failed && !documents.length" class="cdg__state" role="alert">
       Dokumente konnten nicht geladen werden.
       <button type="button" class="cdg__link" @click="emit('retry')">Erneut versuchen</button>
@@ -56,7 +56,7 @@
         >
           <span class="cdg-doc__page" aria-hidden="true">
             <v-icon :size="size === 'regular' ? 28 : 24">mdi-file-document-outline</v-icon>
-            <img :key="doc.updated_at" :src="thumbnail(doc)" alt="" loading="lazy" decoding="async" @error="$event.target.hidden = true">
+            <img :key="doc.updated_at" :src="thumbnail(doc)" alt="" :loading="fanned && index < FAN_LIMIT ? 'eager' : 'lazy'" decoding="async" @error="$event.target.hidden = true">
           </span>
           <span class="cdg-doc__title" :title="titleOf(doc)">{{ titleOf(doc) }}</span>
           <!-- Eine feste Fußzeile: Datum links, Dokumenttyp rechts. -->
@@ -73,7 +73,7 @@
         {{ loadingMore ? 'Lädt …' : `Weitere ${total - documents.length} laden` }}
       </button>
     </div>
-    <DocumentPreviewOverlay v-model="previewId" :items="overlayItems" :thumbnail="previewThumbnail" :container="previewContainer" @closed="focusTile" />
+    <DocumentPreviewOverlay v-if="!externalPreview" v-model="previewId" :items="overlayItems" :thumbnail="previewThumbnail" :container="previewContainer" @closed="focusTile" />
 
     <p v-if="loadMoreFailed" class="cdg__state cdg__state--center" role="status">
       Weitere Dokumente konnten nicht geladen werden.
@@ -85,10 +85,12 @@
 <script setup>
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { getDocumentTitle } from '../utils/documentTitles.js';
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import DocumentPreviewOverlay from './DocumentPreviewOverlay.vue';
 import PmInlineEmptyState from './PmInlineEmptyState.vue';
 import { documentThumbnailUrl } from '../api/documents.js';
+import { motionOff } from '../utils/expandPanel.js';
+import { FAN_LIMIT, fanOut } from '../utils/fanOut.js';
 
 const props = defineProps({
   documents: { type: Array, required: true },
@@ -102,16 +104,48 @@ const props = defineProps({
   label: { type: String, default: 'Dokumente' },
   emptyText: String,
   showType: Boolean,
+  /** Vorschau übernimmt der Aufrufer (open-document) statt des eigenen Overlays. */
+  externalPreview: Boolean,
+  /** Ohne Karte: das Blatt liegt direkt auf der Fläche, Titel und Datum darunter. */
+  frameless: Boolean,
+  /** Mehrere Blätter beim Erscheinen auffächern; liefert das Element, aus dem der Stapel kommt. */
+  fanFrom: { type: Function, default: null },
   previewContainer: { type: String, default: undefined },
   /** compact = in Sammlungs-Panels, regular = eigenständig im Profil. */
   size: { type: String, default: 'regular', validator: (v) => ['compact', 'regular'].includes(v) },
   /** grid = mehrzeiliges Raster, row = eine waagerecht scrollende Reihe (lädt am Ende nach). */
   layout: { type: String, default: 'grid', validator: (v) => ['grid', 'row'].includes(v) },
 });
-const emit = defineEmits(['load-more', 'retry']);
+const emit = defineEmits(['load-more', 'retry', 'open-document']);
 
 // ── Große Vorschau als Overlay; ←/→ blättern durch die geladenen Dokumente ──
 const rootEl = ref(null);
+
+// ── Fächer beim Öffnen: kurz auf die Bilder warten, dann gemeinsam loslegen ──
+const FAN_IMAGE_WAIT_MS = 300;
+const fanned = Boolean(props.fanFrom) && props.documents.length > 1 && !motionOff();
+const fanWaiting = ref(fanned);
+let fanAnimations = [];
+let unmounted = false;
+onMounted(async () => {
+  if (!fanned) return;
+  const tiles = [...rootEl.value.querySelectorAll('.cdg-doc')].slice(0, FAN_LIMIT);
+  const images = tiles.map((tile) => tile.querySelector('img')?.decode?.().catch(() => {}));
+  await Promise.race([Promise.all(images), new Promise((resolve) => { setTimeout(resolve, FAN_IMAGE_WAIT_MS); })]);
+  if (unmounted) return;
+  fanAnimations = fanOut({
+    sheets: tiles.map((tile) => tile.querySelector('.cdg-doc__page')),
+    labels: [...rootEl.value.querySelectorAll('.cdg-doc__title, .cdg-doc__foot')],
+    anchor: props.fanFrom(),
+    bounds: rootEl.value,
+  });
+  fanWaiting.value = false;
+});
+onBeforeUnmount(() => {
+  unmounted = true;
+  fanAnimations.forEach((animation) => animation.cancel());
+});
+
 const previewId = ref(null);
 const previewThumbnail = ref(null);
 const overlayItems = computed(() => props.documents.map(doc => ({
@@ -121,6 +155,10 @@ const overlayItems = computed(() => props.documents.map(doc => ({
   document_date: doc.document_date || null,
 })));
 function openPreview(id, button) {
+  if (props.externalPreview) {
+    emit('open-document', id);
+    return;
+  }
   previewThumbnail.value = button.querySelector('.cdg-doc__page');
   previewId.value = id;
 }
@@ -316,10 +354,37 @@ function formatDate(iso) {
 .cdg--row .cdg__grid--peek { --cdg-peek: 30px; }
 .cdg--row .cdg__grid:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; }
 
+/* Ohne Karte: nur das Blatt hat eine Kante. Beim Überfahren hebt es sich an. */
+.cdg--frameless { --cdg-gap: 18px; --cdg-page: 200px; }
+.cdg--frameless .cdg__grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 142px), 160px)); }
+.cdg--frameless .cdg-doc__face { padding: 0; border: 0; border-radius: 4px; background: none; }
+.cdg--frameless .cdg-doc__face:hover { transform: none; }
+.cdg--frameless .cdg-doc__face:focus-visible { outline-offset: 4px; }
+.cdg--frameless .cdg-doc__page { margin-bottom: 8px; }
+.cdg--frameless .cdg-doc__page img {
+  margin: auto auto 0 0;
+  border-radius: 4px;
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 16%, transparent), 0 6px 16px -6px color-mix(in srgb, #000 34%, transparent);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+.cdg--frameless .cdg-doc__face:is(:hover, :focus-visible) img {
+  transform: translateY(-4px);
+  box-shadow: 0 2px 4px color-mix(in srgb, #000 18%, transparent), 0 12px 22px -8px color-mix(in srgb, #000 46%, transparent);
+}
+/* Der Fächer (utils/fanOut.js) ersetzt das gestaffelte Einblenden. */
+.cdg--fanned .cdg-doc { animation: none; }
+.cdg--fanned .cdg-doc__page { transform-origin: 50% 100%; }
+.is-fan-waiting .cdg__grid { opacity: 0; }
+/* Kurze Titel lassen keine Lücke vor dem Datum. */
+.cdg--frameless .cdg-doc__title { height: auto; }
+.cdg--frameless .cdg-doc__foot { margin-top: 0; }
+
 @media (prefers-reduced-motion: reduce) {
+  .cdg--frameless .cdg-doc__page img { transition: none; }
   .cdg-doc { animation: none !important; }
   .cdg-doc__face { transition: none; }
 }
 :global(.pm-no-animations) .cdg-doc { animation: none !important; }
-:global(.pm-no-animations) .cdg-doc__face { transition: none; }
+:global(.pm-no-animations) .cdg-doc__face,
+:global(.pm-no-animations) .cdg-doc__page img { transition: none !important; }
 </style>

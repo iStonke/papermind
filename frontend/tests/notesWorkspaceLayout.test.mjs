@@ -7,6 +7,10 @@ const workspaceSource = await readFile(
   new URL('../src/views/NotesWorkspace.vue', import.meta.url),
   'utf8',
 );
+const noteListRowsStyle = await readFile(
+  new URL('../src/theme/noteListRows.css', import.meta.url),
+  'utf8',
+);
 const appSidebarSource = await readFile(
   new URL('../src/components/AppSidebar.vue', import.meta.url),
   'utf8',
@@ -154,7 +158,8 @@ test('notes list follows the shared title, toolbar, and row hierarchy', () => {
   assert.match(templateSource, /:actions="toolbarActions"/);
   assert.match(templateSource, /:show-selection="false"/);
   assert.match(templateSource, /notes-ws__item-snippet/);
-  assert.match(workspaceSource, /notes-ws__item\.is-active/);
+  assert.match(workspaceSource, /noteListRows\.css/);
+  assert.match(noteListRowsStyle, /notes-ws__item\.is-active/);
   const compactListTemplate = templateSource.slice(0, templateSource.indexOf('<Transition name="notes-ws-manage"'));
   assert.match(compactListTemplate, /aria-label="Notizen durchsuchen"/);
   assert.doesNotMatch(compactListTemplate, /notes-ws__toggle/);

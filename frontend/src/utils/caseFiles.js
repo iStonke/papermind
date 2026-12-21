@@ -54,7 +54,27 @@ export function participants(links) {
     if (link.correspondent_id) Object.assign(person, { title: link.title, role: link.role, link });
     if (link.document_id) person.documents.push(link);
   }
-  return [...people.values()].sort((a, b) => a.title.localeCompare(b.title, 'de'));
+  for (const person of people.values()) {
+    person.documents.sort((a, b) => (b.document_date || '').localeCompare(a.document_date || ''));
+  }
+  // Wer die meisten (dann die neuesten) Dokumente beiträgt, steht vorn.
+  const latest = person => person.documents[0]?.document_date || '';
+  return [...people.values()].sort((a, b) => b.documents.length - a.documents.length
+    || latest(b).localeCompare(latest(a)) || a.title.localeCompare(b.title, 'de'));
+}
+
+/** Beteiligte in der Form der Mitglieder-Kacheln (vgl. collectionMemberSummaries). */
+export function participantSummaries(people, kindOf = () => null) {
+  const rows = people.map(({ id, title, role, link, documents }) => {
+    const dates = documents.map(doc => doc.document_date).filter(Boolean).sort().map(day => new Date(day.slice(0, 10) + 'T12:00:00'));
+    return { id, name: title, role: role || '', kind: kindOf(id), removable: !!link, tone: 'var(--pm-accent)', count: documents.length,
+      first: dates[0] || null, last: dates.at(-1) || null, coverIds: documents.slice(0, 3).map(doc => doc.document_id) };
+  });
+  return { rows, direct: { count: 0 } };
+}
+
+export function initials(title) {
+  return title.split(/[\s-]+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
 }
 
 export function timeline(file, filter = 'all', ascending = false) {

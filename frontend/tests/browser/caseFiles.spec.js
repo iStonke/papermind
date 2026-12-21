@@ -172,3 +172,182 @@ test('only the docked dossier PDF preview hides the page-count badge', async ({ 
   const expanded = page.getByRole('region', { name: 'Vorschau: Übergabeprotokoll' });
   await expect(expanded.getByTitle('2 Seiten', { exact: true })).toBeVisible();
 });
+
+test('participants reuse the member tiles with a document panel below the row', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const senders = { Stadtbau: 8, 'Nordstrom Energie': 5, 'Kanzlei Berger': 2, 'Hausrat Direkt': 1 };
+  const links = Object.entries(senders).flatMap(([sender, count]) => Array.from({ length: count }, (_, index) => ({
+    id: `${sender}-${index}`, document_id: `doc-${sender}-${index}`, title: `${sender} Schreiben ${index + 1}`, origin: 'manual',
+    sender, sender_id: sender, document_type: 'Brief', document_date: `${2026 - index}-02-01`,
+  })));
+  links.push({ id: 'person', correspondent_id: 'mk', title: 'Mara Klein', role: 'Hausmeisterdienst' });
+  const file = {
+    id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+    default_view: 'people', document_count: 16, links, events: [],
+  };
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+    if (pathname === '/api/case-files/case-1') return route.fulfill({ json: file });
+    if (pathname === '/api/case-files/case-1/facts') return route.fulfill({ json: { facts: [] } });
+    if (pathname === '/api/correspondents') return route.fulfill({ json: { items: [{ id: 'mk', name: 'Mara Klein', kind: 'person' }] } });
+    if (pathname.endsWith('/thumbnail')) return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="594"><rect width="420" height="594" fill="#fff" stroke="#ccc"/><path d="M40 60h160M40 130h340M40 150h340M40 170h300M40 230h340M40 250h260" stroke="#999" stroke-width="6"/></svg>` });
+    if (pathname.endsWith('/file')) return route.fulfill({ contentType: 'application/pdf', body: syntheticDocumentPdf() });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await openWorkspace(page);
+  await page.getByRole('button', { name: /Wohnung öffnen/ }).click();
+
+  const list = page.getByRole('list', { name: 'Beteiligte', exact: true });
+  await expect(list.locator('.cmt__name-text')).toHaveText(['Stadtbau', 'Nordstrom Energie', 'Kanzlei Berger', 'Hausrat Direkt', 'Mara Klein']);
+  await expect(page.getByRole('complementary', { name: 'Lese-Ansicht' })).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Anteil je Mitglied' })).toHaveCount(0);
+  await expect(list.getByRole('button', { name: 'Rolle bearbeiten für Mara Klein' })).toHaveText('Hausmeisterdienst');
+  await expect(list.getByRole('button', { name: /Zuordnung von .* lösen/ })).toHaveCount(1);
+  await expect(list.locator('.cmt')).toHaveCount(5);
+  await expect(page.getByRole('button', { name: 'Beteiligte hinzufügen' })).toHaveCount(1);
+
+  await list.getByRole('button', { name: 'Nordstrom Energie: 5 Dokumente aufklappen' }).click();
+  const panel = page.getByRole('region', { name: 'Dokumente von Nordstrom Energie' });
+  await expect(panel.locator('.cdg-doc')).toHaveCount(5);
+  const [listBox, panelBox] = [await list.boundingBox(), await panel.boundingBox()];
+  expect(Math.abs(listBox.width - panelBox.width)).toBeLessThan(2);
+
+  // Rolle bearbeiten lässt das Panel offen; eine andere Kachel wechselt die Person.
+  await list.getByRole('button', { name: 'Rolle hinzufügen für Nordstrom Energie' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
+  await expect(panel).toBeVisible();
+  await list.getByRole('button', { name: 'Kanzlei Berger: 2 Dokumente aufklappen' }).click();
+  const office = page.getByRole('region', { name: 'Dokumente von Kanzlei Berger' });
+  const fans = () => page.evaluate(() => document.getAnimations().filter(animation => animation.id === 'doc-fan').length);
+  expect(await fans()).toBe(0); // reduzierte Bewegung
+  await office.getByRole('button', { name: 'Kanzlei Berger Schreiben 2 groß anzeigen' }).click();
+  await expect(page.getByRole('region', { name: 'Vorschau: Kanzlei Berger Schreiben 2' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Mehrere Dokumente fächern beim Öffnen auf und landen an ihrem Platz, ein einzelnes nicht.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await list.getByRole('button', { name: 'Stadtbau: 8 Dokumente aufklappen' }).click();
+  await expect.poll(fans).toBe(8);
+  // Auch voll aufgefächert (samt Überschwingen) bleibt alles in der Schublade.
+  const outside = await page.evaluate(() => {
+    const running = document.getAnimations().filter(animation => animation.id?.startsWith('doc-fan'));
+    const { left } = document.querySelector('.cmt-panel').getBoundingClientRect();
+    let worst = 0;
+    for (const time of [250, 320, 400]) {
+      running.forEach(animation => { animation.pause(); animation.currentTime = time; });
+      for (const sheet of document.querySelectorAll('.cdg-doc__page img')) worst = Math.max(worst, left - sheet.getBoundingClientRect().left);
+    }
+    running.forEach(animation => animation.play());
+    return worst;
+  });
+  expect(outside).toBe(0);
+  await expect.poll(fans).toBe(0);
+  const sheets = page.getByRole('region', { name: 'Dokumente von Stadtbau' }).locator('.cdg-doc__page');
+  expect(await sheets.evaluateAll(all => all.map(sheet => getComputedStyle(sheet).transform))).toEqual(Array(8).fill('none'));
+  await list.getByRole('button', { name: 'Hausrat Direkt: 1 Dokument aufklappen' }).click();
+  await expect(page.getByRole('region', { name: 'Dokumente von Hausrat Direkt' })).toBeVisible();
+  expect(await fans()).toBe(0);
+});
+
+test('dossier note suggestions stay in the sidebar on wide and narrow layouts', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const file = {
+    id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+    default_view: 'notes', document_count: 0, events: [],
+    links: [{ id: 'link-1', note_id: 'note-1', title: 'Umzugsplan' }],
+  };
+  const base = `/api/case-files/${file.id}`;
+  const suggestion = { note_id: 'note-2', title: 'Übergabe', snippet: 'Schlüssel bei der Übergabe', reason: 'Passend zum Titel' };
+  const assignments = [];
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+    if (pathname === base) return route.fulfill({ json: file });
+    if (pathname === base + '/facts') return route.fulfill({ json: { facts: [] } });
+    if (pathname === base + '/summary') return route.fulfill({ json: { summary: null } });
+    if (pathname === base + '/suggestions' && searchParams.get('kind') === 'note') {
+      return route.fulfill({ json: { items: assignments.length ? [] : [suggestion] } });
+    }
+    if (pathname === base + '/links' && request.method() === 'POST') {
+      assignments.push(request.postDataJSON());
+      file.links.push({ id: 'link-2', note_id: suggestion.note_id, title: suggestion.title });
+      return route.fulfill({ json: {}, status: 201 });
+    }
+    return route.fulfill({ json: { items: [] } });
+  });
+
+  await openWorkspace(page);
+  await page.getByRole('button', { name: /Wohnung öffnen/ }).click();
+  const list = page.locator('.case-notes-list');
+  const reader = page.getByRole('complementary', { name: 'Lese-Ansicht' });
+  const section = page.getByRole('region', { name: 'Passende Notizen' });
+  await expect(reader.getByRole('region', { name: 'Passende Notizen' })).toContainText('Übergabe');
+  await expect(section).toHaveCount(1);
+  await expect(reader.getByRole('heading', { name: 'Auf einen Blick' })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 540, height: 900 });
+  await expect(reader).toHaveCount(0);
+  await expect(section).toHaveCount(0);
+  const trigger = page.getByRole('button', { name: 'Passende Notizen', exact: true });
+  await trigger.click();
+  const panel = page.getByRole('dialog', { name: 'Passende Notizen' });
+  await expect(panel.getByRole('region', { name: 'Passende Notizen' })).toContainText('Übergabe');
+  await expect(section).toHaveCount(1);
+  await panel.getByRole('button', { name: 'Übergabe zuordnen' }).click();
+  await expect(panel.getByText('Keine passenden Notizen')).toBeVisible();
+  expect(assignments).toEqual([{ kind: 'note', target_id: 'note-2' }]);
+  await panel.getByRole('button', { name: 'Dialog schließen' }).click();
+  await expect(panel).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(list.getByText('Übergabe', { exact: true })).toBeVisible();
+});
+
+test('the chronology removes archive suggestions after the first document is linked', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const file = {
+    id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+    default_view: 'timeline', document_count: 0, links: [],
+    events: [{ id: 'event-1', title: 'Einzug', occurred_on: '2026-09-10' }],
+  };
+  const first = { document_id: 'doc-1', title: 'Mietvertrag', document_date: '2026-09-01', reason: 'Passend zum Titel' };
+  const second = { document_id: 'doc-2', title: 'Nebenkosten', document_date: '2026-09-02', reason: 'Passend zur Kategorie' };
+  const base = `/api/case-files/${file.id}`;
+  let suggestionReads = 0;
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+    if (pathname === base) return route.fulfill({ json: file });
+    if (pathname === base + '/facts') return route.fulfill({ json: { facts: [] } });
+    if (pathname === base + '/summary') return route.fulfill({ json: { summary: null } });
+    if (pathname === base + '/suggestions') {
+      suggestionReads++;
+      return route.fulfill({ json: { items: file.document_count ? [second] : [first, second] } });
+    }
+    if (pathname === base + '/links' && request.method() === 'POST') {
+      expect(request.postDataJSON()).toEqual({ kind: 'document', target_id: first.document_id });
+      file.links.push({ ...first, id: 'link-1', origin: 'manual' });
+      file.document_count = 1;
+      return route.fulfill({ json: {}, status: 201 });
+    }
+    return route.fulfill({ json: { items: [] } });
+  });
+
+  await openWorkspace(page);
+  await page.getByRole('button', { name: /Wohnung öffnen/ }).click();
+  await expect(page.getByText('Einzug', { exact: true })).toBeVisible();
+  const suggestions = page.getByRole('region', { name: 'Passende Dokumente', exact: true });
+  await expect(suggestions.getByText('Nebenkosten', { exact: true })).toBeVisible();
+  await suggestions.getByRole('button', { name: 'Mietvertrag zuordnen' }).click();
+  await expect(suggestions).toHaveCount(0);
+  await expect(page.getByText('Mietvertrag', { exact: true })).toBeVisible();
+  expect(suggestionReads).toBe(1);
+
+  await page.getByRole('button', { name: /^Dokumente/ }).click();
+  const reader = page.getByRole('complementary', { name: 'Lese-Ansicht' });
+  await expect(reader.getByRole('region', { name: 'Passende Dokumente', exact: true })).toContainText('Nebenkosten');
+});

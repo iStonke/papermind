@@ -1663,6 +1663,8 @@ function formatDate(value) {
 }
 </script>
 
+<style scoped src="../theme/noteListRows.css"></style>
+
 <style scoped>
 .notes-ws {
   --notes-list-width: clamp(300px, 31vw, 380px);
@@ -2370,50 +2372,6 @@ function formatDate(value) {
   background: color-mix(in srgb, var(--pm-divider, #d8dfe1) 70%, transparent);
 }
 
-.notes-ws__list {
-  display: block;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow-anchor: none;
-}
-
-/* Kompakte Zeile (Listen-Sprache, Variante A): keine Karte, feine
-   Trennlinien; Hover = leichte Tönung, Auswahl = Akzentbalken + Tönung.
-   Farben/Typo aus den gemeinsamen --pm-list-*-Tokens (theme/lists.css). */
-.notes-ws__list {
-  --notes-row-height: 86px;
-}
-
-.notes-ws__item {
-  position: relative;
-  box-sizing: border-box;
-  height: var(--notes-row-height);
-  min-height: var(--notes-row-height);
-  overflow: hidden;
-  border: 0;
-  border-bottom: 1px solid var(--pm-list-divider);
-  border-radius: 0;
-  background: transparent;
-  transition:
-    background-color var(--pm-duration-slow, 340ms) var(--pm-easing, cubic-bezier(0.4, 0, 0.2, 1)),
-    box-shadow var(--pm-duration-slow, 340ms) var(--pm-easing, cubic-bezier(0.4, 0, 0.2, 1));
-}
-
-.notes-ws__item:last-child {
-  border-bottom-color: transparent;
-}
-
-.notes-ws__item:hover {
-  background: var(--pm-list-hover);
-}
-
-.notes-ws__item.is-active,
-.notes-ws__item.is-active:hover {
-  background: var(--pm-list-selected);
-  box-shadow: inset 3px 0 0 var(--pm-list-accent);
-}
-
 .notes-ws__item.is-new {
   transform-origin: 50% 0;
   animation: notes-ws-note-created 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -2474,66 +2432,6 @@ function formatDate(value) {
   }
 }
 
-.notes-ws__item-select {
-  display: flex;
-  width: 100%;
-  height: 100%;
-  flex-direction: column;
-  gap: 4px;
-  padding: 11px 14px 11px 15px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-}
-
-.notes-ws__item-head {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.notes-ws__item-title {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--pm-list-title);
-  font-size: 0.94rem;
-  font-weight: 600;
-  line-height: 1.3;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.notes-ws__item-title.is-untitled {
-  color: var(--pm-list-meta-soft);
-  font-style: italic;
-  font-weight: 500;
-}
-
-.notes-ws__item-date {
-  flex: none;
-  color: var(--pm-list-date);
-  font-size: 0.76rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.notes-ws__item-snippet {
-  display: -webkit-box;
-  margin-right: 60px;
-  overflow: hidden;
-  color: var(--pm-list-meta);
-  font-size: 0.8rem;
-  line-height: 1.42;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
 .notes-ws__search-part.is-match {
   border-radius: 3px;
   background: color-mix(in srgb, var(--pm-accent) 22%, transparent);
@@ -2542,40 +2440,14 @@ function formatDate(value) {
   padding: 0 0.08em;
 }
 
-.notes-ws__item-delete,
-.notes-ws__item-pin {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--pm-muted);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
-}
-
-/* Pinnadel ganz außen (bleibt bei angepinnten Notizen sichtbar),
-   Mülleimer links daneben. */
+/* Die Pinnadel sitzt rechts neben der Papierkorb-Aktion. */
 .notes-ws__item-delete {
   right: 40px;
 }
 
-.notes-ws__item:hover .notes-ws__item-delete,
-.notes-ws__item:hover .notes-ws__item-pin,
-.notes-ws__item-delete:focus-visible,
-.notes-ws__item-pin:focus-visible,
-.notes-ws__item-pin.is-active {
-  opacity: 1;
-}
-
 .notes-ws__item-pin.is-active {
   color: var(--pm-accent, #006b75);
+  opacity: 1;
 }
 
 .notes-ws__item-pin:hover {
@@ -2770,13 +2642,6 @@ function formatDate(value) {
     pointer-events: auto;
     transform: none;
     visibility: visible;
-  }
-}
-
-@media (hover: none) {
-  .notes-ws__item-delete,
-  .notes-ws__item-pin {
-    opacity: 0.72;
   }
 }
 

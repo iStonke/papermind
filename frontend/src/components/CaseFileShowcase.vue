@@ -1,5 +1,5 @@
 <template>
-  <div class="showcase" :class="{ 'showcase--compact': compact }">
+  <div class="showcase">
     <button class="feature" @click="$emit('open', first)">
       <span class="desk"><CaseFilePaper :id="first.document_id" /></span>
       <span class="copy">
@@ -28,7 +28,6 @@ const { formatFilename } = useDocumentTitles();
 const props = defineProps({
   documents: { type: Array, required: true },
   showSender: Boolean,
-  compact: Boolean,
 });
 defineEmits(['open']);
 const first = computed(() => props.documents[0]);
@@ -70,15 +69,4 @@ time { display: block; color: var(--muted); font-size: .81rem; font-weight: 400;
   .desk { padding: 16px; }
   .open { margin-top: 12px; }
 }
-.showcase--compact { max-width: 560px; }
-.showcase--compact button { border-radius: 12px; }
-.showcase--compact .feature { grid-template-columns: clamp(68px, 23cqw, 108px) minmax(0, 1fr); }
-.showcase--compact .desk { padding: 12px 0; }
-.showcase--compact .desk .paper { width: clamp(44px, 13cqw, 62px); }
-.showcase--compact .copy { padding: 10px clamp(10px, 3cqw, 16px); }
-.showcase--compact strong { font-size: .95rem; margin: 4px 0 0; }
-.showcase--compact .open { margin-top: 6px; }
-.showcase--compact .more { margin-top: 8px; }
-.showcase--compact .more button { gap: 10px; padding: 8px; }
-.showcase--compact .more .paper { width: 32px; }
 </style>

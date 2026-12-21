@@ -5,13 +5,17 @@
   wächst in der Höhe auf); ein Klick auf ein Dokument öffnet eine große
   Vorschau als Overlay.
 
+  Mit `documents` (Dossier-Beteiligte) kommen die Dokumente fertig vom Aufrufer;
+  nichts wird nachgeladen, und die Vorschau öffnet der Aufrufer (open-document).
+
   Daten: utils/correspondentProfileStats.js → collectionMemberSummaries().
 -->
 <template>
   <ul
     ref="gridEl"
     class="cmt-grid"
-    :aria-label="`Mitglieder von ${collectionName}`"
+    :class="{ 'cmt-grid--footed': $slots.footer }"
+    :aria-label="label || `Mitglieder von ${collectionName}`"
     @keydown.esc="onEscape"
   >
     <template v-for="(entry, index) in entries" :key="entry.key">
@@ -55,8 +59,9 @@
           </span>
           <span class="cmt__meta">{{ metaLabel(entry) }}</span>
         </component>
+        <div v-if="$slots.footer" class="cmt__foot"><slot name="footer" :entry="entry" /></div>
         <button
-          v-if="!entry.direct"
+          v-if="!entry.direct && entry.removable !== false"
           type="button"
           class="cmt__remove"
           :disabled="disabled"
@@ -104,8 +109,12 @@
             <CorrespondentDocumentGrid
               class="cmt-panel__docs"
               size="compact"
-              :documents="docs.items"
-              :total="docs.total"
+              :documents="ownDocs || docs.items"
+              :total="ownDocs ? ownDocs.length : docs.total"
+              :external-preview="Boolean(documents)"
+              :frameless="frameless"
+              :fan-from="fan ? activeTile : null"
+              @open-document="emit('open-document', $event)"
               :loading="docs.loading && !docs.items.length"
               :loading-more="docs.loading && docs.items.length > 0"
               :failed="docs.failed && !docs.items.length"
@@ -123,7 +132,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useSlots, watch } from 'vue';
 import CorrespondentDocumentGrid from './CorrespondentDocumentGrid.vue';
 import { documentThumbnailUrl, listDocuments } from '../api/documents.js';
 import { collectionTone } from '../utils/correspondentProfileStats.js';
@@ -147,8 +156,16 @@ const props = defineProps({
   /** collectionMemberSummaries() → { rows, direct } */
   summaries: { type: Object, required: true },
   disabled: Boolean,
+  /** Name der Liste für Screenreader (Vorgabe: „Mitglieder von …“). */
+  label: { type: String, default: '' },
+  /** Fertige Dokumente je Mitglied ({ id: [Dokument] }) statt Nachladen. */
+  documents: { type: Object, default: null },
+  /** Dokumente im Panel ohne Karte um das Vorschaubild. */
+  frameless: Boolean,
+  /** Mehrere Dokumente beim Öffnen des Panels auffächern (nur mit `documents`). */
+  fan: Boolean,
 });
-const emit = defineEmits(['open-profile', 'remove', 'open-change']);
+const emit = defineEmits(['open-profile', 'remove', 'open-change', 'open-document']);
 
 const panelId = `cmt-panel-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -158,7 +175,7 @@ const tiles = computed(() => {
     key: row.id,
     direct: false,
     icon: correspondentKindIcon(row.kind) || 'mdi-domain',
-    tone: collectionTone(index),
+    tone: row.tone || collectionTone(index),
   }));
   const direct = props.summaries?.direct;
   if (direct?.count) {
@@ -174,13 +191,16 @@ const tiles = computed(() => {
   }
   return list;
 });
-const entries = computed(() => [...tiles.value, { key: ADD_KEY, add: true }]);
+// Die Kachel zum Hinzufügen gibt es nur, wenn der Aufrufer sie füllt.
+const slots = useSlots();
+const entries = computed(() => (slots.add ? [...tiles.value, { key: ADD_KEY, add: true }] : tiles.value));
 
 const openKey = ref(null);
 const docs = reactive({ items: [], total: 0, loading: false, failed: false });
 let loadSeq = 0;
 
 const openTile = computed(() => tiles.value.find((t) => t.key === openKey.value) || null);
+const ownDocs = computed(() => props.documents && (props.documents[openKey.value] || []));
 const skeletonCount = computed(() => Math.min(Math.max(openTile.value?.count || 1, 1), DOC_PAGE_SIZE));
 
 // Spaltenzahl des Rasters → Panel landet hinter dem letzten Element der Zeile.
@@ -202,8 +222,11 @@ const panelAfter = computed(() => rowEnd(
 function livePanel() {
   return gridEl.value?.querySelector(':scope > .cmt-panel:not(.is-leaving)') || null;
 }
+function activeTile() {
+  return gridEl.value?.querySelector(':scope > .cmt.is-active') || null;
+}
 function reveal() {
-  revealPanel(gridEl.value?.querySelector(':scope > .cmt.is-active'), livePanel());
+  revealPanel(activeTile(), livePanel());
 }
 function onPanelEnter(el, done) {
   animatePanelEnter(el, done, reveal);
@@ -254,6 +277,7 @@ function toggleMember(id) {
 }
 
 async function loadDocs(tile, more = false) {
+  if (props.documents) return;
   const seq = ++loadSeq;
   if (!more) {
     docs.items = [];
@@ -302,9 +326,9 @@ watch(() => props.collectionId, () => {
   openKey.value = null;
   loadSeq += 1;
 });
-// Verschwindet das geöffnete Mitglied (z. B. Zuordnung gelöst), Panel schließen.
+// Verschwindet das geöffnete Mitglied oder sein letztes Dokument, Panel schließen.
 watch(tiles, (list) => {
-  if (openKey.value && !list.some((t) => t.key === openKey.value)) {
+  if (openKey.value && !list.some((t) => t.key === openKey.value && t.count)) {
     openKey.value = null;
     emit('open-change', null);
   }
@@ -411,6 +435,11 @@ defineExpose({ toggleMember, openKey });
 }
 .cmt__face:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: -2px; }
 .cmt.is-empty .cmt__face { cursor: default; }
+
+/* Zusatzzeile des Aufrufers (z. B. Rolle) unter der Aufklapp-Fläche. */
+.cmt-grid--footed .cmt { display: flex; flex-direction: column; block-size: calc(170px + 2.34rem); }
+.cmt-grid--footed .cmt__face { flex: 1; min-height: 0; height: auto; padding-bottom: 2px; }
+.cmt__foot { flex: none; min-width: 0; padding: 0 14px 12px; }
 
 .cmt__stack { position: relative; display: block; height: 96px; margin-bottom: 8px; }
 .cmt__sheet {
