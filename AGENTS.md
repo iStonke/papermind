@@ -111,6 +111,43 @@ Daten in einer zurückgerollten Transaktion. Keine freien Parameter,
 Schemaänderungen, Änderungen an echten `.env`-Dateien, Host-Updates oder
 Pi-Neustarts.
 
+Die separat freigegebene Aktion `dossier_live_check_bfdeab4` prüft ausschließlich
+den bereits laufenden Stand `bfdeab431a639a579857f4e2ba0ef9339a7ce347` mit Schema
+`132_case_file_last_view`. Sie prüft die ausgelieferte Dossieroberfläche,
+Zugriffsschutz und den Vorschlagsablauf mit synthetischen Konten und Dokumenten
+in einer vollständig zurückgerollten Transaktion. Keine freien Parameter,
+kein Rollout und kein Dienst- oder Pi-Neustart.
+
+Die separat freigegebenen Aktionen `dossier_backup_check_bfdeab4`,
+`dossier_backup_check_45b0d92` und `dossier_backup_check_55ae596` lesen jeweils
+auf dem festgelegten Stand `bfdeab431a639a579857f4e2ba0ef9339a7ce347`,
+`45b0d92127ffaa3e2028d222873933cdec751ba8` bzw.
+`55ae5967cc077c063d16d96e3ab129220ecdea8e` ein vorhandenes signiertes NAS-Backup.
+Sie stellen nur dessen Datenbank in einem
+temporären PostgreSQL-Container wieder her und prüft dort Dossierregeln,
+Verknüpfungen und automatische Zuordnung. Temporäre Ressourcen werden entfernt.
+Keine Änderungen an Produktivdaten oder NAS-Archiven, keine freien Parameter,
+kein Rollout und kein Dienst- oder Pi-Neustart.
+
+Für die Nachtfenster-Korrektur der Faktenentnahme sind die festen Aktionen
+`facts_night_release_inspect`, `facts_night_release_prepare`,
+`facts_night_release_apply`, `facts_night_release_status` und
+`facts_night_release_verify` ausdrücklich freigegeben. Sie sind an Ausgangsstand
+`630e0c19f90139c81a8338e1e573e2a7625f27db`, Ziel
+`abbc08d1d88de0cfc0afde7d97c75c966cd4cffc` und Bundle-SHA-256
+`97cce777cf2f9a962a7826e9a5c63b83db9679f745e746ebb6726ee51b6d4209` gebunden.
+Der Rollout setzt die pausierte Faktenentnahme, gesunde Dienste und eine
+frische verifizierte verschlüsselte Sicherung voraus. Er wechselt Backend,
+Worker und Frontend mit Rückfall. Die Prüfung simuliert das Nachtfenster ohne
+KI-Aufruf. Keine freien Parameter, Schemaänderungen, Änderungen an echten
+`.env`-Dateien, Host-Updates oder Pi-Neustarts.
+
+Für die einmalige Nachprüfung am 22. Dezember 2026 ist zusätzlich
+`facts_night_check_20261222` freigegeben. Die Aktion liest von 06:00 bis vor
+14:00 Uhr (Europe/Berlin) ausschließlich begrenzte Worker-Logs und aggregierte
+Zeitpunkte und Zähler der Faktenentnahme. Die Ausgabe enthält keine Dokument-IDs,
+Dokumenttexte oder Rohlogs. Keine freien Parameter, Jobstarts oder Änderungen.
+
 Für die Startseitenauswahl sind ausdrücklich die festen Aktionen
 `start_view_release_inspect`, `start_view_release_prepare`,
 `start_view_release_apply`, `start_view_release_status` und
@@ -124,6 +161,46 @@ wechselt Backend und Frontend und stellt bei Fehlern den Ausgangsstand wieder
 her. Die technische Login-Prüfung verwendet zurückgerollte Testkonten. Keine
 freien Parameter, Schemaänderungen, echten `.env`-Änderungen, Host-Updates oder
 Pi-Neustarts.
+
+Für die Backup-Sperre sind die festen Aktionen `backup_admission_release_inspect`,
+`backup_admission_release_prepare`, `backup_admission_release_apply`,
+`backup_admission_release_status` und `backup_admission_release_verify` freigegeben.
+Sie sind auf Ausgangsstand `55ae5967cc077c063d16d96e3ab129220ecdea8e`, Ziel
+`c40d0dea7ebb6767b3efb4e881276f06ca24e92e` und Bundle-SHA-256
+`637a4b77121671f5da6edd0097821deb32e6d29c705bcea1467675011e88ec93` begrenzt.
+Nach einer frischen verifizierten verschlüsselten lokalen Sicherung wechseln
+unter Schreib- und Backup-Sperre ausschließlich Backend und Worker. Bei Fehlern
+greift der abgesicherte Rückfall. Die Funktionsprüfung nutzt eine separate
+temporäre Sperre in beiden Containern und führt keine echten Testsicherungen aus.
+Keine freien Parameter, Schemaänderungen, echten `.env`-Änderungen, Host-Updates
+oder Pi-Neustarts.
+
+Für den Namensvorschlag im Import sind die festen Aktionen
+`archive_title_release_inspect`, `archive_title_release_prepare`,
+`archive_title_release_apply`, `archive_title_release_status` und
+`archive_title_release_verify` ausdrücklich freigegeben. Sie sind an
+Ausgangsstand `abbc08d1d88de0cfc0afde7d97c75c966cd4cffc`, Ziel
+`9056ee46b149f99b4896a8c89b3d86b881c293ec` und Bundle-SHA-256
+`88534993cf8bd9bd6bbfb2578c32375100f93bcbae0d4747ad87827eb14fb3c2` gebunden.
+Nach dem Staging und einer frischen verifizierten verschlüsselten Sicherung
+wechseln unter Schreib- und Backup-Sperre Backend und Frontend mit Rückfall.
+Die Prüfung verwendet synthetische Archivtreffer in einer zurückgerollten
+Transaktion und prüft die ausgelieferte Importoberfläche. Keine freien Parameter,
+Schemaänderungen, echten `.env`-Änderungen, Host-Updates oder Pi-Neustarts.
+
+Für die Korrektur der Importsperre sind die festen Aktionen
+`import_draft_release_inspect`, `import_draft_release_prepare`,
+`import_draft_release_apply`, `import_draft_release_status` und
+`import_draft_release_verify` ausdrücklich freigegeben. Sie sind an
+Ausgangsstand `9056ee46b149f99b4896a8c89b3d86b881c293ec`, Ziel
+`2eaa13a9330ceb1f65b7616d4d3f20fa75458ff9` und Bundle-SHA-256
+`940faca191c65be559d531d1a9a890fbd0e7402da9d633dac62d300730548e20` gebunden.
+Nach dem Staging und einer frischen verifizierten verschlüsselten Sicherung
+wechselt unter Schreib- und Backup-Sperre ausschließlich das Frontend, mit
+abgesichertem Rückfall. Die Prüfung kontrolliert die ausgelieferte Importoberfläche.
+Der ergänzende Browsertest verwendet einen synthetischen Scan und zwei Fenster.
+Keine freien Parameter, Schemaänderungen, echten `.env`-Änderungen, Host-Updates
+oder Pi-Neustarts.
 
 Die Host-Sicherheitsupdates vom 12. Oktober verwenden nach manueller Einrichtung
 den root-eigenen Helfer `/usr/local/libexec/papermind-security-20261012`.
