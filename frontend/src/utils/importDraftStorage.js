@@ -63,10 +63,17 @@ export async function importDraftStorage(owner, value, write = false, { expected
           try { previous = migrateImportDraft(request.result); }
           catch (error) { failure = error; tx.abort(); return; }
           if (write) {
-            if (expectedRevision !== undefined && Number(previous?.revision || 0) !== expectedRevision) {
+            const previousRevision = Number(previous?.revision || 0);
+            if (expectedRevision !== undefined && previousRevision !== expectedRevision) {
               failure = new DraftConflictError(); tx.abort(); return;
             }
-            const revision = Number(previous?.revision || 0) + 1;
+            // Opening or closing an empty import must not invalidate another window's revision.
+            if (!value && !previous?.documents.length && !previous?.availableDraft && !previous?.availableRemovals?.length
+              && !previous?.pendingCommit && !previous?.files?.length && !previous?.assetRefs?.length) {
+              result = { revision: previousRevision };
+              return;
+            }
+            const revision = previousRevision + 1;
             // Keep a revision tombstone, so deletion cannot reset the CAS counter.
             drafts.put(value ? { ...value, revision } : { version: 2, revision, documents: [], sourceMeta: [], files: [], assetRefs: [] }, owner);
             for (const [id, asset] of storedAssets) assetStore.put({ owner, value: asset }, [owner, id]);

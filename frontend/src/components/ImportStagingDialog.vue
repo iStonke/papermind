@@ -532,7 +532,8 @@
       </div>
       <div v-else class="isd-footer">
         <div class="isd-footer-feedback" role="status" aria-live="polite" aria-atomic="true">
-          <span v-if="footerPreparationStatus" class="isd-footer-status">
+          <span v-if="draftPersistence.conflict.value && !isEmptyLayout" class="isd-footer-hint isd-review-hint">{{ draftConflictMessage }}</span>
+          <span v-else-if="footerPreparationStatus" class="isd-footer-status">
             <v-progress-circular indeterminate size="16" width="2" aria-hidden="true" />
             {{ footerPreparationStatus }}
           </span>
@@ -706,6 +707,7 @@ function emitScan(command) {
 }
 
 const { notify } = useNotifications();
+const draftConflictMessage = 'Der Importentwurf wurde in einem anderen Fenster geändert. Deine Eingaben bleiben hier sichtbar.';
 const stagingStore = useImportStagingStore();
 const settingsStore = useSettingsStore();
 const categoryStore = useCategoryStore();
@@ -721,7 +723,7 @@ const draftPersistence = useImportDraftPersistence(stagingStore, {
     }
   },
   failed: error => notify({ type: 'warning', message: error?.name === 'DraftConflictError'
-    ? 'Dieser Import wurde in einem anderen Fenster geändert. Hier bleiben deine Eingaben erhalten; bitte im anderen Fenster fortfahren.'
+    ? draftConflictMessage
     : 'Der Importentwurf konnte nicht lokal gesichert werden. Bitte dieses Fenster bis zum Import geöffnet lassen.' }),
 });
 const availableRemoval = useAvailableImportRemoval(stagingStore, {

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { mount, revealImportTools } from './fixtures/importHarness.js';
+import { completeRequiredMetadata, mount, openImportPreparation, revealImportTools } from './fixtures/importHarness.js';
 
 const image = version => `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1400"><rect width="1000" height="1400" fill="white"/><text x="50" y="80">Version ${version}</text></svg>`;
 
@@ -108,6 +108,93 @@ test('two concurrent writers cannot overwrite the same draft and delete tombston
   });
   expect(result.states.sort()).toEqual(['fulfilled','rejected']);expect(result.error).toBe('DraftConflictError');
   expect(result.revision).toBe(3);expect(result.stale).toBe('DraftConflictError');
+});
+
+test('empty windows do not advance the revision or block the first real import draft', async ({ page }) => {
+  await mount(page, { documents: 0 });
+  const result = await page.evaluate(async () => {
+    const { importDraftStorage } = await import('/src/utils/importDraftStorage.js');
+    const owner = 'empty-windows';
+    const emptyWrite = () => importDraftStorage(owner, null, true, { expectedRevision: 0 });
+    const { revision } = await emptyWrite();
+    await emptyWrite();
+    const draft = { version: 2, documents: [{ id: 'scan', pages: [] }], sourceMeta: [], files: [], assetRefs: [] };
+    const saved = await importDraftStorage(owner, draft, true, { expectedRevision: 0 });
+    const deleted = await importDraftStorage(owner, null, true, { expectedRevision: saved.revision });
+    const emptyAfterDelete = await importDraftStorage(owner, null, true, { expectedRevision: deleted.revision });
+    return [revision, saved.revision, deleted.revision, emptyAfterDelete.revision];
+  });
+  expect(result).toEqual([0, 1, 2, 2]);
+});
+
+test('a complete scan imports while a second window stays empty', async ({ page, context }) => {
+  const requests = await mount(page, { documents: 0 });
+  const waitForInitialSave = tab => expect.poll(() => tab.evaluate(() =>
+    window.importFixture.component.value.diagnostics().some(row => row.event === 'draft_saved')
+  )).toBe(true);
+  await waitForInitialSave(page);
+
+  const second = await context.newPage();
+  await mount(second, { documents: 0 });
+  await waitForInitialSave(second);
+  await expect(second.getByLabel('Dokumentname', { exact: true })).toHaveCount(0);
+
+  const sourceId = '10000000-0000-4000-8000-000000000001';
+  await page.evaluate(id => window.importFixture.component.value.openWithRemoteSources({ sources: [{
+    source_file_id: id,
+    source_type: 'scanner',
+    original_name: 'Scan-20261020-112530.pdf',
+    page_count: 1,
+    created_at: '2026-10-20T11:25:30Z',
+  }] }), sourceId);
+  await page.getByLabel('Dokumentname', { exact: true }).fill('Synthetischer Prüfscan');
+  await completeRequiredMetadata(page);
+  const preparation = await openImportPreparation(page);
+  await expect(preparation.getByText('Alle Pflichtangaben sind vorhanden.')).toBeVisible();
+  await preparation.getByRole('button', { name: 'Vorbereiten schließen' }).click();
+
+  await expect.poll(async () => (await readDraft(page))?.documents[0]?.title).toBe('Synthetischer Prüfscan');
+  const submit = page.getByRole('button', { name: 'Importieren', exact: true });
+  await expect(submit).toBeEnabled();
+  await expect(second.getByRole('button', { name: 'Importieren', exact: true })).toBeDisabled();
+  await submit.click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0].documents).toHaveLength(1);
+  expect(requests[0].documents[0]).toMatchObject({
+    title: 'Synthetischer Prüfscan',
+    date: '2026-10-20',
+    document_type: 'Brief',
+    correspondent_id: '30000000-0000-4000-8000-000000000001',
+    tag_names: ['Unterlagen'],
+    pages: [{ source_file_id: sourceId, page_index: 0 }],
+  });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(second.getByLabel('Dokumentname', { exact: true })).toHaveCount(0);
+});
+
+test('a stale draft explains a disabled import even when all required fields are filled', async ({ page }) => {
+  const requests = await mount(page);
+  await completeRequiredMetadata(page);
+  const submit = page.getByRole('button', { name: 'Importieren', exact: true });
+  await expect(submit).toBeEnabled();
+  await expect.poll(async () => (await readDraft(page))?.documents[0]?.meta.form.date).toBe('20.10.2026');
+  await page.evaluate(async () => {
+    const { importDraftStorage } = await import('/src/utils/importDraftStorage.js');
+    const owner = 'import-browser-test';
+    const draft = await importDraftStorage(owner);
+    // Leave the stored assets in place and simulate another tab saving metadata.
+    const stored = JSON.parse(JSON.stringify(draft));
+    stored.documents[0].title = 'Anderer Entwurf';
+    await importDraftStorage(owner, stored, true, { expectedRevision: draft.revision });
+  });
+  await page.getByLabel('Notizen', { exact: true }).fill('Meine Eingabe');
+  await expect(submit).toBeDisabled();
+  await expect(page.locator('.isd-footer-feedback')).toContainText('Der Importentwurf wurde in einem anderen Fenster geändert.');
+  const menu = await openImportPreparation(page);
+  await expect(menu.getByText('Alle Pflichtangaben sind vorhanden.')).toBeVisible();
+  await submit.dispatchEvent('click');
+  expect(requests).toHaveLength(0);
+  await expect(page.getByLabel('Notizen', { exact: true })).toHaveValue('Meine Eingabe');
 });
 
 test('quota/aborted asset writes preserve the previous complete draft', async ({ page }) => {
