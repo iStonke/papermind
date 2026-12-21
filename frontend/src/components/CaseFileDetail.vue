@@ -103,14 +103,8 @@
         <div v-else-if="active === 'overview'" v-show="!overviewLoading" class="overview">
           <div class="main">
             <CaseFileStatus :state="summary" :generating="summaryGenerating" :load-error="summaryError"
-              :generation-error="summaryGenerationError" @reload="loadSummary"
-              @generate="generateSummary" @cancel="cancelSummaryGeneration" />
-            <!-- Kernsatz des Briefings; das ganze Briefing steht im Reiter „Fakten“. -->
-            <button v-if="briefing?.briefing?.headline" type="button" class="overview-briefing" @click="selectTab('facts')">
-              <small><v-icon size="15">mdi-creation</v-icon>Briefing</small>
-              <span>{{ briefing.briefing.headline }}</span>
-              <em>Zum Briefing <v-icon size="15">mdi-chevron-right</v-icon></em>
-            </button>
+              :generation-error="summaryGenerationError" :highlights="briefingValues" @reload="loadSummary"
+              @generate="generateSummary" @cancel="cancelSummaryGeneration" @open-value="inspectFact" />
             <template v-if="gallery.length">
               <div class="bar">
                 <h2>{{ gallery.length === 1 ? 'Dokument' : 'Neueste Dokumente' }}</h2>
@@ -429,7 +423,7 @@ import { useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { factDocuments, factsNoteBody, factsStart } from '../utils/caseFileFacts.js';
-import { briefingActive } from '../utils/caseFileBriefing.js';
+import { briefingActive, keyValues } from '../utils/caseFileBriefing.js';
 import { useNotifications } from '../stores/notifications.js';
 import { useUiStore } from '../stores/ui.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
@@ -761,6 +755,8 @@ watch(() => file.value ? props.revision + ':' + file.value.document_count : '', 
 const BRIEFING_POLL_MS = 1500;
 const briefing = ref(null);
 const briefingRequesting = ref(false);
+// Geprüfte Kernwerte des Briefings für die Karte „Stand der Dinge“.
+const briefingValues = computed(() => keyValues(briefing.value));
 const factsSheet = ref(false);
 let briefingRequest;
 let briefingPoll;
@@ -1315,19 +1311,6 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
   .facts-tab.with-sheet { grid-template-columns: minmax(0, 1fr); }
   .facts-sheet { position: static; max-height: none; }
 }
-.overview-briefing {
-  display: grid; gap: 6px; width: 100%; margin-block: 8px 4px; padding: 16px 20px; text-align: left; border-radius: 16px;
-  background: rgba(var(--v-theme-on-surface), .04); border: 1px solid transparent;
-  transition: border-color var(--pm-motion-fast, .15s) ease;
-}
-.overview-briefing:is(:hover, :focus-visible) { border-color: rgba(var(--v-theme-primary), .45); }
-.overview-briefing small { display: flex; align-items: center; gap: 6px; font-size: .78rem; font-weight: 600; color: var(--muted); }
-.overview-briefing small .v-icon { color: rgb(var(--v-theme-primary)); }
-.overview-briefing span {
-  font-family: var(--pm-font-serif, 'Iowan Old Style', 'Charter', Georgia, serif);
-  font-size: 1.1rem; line-height: 1.55; color: rgb(var(--v-theme-on-surface));
-}
-.overview-briefing em { display: flex; align-items: center; gap: 2px; font-style: normal; font-size: .8rem; color: rgb(var(--v-theme-primary)); }
 .year-title { width: 100%; font-size: 1.05rem; font-weight: 620; padding: 12px 0; }
 .year-title::after { content: ''; height: 1px; flex: 1; background: var(--line); }
 .track { border-left: 2px solid var(--wash); margin: 0 0 12px 16px; padding: 4px 0 4px 26px; }

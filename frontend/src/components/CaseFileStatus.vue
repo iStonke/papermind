@@ -18,6 +18,15 @@
 
     <template v-else-if="state?.summary">
       <p class="status-summary">{{ state.summary }}</p>
+      <!-- Geprüfte Kernwerte aus dem Briefing; ein Klick öffnet den Beleg im Dokument. -->
+      <ul v-if="highlights.length" class="status-values" aria-label="Wichtige Werte mit Beleg">
+        <li v-for="item in highlights" :key="item.key">
+          <button type="button" :disabled="!item.row" :title="item.row ? 'Beleg im Dokument zeigen' : null"
+            @click="emit('open-value', item.row)">
+            <span>{{ item.label }}</span><strong>{{ item.value }}</strong>
+          </button>
+        </li>
+      </ul>
       <footer class="status-foot">
         <span>{{ sourceLabel }} · {{ ageLabel }}</span>
         <span v-if="state.stale" class="status-stale">
@@ -46,8 +55,10 @@ const props = defineProps({
   generating: Boolean,
   loadError: { type: String, default: '' },
   generationError: { type: String, default: '' },
+  /** Kernwerte aus dem Briefing (``keyValues``). */
+  highlights: { type: Array, default: () => [] },
 });
-const emit = defineEmits(['reload', 'generate', 'cancel']);
+const emit = defineEmits(['reload', 'generate', 'cancel', 'open-value']);
 
 const now = ref(Date.now());
 const clock = setInterval(() => { now.value = Date.now(); }, 60_000);
@@ -84,6 +95,19 @@ const ageLabel = computed(() => {
 </script>
 
 <style scoped>
+.status-values { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 12px 0 0; }
+.status-values button {
+  display: inline-flex; align-items: baseline; gap: 7px; padding: 6px 12px; border-radius: 10px; font: inherit;
+  background: rgba(var(--v-theme-surface), .7); border: 1px solid rgba(var(--v-theme-on-surface), .09);
+  cursor: pointer; transition: border-color var(--pm-motion-fast, .15s) ease;
+}
+.status-values button:is(:hover, :focus-visible):not(:disabled) { border-color: rgba(var(--v-theme-primary), .5); }
+.status-values button:disabled { cursor: default; }
+.status-values span { font-size: .76rem; color: var(--muted); }
+.status-values strong {
+  font-size: .9rem; font-weight: 650; font-variant-numeric: tabular-nums; color: rgb(var(--v-theme-on-surface));
+}
+@media (prefers-reduced-motion: reduce) { .status-values button { transition: none; } }
 .status {
   position: relative; isolation: isolate; overflow: hidden;
   margin-bottom: 26px; padding: 16px 18px 14px;

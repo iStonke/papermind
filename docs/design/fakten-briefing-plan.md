@@ -235,3 +235,18 @@ ein Briefing mit noch offenen Dokumenten wartet entsprechend und zeigt das an.
   stärksten einzeln, der Rest als „weitere n Dokumente“ (gestrichelt, nicht klickbar).
 - Hover-Kopplung in beide Richtungen; Dokumentklick (auch Tastatur) öffnet die Vorschau.
 - Überblick bleibt beim Kernsatz (kein Mini-Quellenfluss).
+
+### Umsetzung Etappe 3
+
+- Zählung der Vorprüfung (`screen`: Aussagen, unbrauchbar, doppelt, ausgeblendet, Fakten)
+  im Briefing-Dienst statt in `case_file_facts.collect` – einmal je Durchgang, steht schon
+  während des Zuordnens im Zwischenstand. Während eines Laufs zeigt `flow` die neuen Themen.
+- `BriefingStages.vue`: Lesen → Entnehmen → Prüfen → Schreiben mit echten Zahlen; laufende
+  Stufe pulsiert, darunter die Beschreibung des Schritts. Nach dem Lauf ruhige Kette als
+  Zusammenfassung; „n verworfen“ klappt die Liste mit Satz und Grund auf.
+- Partikel im Quellenfluss (`requestAnimationFrame` + `getPointAtLength`, direkt im DOM):
+  Punkte fließen zum Thema, das gerade geschrieben wird; jeder neu verworfene Satz schickt
+  einen roten Punkt, der an der Prüflinie hängen bleibt und verblasst. Ruht ohne Lauf.
+- Neue geprüfte Sätze tippen sich nacheinander hinein (nur, was während des Besuchs dazukommt);
+  ein fertiges Thema ohne bestandenen Satz sagt das, statt weiter zu schimmern.
+- `prefers-reduced-motion`: keine Partikel, kein Tippen, kein Pulsieren.

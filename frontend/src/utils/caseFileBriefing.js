@@ -56,16 +56,14 @@ export function briefingStatus(state, facts) {
   return { tone: 'busy', text: `Thema${step} wird geschrieben${title ? `: ${title}` : ''} …` };
 }
 
-/** Fußzeile: „aus 19 Belegen · 2 verworfen · 21.12.2026 · in etwa 6 Min.“ */
+/** Fußzeile: „21.12.2026 · in etwa 6 Min. · qwen2.5:7b“ – die Zahlen stehen in den Stufen. */
 export function briefingMeta(state) {
   const briefing = state?.briefing;
   if (!briefing) return '';
   const parts = [];
-  if (state.fact_count) parts.push(`aus ${state.fact_count} ${state.fact_count === 1 ? 'Beleg' : 'Belegen'}`);
-  const rejected = briefing.rejected?.filter(item => item.text).length || 0;
-  if (rejected) parts.push(`${rejected} ${rejected === 1 ? 'Satz' : 'Sätze'} verworfen`);
   if (state.created_at) parts.push(new Date(state.created_at).toLocaleDateString('de-DE'));
   if (briefing.duration_seconds) parts.push(`in ${durationText(briefing.duration_seconds)}`);
+  if (state.model) parts.push(state.model);
   return parts.join(' · ');
 }
 
@@ -159,4 +157,118 @@ export function flowFocus(layout, focus) {
 export function clipText(text, max) {
   const value = String(text || '');
   return value.length <= max ? value : value.slice(0, max - 1).trimEnd() + '…';
+}
+
+// ── Ablauf ────────────────────────────────────────────────────────────────────
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** Verworfene Sätze mit Text (ein ungeschriebenes Thema zählt nicht als Satz). */
+export function rejectedSentences(view) {
+  return (view?.rejected || []).filter(item => item.text);
+}
+
+/**
+ * Vier Stufen mit echten Zahlen: Lesen · Entnehmen · Prüfen · Schreiben.
+ * Jede Stufe: { key, label, value, sub, state: 'done' | 'active' | 'waiting' | 'pending' }.
+ * ``view`` ist das angezeigte Briefing oder der Zwischenstand, ``facts`` die Antwort von GET /facts.
+ */
+export function briefingStages(state, facts, view) {
+  if (!state || (!view && !briefingActive(state))) return null;
+  const running = state.status === 'running';
+  const requested = state.status === 'requested';
+  const extracting = requested && !!facts?.progress?.remaining;
+  // Zählung des laufenden Durchgangs, sonst des angezeigten Briefings.
+  const counted = (running && state.draft?.screen) || view?.screen || null;
+  const coverage = facts?.coverage;
+  const documents = coverage?.documents ?? counted?.documents ?? 0;
+  const evaluated = extracting ? facts.progress.done + Math.max(documents - facts.progress.total, 0)
+    : coverage ? coverage.evaluated + coverage.no_text : documents;
+
+  const read = { key: 'read', label: 'Lesen', value: `${Math.min(evaluated, documents)} von ${documents}`,
+    sub: plural(documents, 'Dokument', 'Dokumente'), state: extracting ? 'active' : 'done' };
+  const statements = counted?.statements;
+  const extract = { key: 'extract', label: 'Entnehmen',
+    value: statements != null ? String(statements) : String((facts?.facts || []).length),
+    sub: statements != null ? (statements === 1 ? 'Aussage' : 'Aussagen') : 'Fakten bisher',
+    state: extracting ? 'pending' : 'done' };
+  const removed = [];
+  if (counted?.merged) removed.push(`${counted.merged} doppelt`);
+  if (counted?.noise) removed.push(`${counted.noise} unbrauchbar`);
+  if (counted?.hidden) removed.push(`${counted.hidden} ausgeblendet`);
+  const factCount = counted?.facts ?? (facts?.facts || []).filter(fact => !fact.hidden).length;
+  const check = { key: 'check', label: 'Prüfen', value: String(factCount),
+    sub: [factCount === 1 ? 'Fakt' : 'Fakten', ...removed].join(' · '),
+    state: extracting ? 'pending' : requested ? 'waiting' : running && state.stage === 'assign' ? 'active' : 'done' };
+
+  // Während eines Laufs zählt der Zwischenstand, nicht das ältere Briefing.
+  const written = (running && state.draft) || view;
+  const sentences = (written?.sections || []).reduce((sum, section) => sum + section.sentences.length, 0);
+  const rejected = rejectedSentences(written).length;
+  const progress = state.progress || {};
+  const writing = running && ['write', 'headline'].includes(state.stage);
+  const write = { key: 'write', label: 'Schreiben',
+    value: writing && state.stage === 'write' && progress.sections ? `${progress.section} von ${progress.sections}`
+      : String(sentences),
+    sub: writing && state.stage === 'write' ? 'Themen' : sentences === 1 ? 'Satz' : 'Sätze',
+    rejected,
+    state: writing ? 'active' : requested || (running && state.stage === 'assign') ? 'pending' : 'done' };
+  return [read, extract, check, write];
+}
+
+/** Kennung eines Satzes für die Schreibanimation (Thema + Wortlaut). */
+export function sentenceId(section, sentence) {
+  return `${section.key}|${sentence.text}`;
+}
+
+/** Sätze in ``next``, die in ``prev`` noch nicht standen – in Lesereihenfolge. */
+export function newSentenceIds(prev, next) {
+  const known = new Set((prev?.sections || []).flatMap(section => section.sentences.map(s => sentenceId(section, s))));
+  return (next?.sections || []).flatMap(section => section.sentences.map(s => sentenceId(section, s)))
+    .filter(id => !known.has(id));
+}
+
+/** Verworfene Sätze nach Thema, in der Reihenfolge der Themen. */
+export function rejectedGroups(view) {
+  const titles = new Map((view?.sections || []).map(section => [section.key, section.title]));
+  const groups = new Map();
+  for (const item of rejectedSentences(view)) {
+    if (!groups.has(item.topic)) groups.set(item.topic, { key: item.topic, title: titles.get(item.topic) || '', items: [] });
+    groups.get(item.topic).items.push({ text: item.text, reason: item.reason });
+  }
+  return [...groups.values()];
+}
+
+// ── Kernwerte für den „Stand der Dinge“ ───────────────────────────────────────
+const VALUE_CHARS = 28;
+const LABEL_CHARS = 32;
+
+/**
+ * Bis zu ``max`` geprüfte Kernwerte aus dem Briefing: Bezeichnung + Wert eines Ankers.
+ * Reihum je Thema (erst ein Wert pro Thema, dann auffüllen), jeder Wert nur einmal;
+ * lange Werte und Fakten ohne KI-Bezeichnung bleiben draußen.
+ */
+export function keyValues(state, max = 4) {
+  const sections = state?.briefing?.sections || [];
+  const evidence = state?.evidence || {};
+  const lists = sections.map(section => section.sentences
+    .flatMap(sentence => (sentence.anchors || []).map(anchor => anchor.fact_key))
+    .filter(key => {
+      const item = evidence[key];
+      return item?.label && item?.value && item.value.length <= VALUE_CHARS && item.label.length <= LABEL_CHARS;
+    }));
+  const picked = [];
+  const seen = new Set();
+  for (let round = 0; picked.length < max && lists.some(list => list.length > round); round += 1) {
+    for (const list of lists) {
+      const key = list[round];
+      if (!key || picked.length >= max) continue;
+      const item = evidence[key];
+      const id = `${item.label}|${item.value}`.toLowerCase();
+      if (seen.has(id) || picked.some(entry => entry.key === key)) continue;
+      seen.add(id);
+      picked.push({ key, label: item.label, value: item.value, row: evidenceOf(state, key)?.row || null });
+    }
+  }
+  return picked;
 }

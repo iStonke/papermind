@@ -30,6 +30,7 @@ from sqlalchemy import text
 from app.core.errors import BadRequestError, NotFoundError
 from app.schemas.notes import NoteTextGenerationRequest
 from app.services import wiki_quotes
+from app.services import case_file_facts
 from app.services.case_file_facts import CaseFileFactsService
 from app.services.case_file_rules import member_ids
 from app.services.case_file_summary import (
@@ -332,6 +333,31 @@ def headline_of(answer, sections):
     return headline if headline and not _unsupported(headline, corpus) else ""
 
 
+def screen(rows, facts):
+    """Zählung der Vorprüfung für die Stufe „Prüfen“: was aus den entnommenen Aussagen wurde.
+
+    ``statements`` alle entnommenen Aussagen, ``noise`` als unbrauchbar aussortiert (leer,
+    Nullbetrag, zu unsicher), ``merged`` mit einer gleichen Aussage zusammengeführt,
+    ``hidden`` vom Nutzer ausgeblendete Fakten, ``facts`` was ins Briefing eingeht.
+    """
+    noise = sum(1 for row in rows
+                if not case_file_facts._clean(row["text"])
+                or case_file_facts.is_noise(case_file_facts._clean(row["text"]), row["confidence"],
+                                            core=case_file_facts._clean(row.get("value"))))
+    claims = sum(len(fact.get("claim_ids") or [None]) for fact in facts)
+    documents = {str(row["document_id"]) for row in rows}
+    documents |= {source["id"] for fact in facts for source in fact.get("sources", [])}
+    return {
+        "documents": len(documents),
+        # Nie weniger, als in Fakten und Aussortiertem steckt (Fakten können aus einer anderen Abfrage stammen).
+        "statements": max(len(rows), claims + noise),
+        "noise": noise,
+        "merged": max(claims - len(facts), 0),
+        "hidden": sum(1 for fact in facts if fact.get("hidden")),
+        "facts": sum(1 for fact in facts if not fact.get("hidden")),
+    }
+
+
 def flow_of(view, visible):
     """Quellenfluss: welches Dokument trägt mit wie vielen Fakten zu welchem Thema bei.
 
@@ -379,6 +405,11 @@ class CaseFileBriefingService:
             raise NotFoundError("Dossier nicht gefunden.")
         return dict(row)
 
+    def _screen(self, file, facts):
+        ids = [str(doc) for doc in member_ids(self.db, self.owner, file)]
+        rows = self.db.execute(text(case_file_facts.FACTS), {"owner": self.owner, "ids": ids}).mappings().all() if ids else []
+        return screen(rows, facts)
+
     def facts(self, file_id):
         file = self._file(file_id)
         return file, CaseFileFactsService(self.db, self.owner)._facts(file)[1]
@@ -419,7 +450,7 @@ class CaseFileBriefingService:
         if headline and (not corpus or _unsupported(headline, corpus)):
             headline = ""
         return {"headline": headline, "sections": sections, "rejected": content.get("rejected", []),
-                "duration_seconds": content.get("duration_seconds")}
+                "screen": content.get("screen"), "duration_seconds": content.get("duration_seconds")}
 
     @staticmethod
     def _evidence(views, visible):
@@ -448,7 +479,8 @@ class CaseFileBriefingService:
             "progress": stored["progress"] if stored["status"] == "running" else None,
             "error": stored["error"] if stored["status"] == "failed" else None,
             "evidence": self._evidence((briefing, draft), visible),
-            "flow": flow_of(briefing or draft, visible),
+            # Während eines Laufs zeigt der Fluss schon die neuen Themen (die Partikel wandern dorthin).
+            "flow": flow_of(draft if draft and draft["sections"] else briefing, visible),
             "fact_count": stored["fact_count"],
             "stale": bool(stored["content"]) and stored["source_fingerprint"] != fingerprint(facts),
             "model": stored["model"],
@@ -554,12 +586,14 @@ class CaseFileBriefingService:
             raise BadRequestError("Das Dossier hat noch keine Fakten zum Auswerten.")
         source_fingerprint = fingerprint(facts)
         plan = self._local_plan()
+        counted = self._screen(file, facts)
         # Die KI-Aufrufe dauern lokal Minuten; keine Transaktion darf so lange offen bleiben.
         self.db.commit()
         dossier = "DOSSIER: " + json.dumps(file["title"], ensure_ascii=False)
         timings = {}
 
-        self._progress(file_id, "assign", None, None)
+        # Schon beim Zuordnen sichtbar: was aus den entnommenen Aussagen wurde.
+        self._progress(file_id, "assign", None, {"headline": "", "rejected": [], "sections": [], "screen": counted})
         started = time.monotonic()
         try:
             answer = self._call(plan, ASSIGN_PROMPT, dossier + "\n\nFAKTEN:\n" + "\n".join(
@@ -572,7 +606,7 @@ class CaseFileBriefingService:
         if not topics:
             raise NoteAIProviderError("Die Fakten ließen sich keinem Thema zuordnen.")
 
-        draft = {"headline": "", "rejected": [],
+        draft = {"headline": "", "rejected": [], "screen": counted,
                  "sections": [{"key": topic["key"], "title": topic["title"], "sentences": [],
                                "fact_keys": [by_code[code]["key"] for code in topic["codes"]]} for topic in topics]}
         timings["sections"] = []

@@ -113,6 +113,16 @@ class PureTest(unittest.TestCase):
         listing = "Versicherung 419,10 €, Kunde 419,10, Termin 419,10, Fall 419,10."
         self.assertEqual(briefing.headline_of(briefing.HeadlineAnswer(headline=listing), sections), "")
 
+    def test_screen_counts_noise_merged_and_hidden(self):
+        rows = [{"text": "Beitrag 419,10 €", "confidence": 0.9, "value": "419,10 €", "document_id": "d1"},
+                {"text": "Beitrag 419,10 €", "confidence": 0.9, "value": "419,10 €", "document_id": "d2"},
+                {"text": "Betrag 0,00 €", "confidence": 0.9, "value": "0,00 €", "document_id": "d2"},
+                {"text": "  ", "confidence": 0.9, "value": None, "document_id": "d3"},
+                {"text": "Kundennummer 1942", "confidence": 0.9, "value": "1942", "document_id": "d3"}]
+        facts = [{"claim_ids": ["a", "b"], "hidden": False}, {"claim_ids": ["c"], "hidden": True}]
+        self.assertEqual(briefing.screen(rows, facts), {
+            "documents": 3, "statements": 5, "noise": 2, "merged": 1, "hidden": 1, "facts": 1})
+
     def test_flow_counts_facts_per_document_and_topic(self):
         a, b = {"id": "d1", "title": "Beitrag.pdf", "date": "2024-01-01"}, {"id": "d2", "title": "Werkstatt.pdf", "date": "2026-02-12"}
         visible = {"k1": {"key": "k1", "sources": [a]}, "k2": {"key": "k2", "sources": [a, b]},
@@ -210,6 +220,9 @@ class BriefingIntegrationTest(unittest.TestCase):
         self.assertEqual({(l["section"], l["count"]) for l in state["flow"]["links"]},
                          {("costs", 1), ("deadlines", 1)})
         self.assertEqual(sum(l["count"] for l in state["flow"]["links"]), 3)
+        counted = state["briefing"]["screen"]
+        self.assertEqual(counted["facts"], state["fact_count"])
+        self.assertGreaterEqual(counted["statements"], counted["facts"] + counted["noise"] + counted["merged"])
         self.assertEqual((state["stale"], state["fact_count"], state["model"]), (False, 4, "lokal-test"))
         self.assertIsNone(briefing.next_requested(self.db))
         with self.assertRaises(Exception):

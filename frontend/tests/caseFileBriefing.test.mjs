@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  FLOW, briefingActive, briefingMeta, briefingStatus, bundleDocuments, clipText, evidenceOf, flowFocus, flowLayout,
-  sentenceParts, strokeFor,
+  FLOW, briefingActive, briefingMeta, briefingStages, briefingStatus, bundleDocuments, clipText, evidenceOf, flowFocus,
+  flowLayout, keyValues, newSentenceIds, rejectedGroups, rejectedSentences, sentenceParts, strokeFor,
 } from '../src/utils/caseFileBriefing.js';
 
 test('sentenceParts teilt den Satz an den Beleg-Ankern', () => {
@@ -25,20 +25,66 @@ test('briefingStatus beschreibt Anforderung, Stufen und Fehler', () => {
   assert.deepEqual(briefingStatus({ status: 'failed', error: 'Ollama weg' }), { tone: 'error', text: 'Ollama weg' });
   assert.equal(briefingStatus({ status: 'requested' }).text, 'Wartet auf das lokale Modell …');
   const extracting = briefingStatus({ status: 'requested' },
-    { progress: { total: 5, done: 2, remaining: 3, waiting_for: 'night', items: [] } });
+    { progress: { total: 5, done: 2, remaining: 3, waiting_for: 'summary', items: [] } });
   assert.equal(extracting.text, 'Fakten werden entnommen: 2 von 5 Dokumenten');
-  assert.match(extracting.detail, /Nachtfenster/);
+  assert.match(extracting.detail, /Stand der Dinge/);
   assert.equal(briefingStatus({ status: 'running', stage: 'assign' }).text, 'Die Fakten werden Themen zugeordnet …');
   assert.equal(briefingStatus({ status: 'running', stage: 'write', progress: { section: 2, sections: 3 },
     draft: { sections: [{ title: 'Kosten' }, { title: 'Fristen' }] } }).text, 'Thema 2 von 3 wird geschrieben: Fristen …');
 });
 
-test('briefingMeta nennt Belege, verworfene Sätze, Datum und Dauer', () => {
+test('briefingMeta nennt Datum, Dauer und Modell', () => {
   assert.equal(briefingMeta({}), '');
   assert.equal(briefingMeta({
-    fact_count: 19, created_at: '2026-12-21T09:00:00Z',
-    briefing: { rejected: [{ text: 'a' }, { text: '' }], duration_seconds: 380 },
-  }), 'aus 19 Belegen · 1 Satz verworfen · 21.12.2026 · in etwa 6 Min.');
+    fact_count: 19, created_at: '2026-12-21T09:00:00Z', model: 'qwen2.5:7b',
+    briefing: { rejected: [{ text: 'a' }], duration_seconds: 380 },
+  }), '21.12.2026 · in etwa 6 Min. · qwen2.5:7b');
+});
+
+const written = {
+  screen: { documents: 3, statements: 23, noise: 1, merged: 2, hidden: 1, facts: 19 },
+  sections: [{ key: 'costs', title: 'Kosten', sentences: [{ text: 'A.' }, { text: 'B.' }] },
+    { key: 'ids', title: 'Nummern', sentences: [{ text: 'C.' }] }],
+  rejected: [{ topic: 'ids', text: 'Falsch 7.', reason: '„7“ steht in keinem Beleg' }, { topic: 'costs', text: '', reason: 'x' }],
+};
+
+test('briefingStages zeigt nach dem Lauf die Kette mit echten Zahlen', () => {
+  const stages = briefingStages({ status: 'idle', briefing: written },
+    { coverage: { documents: 3, evaluated: 3, no_text: 0 }, facts: [] }, written);
+  assert.deepEqual(stages.map(stage => [stage.key, stage.value, stage.state]),
+    [['read', '3 von 3', 'done'], ['extract', '23', 'done'], ['check', '19', 'done'], ['write', '3', 'done']]);
+  assert.equal(stages[2].sub, 'Fakten · 2 doppelt · 1 unbrauchbar · 1 ausgeblendet');
+  assert.equal(stages[3].rejected, 1, 'ungeschriebenes Thema zählt nicht');
+  assert.equal(briefingStages({ status: 'idle' }, null, null), null);
+});
+
+test('briefingStages markiert die laufende Stufe', () => {
+  const facts = { coverage: { documents: 3, evaluated: 1, no_text: 0 }, facts: [{}, {}],
+    progress: { total: 2, done: 0, remaining: 2, items: [] } };
+  const reading = briefingStages({ status: 'requested' }, facts, null);
+  assert.deepEqual(reading.map(stage => stage.state), ['active', 'pending', 'pending', 'pending']);
+  assert.equal(reading[0].value, '1 von 3');
+  const waiting = briefingStages({ status: 'requested' }, { facts: [{}] }, null);
+  assert.deepEqual(waiting.map(stage => stage.state), ['done', 'done', 'waiting', 'pending']);
+  const assigning = briefingStages({ status: 'running', stage: 'assign', draft: { screen: written.screen, sections: [] } },
+    null, { sections: [] });
+  assert.equal(assigning[2].state, 'active');
+  assert.equal(assigning[1].value, '23');
+  const writing = briefingStages({ status: 'running', stage: 'write', progress: { section: 2, sections: 3 },
+    draft: written }, null, written);
+  assert.deepEqual([writing[3].state, writing[3].value, writing[3].sub], ['active', '2 von 3', 'Themen']);
+  const rerun = briefingStages({ status: 'running', stage: 'write', progress: { section: 1, sections: 2 },
+    draft: { sections: [], rejected: [] } }, null, written);
+  assert.equal(rerun[3].rejected, 0, 'altes Briefing zählt während eines Laufs nicht');
+});
+
+test('newSentenceIds findet neue Sätze, rejectedGroups ordnet Verworfenes nach Thema', () => {
+  const before = { sections: [{ key: 'costs', sentences: [{ text: 'A.' }] }] };
+  assert.deepEqual(newSentenceIds(before, written), ['costs|B.', 'ids|C.']);
+  assert.deepEqual(newSentenceIds(null, { sections: [] }), []);
+  assert.deepEqual(rejectedGroups(written), [{ key: 'ids', title: 'Nummern',
+    items: [{ text: 'Falsch 7.', reason: '„7“ steht in keinem Beleg' }] }]);
+  assert.deepEqual(rejectedSentences(written).length, 1);
 });
 
 test('evidenceOf liefert Zitat und erste Quelle als Vorschauzeile', () => {
@@ -92,4 +138,28 @@ test('flowFocus hebt verbundene Dokumente und Themen hervor', () => {
   assert.deepEqual([...flowFocus(layout, { doc: 'd' }).sections].sort(), ['costs', 'ids']);
   assert.equal(flowFocus(layout, null), null);
   assert.equal(clipText('Beitragsrechnung Kfz-Versicherung', 12), 'Beitragsrec…');
+});
+
+test('keyValues nimmt reihum je Thema geprüfte Werte mit Bezeichnung', () => {
+  const anchor = key => ({ start: 0, end: 1, fact_key: key });
+  const state = {
+    briefing: { sections: [
+      { key: 'costs', sentences: [{ anchors: [anchor('a'), anchor('b'), anchor('a2')] }] },
+      { key: 'deadlines', sentences: [{ anchors: [anchor('c')] }, { anchors: [anchor('long')] }] },
+      { key: 'ids', sentences: [{ anchors: [anchor('nolabel'), anchor('d')] }] },
+    ] },
+    evidence: {
+      a: { label: 'Jahresbeitrag', value: '419,10 €', sources: [{ id: 'd1', title: 'R.pdf', page: 1 }] },
+      a2: { label: 'jahresbeitrag', value: '419,10 €', sources: [] },
+      b: { label: 'Schutzbrief', value: '15,00 €', sources: [] },
+      c: { label: 'Kündigungsfrist', value: 'innerhalb eines Monats', sources: [] },
+      long: { label: 'Leistung', value: 'Schutzbrief im Beitrag enthalten für alle Fahrten', sources: [] },
+      nolabel: { label: null, value: '1942', sources: [] },
+      d: { label: 'Kundennummer', value: '1942', sources: [] },
+    },
+  };
+  assert.deepEqual(keyValues(state).map(item => item.label), ['Jahresbeitrag', 'Kündigungsfrist', 'Kundennummer', 'Schutzbrief']);
+  assert.deepEqual(keyValues(state, 2).map(item => item.key), ['a', 'c']);
+  assert.equal(keyValues(state)[0].row.document_id, 'd1');
+  assert.deepEqual(keyValues({ briefing: null }), []);
 });
