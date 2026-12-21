@@ -105,9 +105,12 @@
             <CaseFileStatus :state="summary" :generating="summaryGenerating" :load-error="summaryError"
               :generation-error="summaryGenerationError" @reload="loadSummary"
               @generate="generateSummary" @cancel="cancelSummaryGeneration" />
-            <!-- Das Wichtigste: KI-Auswertung der Fakten; ohne Fakten fehlt der Block ganz. -->
-            <CaseFileDigest v-if="showDigest" :state="digest" :generating="digestGenerating" :error="digestError"
-              class="overview-digest" @generate="generateDigest" @open="row => inspect(row)" />
+            <!-- Kernsatz des Briefings; das ganze Briefing steht im Reiter „Fakten“. -->
+            <button v-if="briefing?.briefing?.headline" type="button" class="overview-briefing" @click="selectTab('facts')">
+              <small><v-icon size="15">mdi-creation</v-icon>Briefing</small>
+              <span>{{ briefing.briefing.headline }}</span>
+              <em>Zum Briefing <v-icon size="15">mdi-chevron-right</v-icon></em>
+            </button>
             <template v-if="gallery.length">
               <div class="bar">
                 <h2>{{ gallery.length === 1 ? 'Dokument' : 'Neueste Dokumente' }}</h2>
@@ -187,13 +190,20 @@
             <v-btn variant="text" @click="kind = 'all'">Alle Einträge anzeigen</v-btn>
           </div>
         </template>
-        <div v-else-if="active === 'facts'" class="facts-tab">
-          <CaseFileDigest v-if="showDigest" :state="digest" :generating="digestGenerating" :error="digestError"
-            @generate="generateDigest" @open="inspectFact" />
-          <CaseFileFacts :file-id="fileId" :data="facts" :loading="factsLoading"
-            :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy" :evaluating="factsEvaluating"
-            @open="inspectFact" @reload="loadFacts" @hide="hideFact" @show="showFact" @retract="retractFact"
-            @to-note="factsToNote" @evaluate="evaluateFacts" />
+        <div v-else-if="active === 'facts'" class="facts-tab" :class="{ 'with-sheet': factsSheet }">
+          <CaseFileBriefing :state="briefing" :facts="facts" :requesting="briefingRequesting" :sheet-open="factsSheet"
+            @generate="requestBriefing" @open="inspectFact" @toggle-sheet="factsSheet = !factsSheet" />
+          <!-- Einzelbelege: die Fakten selbst, nur auf Wunsch als Seitenleiste neben dem Briefing. -->
+          <aside v-if="factsSheet" class="facts-sheet" aria-label="Alle Einzelbelege">
+            <header>
+              <h2>Alle Einzelbelege</h2>
+              <v-btn icon="mdi-close" variant="text" size="small" aria-label="Einzelbelege schließen" @click="factsSheet = false" />
+            </header>
+            <CaseFileFacts :file-id="fileId" :data="facts" :loading="factsLoading"
+              :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy" :evaluating="factsEvaluating"
+              @open="inspectFact" @reload="loadFacts" @hide="hideFact" @show="showFact" @retract="retractFact"
+              @to-note="factsToNote" @evaluate="evaluateFacts" />
+          </aside>
         </div>
         <template v-else>
           <div v-if="active === 'people'" class="directory">
@@ -419,12 +429,13 @@ import { useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { factDocuments, factsNoteBody, factsStart } from '../utils/caseFileFacts.js';
+import { briefingActive } from '../utils/caseFileBriefing.js';
 import { useNotifications } from '../stores/notifications.js';
 import { useUiStore } from '../stores/ui.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFileStatus from './CaseFileStatus.vue';
-import CaseFileDigest from './CaseFileDigest.vue';
+import CaseFileBriefing from './CaseFileBriefing.vue';
 import CaseFileFacts from './CaseFileFacts.vue';
 import CaseFileFactsProgress from './CaseFileFactsProgress.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
@@ -718,7 +729,7 @@ watch(() => props.revision, load, { immediate: true });
 onBeforeUnmount(() => {
   request?.abort(); summaryRequest?.abort(); summaryGenerationRequest?.abort();
   searchController?.abort(); factsRequest?.abort(); clearTimeout(factsPoll);
-  digestRequest?.abort(); digestGeneration?.abort();
+  briefingRequest?.abort(); clearTimeout(briefingPoll);
 });
 
 // ── Fakten ──────────────────────────────────────────────────────────────────
@@ -740,46 +751,58 @@ async function loadFacts() {
   }
 }
 watch(() => file.value ? props.revision + ':' + file.value.document_count : '', key => {
-  if (key) { loadFacts(); loadDigest(); }
+  if (key) { loadFacts(); loadBriefing(); }
 }, { immediate: true });
 
-// ── Das Wichtigste ──────────────────────────────────────────────────────────
-// KI-Auswertung der Fakten (nur lokales Modell). Neu erstellt im Hintergrund, wenn sich
-// die Fakten ändern, oder sofort über „Jetzt auswerten“ / „Neu auswerten“.
-const digest = ref(null);
-const digestGenerating = ref(false);
-const digestError = ref('');
-let digestRequest;
-let digestGeneration;
-const showDigest = computed(() => !!(digest.value?.digest || digest.value?.can_generate || digestGenerating.value));
-async function loadDigest() {
-  digestRequest?.abort();
+// ── Briefing ────────────────────────────────────────────────────────────────
+// Die lokale KI schreibt aus den Fakten Kernsatz und Themen – immer im Hintergrund-Worker.
+// „Jetzt auswerten“ fordert nur an; solange ein Durchgang wartet oder läuft, fragt die
+// Seite alle 1,5 s nach dem Stand (Zwischenstand, Stufe, Fehler).
+const BRIEFING_POLL_MS = 1500;
+const briefing = ref(null);
+const briefingRequesting = ref(false);
+const factsSheet = ref(false);
+let briefingRequest;
+let briefingPoll;
+async function loadBriefing() {
+  briefingRequest?.abort();
   const controller = new AbortController();
-  digestRequest = controller;
+  briefingRequest = controller;
   try {
-    const data = await apiGet(base + '/digest', { signal: controller.signal });
-    if (!controller.signal.aborted) digest.value = data;
+    const data = await apiGet(base + '/briefing', { signal: controller.signal });
+    if (!controller.signal.aborted) briefing.value = data;
   } catch {
-    // Ohne Auswertung bleibt der Reiter voll nutzbar; der Block entfällt dann.
+    // Ohne Briefing bleibt der Reiter nutzbar; die Einzelbelege laden getrennt.
   }
 }
-async function generateDigest() {
-  if (digestGenerating.value) return;
-  const controller = new AbortController();
-  digestGeneration = controller;
-  digestGenerating.value = true;
-  digestError.value = '';
+async function requestBriefing() {
+  if (briefingRequesting.value) return;
+  briefingRequesting.value = true;
   try {
-    const data = await apiPost(base + '/digest', {}, { signal: controller.signal });
-    if (!controller.signal.aborted) digest.value = data;
+    briefing.value = await apiPost(base + '/briefing', {});
+    // Offene Dokumente gehen dabei in „Fakten entnehmen“; deren Fortschritt kommt mit den Fakten.
+    void loadFacts();
   } catch (e) {
-    if (!controller.signal.aborted) digestError.value = e.message || 'Die Fakten konnten nicht ausgewertet werden.';
+    notifyError(e, 'Das Briefing konnte nicht angefordert werden.');
   } finally {
-    if (digestGeneration === controller) {
-      digestGenerating.value = false;
-      digestGeneration = null;
-    }
+    briefingRequesting.value = false;
   }
+}
+watch(() => briefing.value?.status, (status, before) => {
+  clearTimeout(briefingPoll);
+  if (briefingActive(briefing.value)) briefingPoll = setTimeout(pollBriefing, BRIEFING_POLL_MS);
+  // Fertig: Fakten neu laden (Entnahme ist abgeschlossen, Zähler stimmen wieder).
+  if (before && ['requested', 'running'].includes(before) && !briefingActive(briefing.value)) void loadFacts();
+});
+function pollBriefing() {
+  if (document.hidden) {
+    briefingPoll = setTimeout(pollBriefing, BRIEFING_POLL_MS * 4);
+    return;
+  }
+  loadBriefing().finally(() => {
+    clearTimeout(briefingPoll);
+    if (briefingActive(briefing.value)) briefingPoll = setTimeout(pollBriefing, BRIEFING_POLL_MS);
+  });
 }
 // Ein Klick auf den Beleg öffnet das Dokument auf der Seite des Zitats; ←/→ blättern durch die Belege.
 const factFocus = ref(null);
@@ -794,7 +817,7 @@ async function factAction(fact, run, fallback) {
   factBusy.value = fact.key;
   try {
     facts.value = await run();
-    void loadDigest();
+    void loadBriefing();
     return true;
   } catch (e) {
     notifyError(e, fallback);
@@ -1277,9 +1300,34 @@ article.row:not(.point):last-of-type { border-bottom: 0; }
 b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere; }
 .body p { margin-top: 6px; font-size: .87rem; }
 .line small { max-width: 48%; overflow-wrap: anywhere; }
-/* Fakten-Reiter: oben „Das Wichtigste“, darunter die Wertliste. */
-.facts-tab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
-.overview-digest { margin-block: 8px 4px; }
+/* Fakten-Reiter: Briefing; die Einzelbelege öffnen als Seitenleiste daneben. */
+.facts-tab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-items: start; }
+.facts-tab.with-sheet { grid-template-columns: minmax(0, 1fr) minmax(360px, 460px); }
+.facts-sheet {
+  position: sticky; top: 12px; display: grid; gap: 12px; max-height: calc(100vh - 140px); overflow: auto;
+  padding: 14px 16px 18px; border-radius: 16px; border: 1px solid var(--line, rgba(var(--v-theme-on-surface), .08));
+  background: rgb(var(--v-theme-surface));
+}
+.facts-sheet > header { display: flex; align-items: center; justify-content: space-between; }
+.facts-sheet > header h2 { font-size: .95rem; font-weight: 650; }
+.facts-sheet :deep(.cf-facts__list) { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1100px) {
+  .facts-tab.with-sheet { grid-template-columns: minmax(0, 1fr); }
+  .facts-sheet { position: static; max-height: none; }
+}
+.overview-briefing {
+  display: grid; gap: 6px; width: 100%; margin-block: 8px 4px; padding: 16px 20px; text-align: left; border-radius: 16px;
+  background: rgba(var(--v-theme-on-surface), .04); border: 1px solid transparent;
+  transition: border-color var(--pm-motion-fast, .15s) ease;
+}
+.overview-briefing:is(:hover, :focus-visible) { border-color: rgba(var(--v-theme-primary), .45); }
+.overview-briefing small { display: flex; align-items: center; gap: 6px; font-size: .78rem; font-weight: 600; color: var(--muted); }
+.overview-briefing small .v-icon { color: rgb(var(--v-theme-primary)); }
+.overview-briefing span {
+  font-family: var(--pm-font-serif, 'Iowan Old Style', 'Charter', Georgia, serif);
+  font-size: 1.1rem; line-height: 1.55; color: rgb(var(--v-theme-on-surface));
+}
+.overview-briefing em { display: flex; align-items: center; gap: 2px; font-style: normal; font-size: .8rem; color: rgb(var(--v-theme-primary)); }
 .year-title { width: 100%; font-size: 1.05rem; font-weight: 620; padding: 12px 0; }
 .year-title::after { content: ''; height: 1px; flex: 1; background: var(--line); }
 .track { border-left: 2px solid var(--wash); margin: 0 0 12px 16px; padding: 4px 0 4px 26px; }

@@ -287,12 +287,3 @@ export function factsNoteBody(facts) {
   });
   return { type: 'doc', content: [...quotes, { type: 'paragraph' }] };
 }
-
-/** Kopfzeile der KI-Auswertung: „aus 25 Fakten · 21.12.2026“. */
-export function digestMeta(state) {
-  if (!state?.digest) return '';
-  const parts = [];
-  if (state.fact_count) parts.push(`aus ${count(state.fact_count, 'Fakt', 'Fakten')}`);
-  if (state.created_at) parts.push(new Date(state.created_at).toLocaleDateString('de-DE'));
-  return parts.join(' · ');
-}

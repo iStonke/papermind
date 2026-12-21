@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  coverageLabel, factDocuments, filterFacts, groupByKind, sourceRow, factHighlight, factDisplay, digestMeta,
+  coverageLabel, factDocuments, filterFacts, groupByKind, sourceRow, factHighlight, factDisplay,
 } from '../src/utils/caseFileFacts.js';
 
 const invoice = { id: 'doc-2', title: 'Rechnung April.pdf', date: '2026-04-30', page: 1 };
@@ -169,11 +169,4 @@ test('filterFacts sucht auch in Bezeichnung und Wert', () => {
   const facts = [{ text: 'Forderung 419,10 €', label: 'Jahresbeitrag', value: '419,10 €', sources: [] },
     { text: 'Kundennummer 1942', sources: [] }];
   assert.deepEqual(filterFacts(facts, 'jahresbeitrag').map(fact => fact.label), ['Jahresbeitrag']);
-});
-
-test('digestMeta nennt Anzahl der Fakten und Datum der Auswertung', () => {
-  assert.equal(digestMeta(null), '');
-  assert.equal(digestMeta({ digest: { headline: 'x' }, fact_count: 25, created_at: '2026-12-21T09:00:00Z' }),
-    'aus 25 Fakten · 21.12.2026');
-  assert.equal(digestMeta({ digest: { headline: 'x' }, fact_count: 1 }), 'aus 1 Fakt');
 });

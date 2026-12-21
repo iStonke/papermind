@@ -287,24 +287,24 @@ def create_summary(file_id: UUID, files: Files = Depends()):
         raise HTTPException(503, str(exc)) from exc
 
 
-@router.get("/{file_id}/digest")
-def read_digest(file_id: UUID, files: Files = Depends()):
-    """„Das Wichtigste“: gespeicherte KI-Auswertung der Fakten samt Hinweis, ob sie veraltet ist."""
-    from app.services.case_file_digest import CaseFileDigestService
-    return CaseFileDigestService(files.db, files.owner).read(file_id)
+@router.get("/{file_id}/briefing")
+def read_briefing(file_id: UUID, files: Files = Depends()):
+    """Briefing aus den Fakten: Kernsatz, Themen, Belege – und der Stand eines laufenden Durchgangs."""
+    from app.services.case_file_briefing import CaseFileBriefingService
+    return CaseFileBriefingService(files.db, files.owner).read(file_id)
 
 
-@router.post("/{file_id}/digest")
-def create_digest(file_id: UUID, files: Files = Depends()):
-    """Wertet die Fakten neu aus – ausschließlich mit dem lokalen Modell."""
-    from app.services.case_file_digest import CaseFileDigestService
+@router.post("/{file_id}/briefing")
+def request_briefing(file_id: UUID, files: Files = Depends()):
+    """Fordert ein neues Briefing an (nur lokales Modell); der Worker schreibt es im Hintergrund."""
+    from app.services.case_file_briefing import CaseFileBriefingService
     from app.services.note_ai import NoteAIProviderError
     try:
-        return CaseFileDigestService(files.db, files.owner).generate(file_id)
+        return CaseFileBriefingService(files.db, files.owner).request(file_id)
     except ValueError as exc:  # KI in den Einstellungen deaktiviert
         raise HTTPException(400, str(exc)) from exc
     except NoteAIProviderError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/{file_id}/facts")

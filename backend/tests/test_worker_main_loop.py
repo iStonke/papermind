@@ -1,3 +1,4 @@
+import contextlib
 import threading
 import time
 import unittest
@@ -214,25 +215,31 @@ class CaseSummaryLaneTest(unittest.TestCase):
         self.release.set()
         self.loop.summary_executor.shutdown(wait=True)
 
-    def _patches(self, due, run=None, digest_due=None):
+    def _patches(self, due, run=None, briefing_due=None, requested=None):
         def slow(_owner, _file, _admission, _kind="summary"):
             self.started.set()
             self.release.wait(5)
 
-        self.digest_due = digest_due or mock.Mock(return_value=None)
-        return (
+        self.briefing_due = briefing_due or mock.Mock(return_value=None)
+        self.requested = requested or mock.Mock(return_value=None)
+        stack = contextlib.ExitStack()
+        for patch in (
             mock.patch("app.services.maintenance.acquire_write_activity", return_value=self.admission),
             mock.patch("app.services.case_file_summary.next_due", side_effect=due),
             mock.patch.object(worker_main, "SessionLocal"),
             mock.patch.object(worker_main, "_run_case_summary", side_effect=run or slow),
-            mock.patch("app.services.case_file_digest.next_due", side_effect=self.digest_due),
-            mock.patch("app.services.case_file_digest.schedule_allows", return_value=(True, False)),
-        )
+            mock.patch("app.services.case_file_briefing.next_due", side_effect=self.briefing_due),
+            mock.patch("app.services.case_file_briefing.schedule_allows", return_value=(True, False)),
+            mock.patch("app.services.case_file_briefing.next_requested", side_effect=self.requested),
+            mock.patch("app.services.case_file_briefing.recover_orphans"),
+        ):
+            stack.enter_context(patch)
+        return stack
 
     def test_one_refresh_at_a_time_without_blocking_the_loop(self) -> None:
         due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "missing"))
         p = self._patches(due)
-        with p[0], p[1], p[2], p[3], p[4], p[5]:
+        with p:
             started_at = time.monotonic()
             self.assertTrue(worker_main._dispatch_case_summary(self.loop))
             self.assertLess(time.monotonic() - started_at, 1.0)
@@ -250,7 +257,7 @@ class CaseSummaryLaneTest(unittest.TestCase):
     def test_waits_for_interval_and_idle_lanes(self) -> None:
         due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "missing"))
         p = self._patches(due)
-        with p[0], p[1], p[2], p[3], p[4], p[5]:
+        with p:
             self.loop.last_case_summary_check_at = time.monotonic()
             self.assertFalse(worker_main._dispatch_case_summary(self.loop))
             self.loop.last_case_summary_check_at = 0.0
@@ -264,7 +271,7 @@ class CaseSummaryLaneTest(unittest.TestCase):
     def test_failed_refresh_backs_off_for_that_file(self) -> None:
         due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "changed"))
         p = self._patches(due, run=mock.Mock(side_effect=RuntimeError("Ollama nicht erreichbar")))
-        with p[0], p[1], p[2], p[3], p[4], p[5]:
+        with p:
             self.assertTrue(worker_main._dispatch_case_summary(self.loop))
             self.loop.summary_future.exception(timeout=5)
             self.loop.last_case_summary_check_at = 0.0
@@ -273,22 +280,45 @@ class CaseSummaryLaneTest(unittest.TestCase):
         self.assertIn(self.file_id, self.loop.summary_backoff)
         self.assertEqual(due.call_args.kwargs["skip"], frozenset({self.file_id}))
 
-    def test_digests_follow_once_no_summary_is_due_and_back_off_separately(self) -> None:
+    def test_briefings_follow_once_no_summary_is_due_and_back_off_separately(self) -> None:
         due = mock.Mock(return_value=None)
-        digest_due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "changed"))
+        briefing_due = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "changed"))
         run = mock.Mock(side_effect=RuntimeError("Ollama nicht erreichbar"))
-        p = self._patches(due, run=run, digest_due=digest_due)
-        with p[0], p[1], p[2], p[3], p[4], p[5]:
+        p = self._patches(due, run=run, briefing_due=briefing_due)
+        with p:
             self.assertTrue(worker_main._dispatch_case_summary(self.loop))
             self.loop.summary_future.exception(timeout=5)
-            self.assertEqual(run.call_args.args[3], "digest")
+            self.assertEqual(run.call_args.args[3], "briefing")
             self.loop.last_case_summary_check_at = 0.0
-            digest_due.return_value = None
+            self.loop.last_briefing_request_check_at = 0.0
+            briefing_due.return_value = None
             self.assertFalse(worker_main._dispatch_case_summary(self.loop))
-        self.assertIn(("digest", self.file_id), self.loop.summary_backoff)
-        # Eine gescheiterte Auswertung hält die Zusammenfassung desselben Dossiers nicht auf.
+        self.assertIn(("briefing", self.file_id), self.loop.summary_backoff)
+        # Ein gescheitertes Briefing hält die Zusammenfassung desselben Dossiers nicht auf.
         self.assertEqual(due.call_args.kwargs["skip"], frozenset())
-        self.assertEqual(digest_due.call_args.kwargs["skip"], frozenset({self.file_id}))
+        self.assertEqual(briefing_due.call_args.kwargs["skip"], frozenset({self.file_id}))
+
+    def test_requested_briefing_starts_without_interval_and_before_summaries(self) -> None:
+        due = mock.Mock(return_value=(uuid.uuid4(), uuid.uuid4(), "missing"))
+        requested = mock.Mock(return_value=(uuid.uuid4(), self.file_id, "requested"))
+        p = self._patches(due, requested=requested)
+        with p:
+            self.loop.last_case_summary_check_at = time.monotonic()
+            self.assertTrue(worker_main._dispatch_case_summary(self.loop))
+            self.assertTrue(self.started.wait(2))
+            self.assertEqual((self.loop.summary_kind, self.loop.summary_file_id), ("briefing", self.file_id))
+            self.release.set()
+            self.loop.summary_future.result(timeout=5)
+
+    def test_requests_are_checked_every_few_seconds_only(self) -> None:
+        due = mock.Mock(return_value=None)
+        p = self._patches(due)
+        with p:
+            self.loop.last_case_summary_check_at = time.monotonic()
+            self.assertFalse(worker_main._dispatch_case_summary(self.loop))
+            self.assertFalse(worker_main._dispatch_case_summary(self.loop))
+            self.assertEqual(self.requested.call_count, 1)
+        due.assert_not_called()
 
 
 class BackgroundLaneReportTest(unittest.TestCase):

@@ -95,6 +95,8 @@ MEMORY_PRESSURE_WARN_RATIO = 0.85
 # (z. B. Ollama nicht erreichbar) wird dasselbe Dossier erst später erneut versucht.
 CASE_SUMMARY_CHECK_INTERVAL_SECONDS = 300
 CASE_SUMMARY_RETRY_SECONDS = 6 * 3600
+# Angeforderte Briefings („Jetzt auswerten“) starten ohne das lange Prüfintervall.
+BRIEFING_REQUEST_CHECK_SECONDS = 5
 # „Fakten entnehmen“: ohne offene Dokumente nur alle 5 Min. nachsehen.
 WIKI_QUOTES_CHECK_INTERVAL_SECONDS = 300
 WIKI_QUOTES_REQUEST_CHECK_SECONDS = 5
@@ -2529,24 +2531,24 @@ def _wiki_backfill_allowed(check: "_LaneCheck | None") -> bool:
 
 
 def _run_case_summary(owner_id: uuid.UUID, file_id: uuid.UUID, admission, kind: str = "summary") -> None:
-    from app.services.case_file_digest import CaseFileDigestService
+    from app.services.case_file_briefing import CaseFileBriefingService
     from app.services.case_file_summary import CaseFileSummaryService
 
-    service = CaseFileDigestService if kind == "digest" else CaseFileSummaryService
+    service = CaseFileBriefingService if kind == "briefing" else CaseFileSummaryService
     with write_activity(admission=admission):
         with SessionLocal() as db:
             service(db, owner_id).generate(file_id)
 
 
 def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
-    """Aktualisiert höchstens einen „Stand der Dinge“ oder eine Fakten-Auswertung
-    („Das Wichtigste“) in eigener Spur – erst die Zusammenfassungen, dann die Auswertungen.
+    """Aktualisiert höchstens einen „Stand der Dinge“ oder ein Fakten-Briefing in eigener Spur.
 
-    Läuft nur, wenn Dokument-, Import- und Wiki-Spuren frei sind: Das lokale Modell
-    braucht auf dem Pi Minuten und soll Importe nicht ausbremsen.
+    Angeforderte Briefings („Jetzt auswerten“) zuerst und ohne Prüfintervall, dann die
+    geplanten Zusammenfassungen, dann die geplanten Briefings. Läuft nur, wenn Dokument-,
+    Import- und Wiki-Spuren frei sind: Das lokale Modell braucht auf dem Pi Minuten.
     """
     from app.services import background_lanes
-    from app.services import case_file_digest
+    from app.services import case_file_briefing
     from app.services.case_file_summary import next_due, planned_refresh
     from app.services.maintenance import MaintenanceActive, acquire_write_activity
 
@@ -2566,7 +2568,7 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
             logger.warning("case %s refresh failed file_id=%s err=%s", kind, file_id, exc)
             _report_lane(background_lanes.tally, "case_summary", ok=False, error=exc, trigger=_summary_trigger(loop))
             # Fehlgeschlagene Auswertungen warten getrennt von Zusammenfassungen desselben Dossiers.
-            key = ("digest", file_id) if kind == "digest" else file_id
+            key = ("briefing", file_id) if kind == "briefing" else file_id
             loop.summary_backoff[key] = time.monotonic() + CASE_SUMMARY_RETRY_SECONDS
         loop.summary_future = None
         loop.summary_file_id = None
@@ -2577,33 +2579,43 @@ def _dispatch_case_summary(loop: "_MainLoopState") -> bool:
         loop.summary_forced = True
         loop.last_case_summary_check_at = 0.0
     now = time.monotonic()
-    if now - loop.last_case_summary_check_at < CASE_SUMMARY_CHECK_INTERVAL_SECONDS:
+    periodic = now - loop.last_case_summary_check_at >= CASE_SUMMARY_CHECK_INTERVAL_SECONDS
+    requests = now - getattr(loop, "last_briefing_request_check_at", 0.0) >= BRIEFING_REQUEST_CHECK_SECONDS
+    if not periodic and not requests:
         return False
     if loop.document_dispatch.busy or (loop.wiki_future is not None and not loop.wiki_future.done()) \
             or _quotes_running(loop) \
             or any(not future.done() for future in loop.controlled_futures.values()):
         return False
-    loop.last_case_summary_check_at = now
+    loop.last_briefing_request_check_at = now
+    if periodic:
+        loop.last_case_summary_check_at = now
     loop.summary_backoff = {key: until for key, until in loop.summary_backoff.items() if until > now}
     forced = getattr(loop, "summary_forced", False)
-    kind = "summary"
+    kind = "briefing"
     try:
         with SessionLocal() as db:
-            due = next_due(db, skip=frozenset(key for key in loop.summary_backoff if not isinstance(key, tuple)),
-                           force=forced)
-            if due is None:
-                allowed, night = case_file_digest.schedule_allows(db, force=forced)
-                if allowed:
-                    kind = "digest"
-                    due = case_file_digest.next_due(
-                        db, skip=frozenset(key[1] for key in loop.summary_backoff if isinstance(key, tuple)),
-                        force=forced, night=night)
+            # Hier läuft gerade nichts: als laufend markierte Briefings sind verwaist.
+            case_file_briefing.recover_orphans(db)
+            due = case_file_briefing.next_requested(db)
+            if due is None and periodic:
+                kind = "summary"
+                due = next_due(db, skip=frozenset(key for key in loop.summary_backoff if not isinstance(key, tuple)),
+                               force=forced)
+                if due is None:
+                    allowed, night = case_file_briefing.schedule_allows(db, force=forced)
+                    if allowed:
+                        kind = "briefing"
+                        due = case_file_briefing.next_due(
+                            db, skip=frozenset(key[1] for key in loop.summary_backoff if isinstance(key, tuple)),
+                            force=forced, night=night)
     except Exception:  # noqa: BLE001
         logger.exception("case summary check failed")
         return False
     if due is None:
-        loop.summary_forced = False
-        _report_lane(lambda db: background_lanes.plan(db, "case_summary", **planned_refresh(db)))
+        if periodic:
+            loop.summary_forced = False
+            _report_lane(lambda db: background_lanes.plan(db, "case_summary", **planned_refresh(db)))
         return False
     owner_id, file_id, reason = due
     try:
@@ -2747,9 +2759,10 @@ class _MainLoopState:
         self.summary_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="case-summary")
         self.summary_future: Future | None = None
         self.summary_file_id: uuid.UUID | None = None
-        # Schlüssel: Dossier-ID (Zusammenfassung) oder ("digest", Dossier-ID) (Fakten-Auswertung).
+        # Schlüssel: Dossier-ID (Zusammenfassung) oder ("briefing", Dossier-ID) (Fakten-Briefing).
         self.summary_backoff: dict = {}
         self.summary_kind = "summary"
+        self.last_briefing_request_check_at = 0.0
         self.summary_forced = False
         self.quotes_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wiki-quotes")
         self.quotes_future: Future | None = None
