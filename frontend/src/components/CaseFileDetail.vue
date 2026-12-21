@@ -3,7 +3,7 @@
     <div class="head">
       <v-btn variant="text" size="small" prepend-icon="mdi-arrow-left" @click="emit('back')">Dossiers</v-btn>
     </div>
-    <v-progress-linear v-if="loading" indeterminate color="primary" />
+    <v-progress-linear v-if="loading || overviewLoading" indeterminate color="primary" />
     <div v-if="failure" class="issue" role="alert">{{ failure }}
       <v-btn size="small" variant="text" @click="load">Erneut versuchen</v-btn>
     </div>
@@ -85,7 +85,7 @@
       </div>
       <!-- Breit: Liste links, feste Lese-Spalte rechts (außer im Überblick). -->
       <div class="content" :class="{ docked }">
-      <div :key="active" class="scroll">
+      <div :key="active" class="scroll" :aria-busy="overviewLoading || undefined">
         <section v-if="showStart" class="welcome">
           <h2>{{ startPage.title }}</h2>
           <p v-if="startPage.text" class="welcome-text">{{ startPage.text }}</p>
@@ -100,9 +100,11 @@
           </div>
           <button v-if="active === 'overview'" class="connect" @click="pick('related')"><v-icon size="17">mdi-link-variant-plus</v-icon> Dossier verknüpfen</button>
         </section>
-        <div v-else-if="active === 'overview'" class="overview">
+        <div v-else-if="active === 'overview'" v-show="!overviewLoading" class="overview">
           <div class="main">
-            <CaseFileStatus :file-id="fileId" :revision="revision" />
+            <CaseFileStatus :state="summary" :generating="summaryGenerating" :load-error="summaryError"
+              :generation-error="summaryGenerationError" @reload="loadSummary"
+              @generate="generateSummary" @cancel="cancelSummaryGeneration" />
             <!-- Wichtige Fakten: wenige belegte Beträge und Termine; ohne Fakten fehlt der Block ganz. -->
             <template v-if="glance.length">
               <div class="bar">
@@ -378,7 +380,7 @@
     </BaseDialog>
     <!-- Vorschau als Fläche über dem Dossier: ←/→ blättern in der Liste, aus der sie geöffnet wurde. -->
     <DocumentPreviewOverlay v-if="file" v-model="previewId" :items="previewItems" :thumbnail="previewThumb" container=".detail"
-      :target="docked && !previewExpanded ? readerEl : null" :vertical-keys="docked" :animate-switch="docked"
+      :target="miniPreview ? readerEl : null" :hide-page-count="miniPreview" :vertical-keys="docked" :animate-switch="docked"
       compact :expandable="docked" :expanded="previewExpanded" @toggle-expand="previewExpanded = !previewExpanded"
       @closed="previewThumb = null">
       <!-- Schlichter Kopf: Herkunft und alle Aktionen liegen im ⋯-Menü. -->
@@ -451,6 +453,13 @@ let factsRequest;
 const file = ref(null);
 const loading = ref(false);
 const failure = ref('');
+const summary = ref(null);
+const summaryLoading = ref(false);
+const summaryError = ref('');
+const summaryGenerating = ref(false);
+const summaryGenerationError = ref('');
+let summaryRequest;
+let summaryGenerationRequest;
 const documents = computed(() => file.value.links.filter(row => row.document_id));
 // Dokumenttitel folgen der Einstellung „Dateiendung anzeigen“; Ereignisse und Notizen bleiben unverändert.
 const { formatFilename } = useDocumentTitles();
@@ -643,8 +652,55 @@ const showStart = computed(() => {
   if (active.value === 'facts') return !!facts.value && !factsFailure.value && !facts.value.facts.length;
   return active.value === 'overview' ? empty.value : !current.value.count;
 });
+const overviewLoading = computed(() => summaryLoading.value && !summary.value && !!file.value &&
+  active.value === 'overview' && !showStart.value);
 function selectTab(tab) {
   router.replace({ query: { ...route.query, tab } });
+}
+async function loadSummary() {
+  summaryRequest?.abort();
+  const controller = new AbortController();
+  summaryRequest = controller;
+  summaryLoading.value = true;
+  summaryError.value = '';
+  try {
+    const data = await apiGet(base + '/summary', { signal: controller.signal, timeoutMs: 10000 });
+    if (!controller.signal.aborted) summary.value = data;
+  } catch {
+    if (!controller.signal.aborted) summaryError.value = 'Der Stand der Dinge konnte nicht geladen werden.';
+  } finally {
+    if (summaryRequest === controller) {
+      summaryLoading.value = false;
+      summaryRequest = null;
+    }
+  }
+}
+async function generateSummary() {
+  if (summaryGenerating.value) return;
+  const controller = new AbortController();
+  summaryGenerationRequest = controller;
+  summaryGenerating.value = true;
+  summaryGenerationError.value = '';
+  try {
+    const data = await apiPost(base + '/summary', {}, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    summaryRequest?.abort();
+    summary.value = data;
+    summaryError.value = '';
+  } catch (error) {
+    if (!controller.signal.aborted) summaryGenerationError.value = error.message || 'Der Stand der Dinge konnte nicht erstellt werden.';
+  } finally {
+    if (summaryGenerationRequest === controller) {
+      summaryGenerating.value = false;
+      summaryGenerationRequest = null;
+    }
+  }
+}
+// Der Server kann die bereits gestartete Erstellung trotzdem fertigstellen.
+function cancelSummaryGeneration() {
+  summaryGenerationRequest?.abort();
+  summaryGenerationRequest = null;
+  summaryGenerating.value = false;
 }
 let request;
 async function load() {
@@ -653,6 +709,7 @@ async function load() {
   request = controller;
   loading.value = true;
   failure.value = '';
+  void loadSummary();
   try {
     const data = await apiGet(base, { signal: controller.signal });
     if (controller.signal.aborted) return;
@@ -665,7 +722,10 @@ async function load() {
   }
 }
 watch(() => props.revision, load, { immediate: true });
-onBeforeUnmount(() => { request?.abort(); searchController?.abort(); factsRequest?.abort(); clearTimeout(factsPoll); });
+onBeforeUnmount(() => {
+  request?.abort(); summaryRequest?.abort(); summaryGenerationRequest?.abort();
+  searchController?.abort(); factsRequest?.abort(); clearTimeout(factsPoll);
+});
 
 // ── Fakten ──────────────────────────────────────────────────────────────────
 // Belegte Zitate aus der Wissensbasis; geladen mit dem Dossier, damit der Reiter
@@ -907,6 +967,7 @@ const docked = computed(() => wide.value && !!file.value && active.value !== 'ov
 // Öffnen: Beim Schließen sprang die ausblendende Fläche sonst per Teleport in
 // die Spalte zurück.
 const previewExpanded = ref(false);
+const miniPreview = computed(() => docked.value && !previewExpanded.value);
 watch(previewId, (id, previous) => { if (id && !previous) previewExpanded.value = false; });
 // Die Vorschau gehört zu Liste und Darstellung, in der sie geöffnet wurde.
 watch(() => file.value ? active.value + '|' + docked.value : '', () => { previewId.value = null; previewExpanded.value = false; });

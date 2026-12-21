@@ -1498,14 +1498,17 @@ test('correspondent view has complete groups, paged documents, keyboard toggles 
   expect(errors).toEqual([]);
 });
 
-test('a saved calendar preference falls back to the list and the timeline defaults to year search', async ({ page }) => {
+test('removed document views fall back to the list and the timeline defaults to year search', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const { requests } = await prepareWorkspace(page);
-  await page.evaluate(() => localStorage.setItem('pm.documentViewMode', 'calendar'));
-  await page.reload();
-  await expect(page.locator('.document-list__rows')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Darstellung: Liste. Ändern', exact: true })).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem('pm.documentViewMode'))).toBe('list');
+  for (const mode of ['calendar', 'flow']) {
+    await page.evaluate(value => localStorage.setItem('pm.documentViewMode', value), mode);
+    await page.reload();
+    await expect(page.locator('.document-list__rows')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Darstellung: Liste. Ändern', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('pm.documentViewMode'))).toBe('list');
+  }
+  await expect(page.getByRole('button', { name: 'Cover-Ansicht öffnen', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Darstellung: Liste. Ändern', exact: true }).click();
   await expect(page.getByRole('menuitemradio')).toHaveText(['Liste', 'Zeitleiste', 'Korrespondenten', 'Dokumenttyp']);
   await page.getByRole('menuitemradio', { name: 'Zeitleiste', exact: true }).click();

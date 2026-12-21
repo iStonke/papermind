@@ -32,16 +32,15 @@
         @click.self="close"
       >
         <header class="doc-overlay__bar">
-          <!-- Kompakt (Lese-Spalte): Titel und Datum stehen schon in der Liste; nur Umfang und Position. -->
+          <!-- Kompakter Kopf mit Umfang und Position, wenn verfügbar. -->
           <div v-if="compact" class="doc-overlay__caption">
-            <span v-if="current.document_id && pageCount" class="doc-overlay__pages" :title="pageLabel">
+            <span v-if="current.document_id && pageLabel" class="doc-overlay__pages" :title="pageLabel">
               <v-icon size="15" aria-hidden="true">mdi-file-document-outline</v-icon>
               <strong>{{ pageCount }}</strong> {{ pageCount === 1 ? 'Seite' : 'Seiten' }}
             </span>
             <span v-else-if="!current.document_id" class="doc-overlay__pages">
               <v-icon size="15" aria-hidden="true">mdi-note-text-outline</v-icon> Notiz
             </span>
-            <!-- Blättern durch die Liste direkt neben dem Umfang. -->
             <div v-if="items.length > 1" class="doc-overlay__steps">
               <button
                 type="button"
@@ -182,8 +181,10 @@ const props = defineProps({
   container: { type: String, default: '.corr-profile' },
   /** Fester Zielbereich; hat Vorrang vor `container`. */
   target: { type: Object, default: null },
-  /** Schlichter Kopf: nur Seitenzahl und Position (zwischen den Pfeilen); Titel, Datum und Metadaten-Slot entfallen. */
+  /** Schlichter Kopf ohne Titel, Datum und Metadaten-Slot. */
   compact: { type: Boolean, default: false },
+  /** Blendet die Gesamtseitenzahl im Vorschaukopf aus. */
+  hidePageCount: { type: Boolean, default: false },
   /** Zeigt einen Vollbild-Knopf (Ereignis `toggle-expand`); `expanded` steuert sein Symbol. */
   expandable: { type: Boolean, default: false },
   expanded: { type: Boolean, default: false },
@@ -220,6 +221,7 @@ const current = computed(() => props.items.find(item => keyOf(item) === props.mo
 const index = computed(() => props.items.findIndex(item => keyOf(item) === props.modelValue));
 const pageCount = computed(() => previewRef.value?.pageCount || 0);
 const pageLabel = computed(() => {
+  if (props.hidePageCount) return '';
   const count = pageCount.value;
   if (!count) return '';
   return count === 1 ? '1 Seite' : `${count} Seiten`;

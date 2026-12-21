@@ -181,7 +181,6 @@
           'workspace--tag': activeView === 'tag',
           'workspace--correspondents': activeView === 'correspondents',
           'workspace--document-types': isCategoryView,
-          'workspace--document-flow': isDocumentFlowActive && !isDocumentFlowPreviewOpen,
           'workspace--dossiers': isCaseFilesRoute,
           'workspace--wiki': isWikiRoute,
           'workspace--lernraum': isLernraumRoute,
@@ -636,19 +635,6 @@
               </v-btn>
             </div>
             <div v-if="!isChatView && !isTagView && !isTrashView" class="panel-middle__actions">
-              <v-btn
-                v-if="canShowDocumentFlow && !isDocumentFlowActive"
-                class="list-header-viewmode document-flow-launch"
-                color="primary"
-                variant="tonal"
-                aria-label="Cover-Ansicht öffnen"
-                title="Cover-Ansicht"
-                @click="setDocumentViewMode('flow')"
-              >
-                <v-icon size="20">mdi-view-carousel-outline</v-icon>
-                <span>Cover</span>
-              </v-btn>
-
               <v-menu location="bottom end" :offset="8" transition="fade-transition">
                 <template #activator="{ props: menuProps }">
                   <v-btn
@@ -730,33 +716,8 @@
             {{ searchHintMessages[0] }}
           </div>
 
-          <DocumentFlowWorkspace
-            v-if="isDocumentFlowActive"
-            class="panel-middle__view"
-            :documents="documents"
-            :selected-id="selectedDocumentId"
-            :selected-document="selectedDocumentDetail"
-            :correspondent-label="documentCorrespondentLabel(selectedDocumentDetail)"
-            :annotations="documentAnnotations"
-            :annotations-loading="annotationStore.isLoading"
-            :preferences="settingsStore.settings.ui.related_documents"
-            :show-suffix="showPdfSuffix"
-            :total="documentListTotal"
-            :loading="isLoadingDocuments"
-            :has-more="hasMoreDocuments"
-            :loading-more="isLoadingMoreDocuments"
-            :empty-state="documentListEmptyState"
-            :preview-open="isDocumentFlowPreviewOpen"
-            :context-key="documentListQueryReloadKey"
-            @select="selectDocument"
-            @read="openDocumentReaderFromWorkspace"
-            @toggle-preview="toggleDocumentFlowPreview"
-            @toggle-favorite="toggleDocumentFavorite"
-            @load-more="loadMoreDocuments"
-          />
-
           <DocumentTimeline
-            v-else-if="effectiveDocViewMode === 'timeline'"
+            v-if="effectiveDocViewMode === 'timeline'"
             ref="documentTimelineRef"
             key="timeline"
             class="panel-middle__view"
@@ -1088,8 +1049,8 @@
 
         <!-- Auch Dokumenttreffer der globalen Suche nutzen dieses Panel, damit
              Vorschau und Detailschublade identisch zur Dokumentliste sind. -->
-        <section v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && (!isDocumentFlowActive || isDocumentFlowPreviewOpen) && (!FULL_WIDTH_VIEWS.has(activeView) || isSearchDocumentPreview)"
-          ref="documentPreviewPanel" class="panel panel-right">
+        <section v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && (!FULL_WIDTH_VIEWS.has(activeView) || isSearchDocumentPreview)"
+          class="panel panel-right">
           <div class="document-preview-resizer" role="separator" tabindex="0"
             aria-label="Breite der Dokumentvorschau" aria-orientation="vertical"
             :aria-valuenow="documentPreviewWidth" :aria-valuemin="39" :aria-valuemax="47"
@@ -1581,7 +1542,6 @@ const BatchTagDialog = defineAsyncComponent(() => import('../components/BatchTag
 const DashboardView = defineAsyncComponent(() => import('./DashboardView.vue'));
 const CorrespondentsWorkspace = defineAsyncComponent(() => import('./CorrespondentsWorkspace.vue'));
 const DocumentTypesWorkspace = defineAsyncComponent(() => import('./DocumentTypesWorkspace.vue'));
-const DocumentFlowWorkspace = defineAsyncComponent(() => import('../components/DocumentFlowWorkspace.vue'));
 const CaseFilesWorkspace = defineAsyncComponent(() => import('./CaseFilesWorkspace.vue'));
 const WikiWorkspace = defineAsyncComponent(() => import('./WikiWorkspace.vue'));
 const LernraumWorkspace = defineAsyncComponent(() => import('./LernraumWorkspace.vue'));
@@ -3576,7 +3536,13 @@ const visibleTrashedNotes = computed(() => {
 });
 
 // ── Darstellungs-Modus der Dokumentliste ───────────────────────────────────
-const DOCUMENT_VIEW_MODES = ['list', 'flow', 'timeline', 'correspondents', 'document_types'];
+const documentViewModeOptions = [
+  { value: 'list', label: 'Liste', icon: 'mdi-format-list-bulleted' },
+  { value: 'timeline', label: 'Zeitleiste', icon: 'mdi-timeline-text-outline' },
+  { value: 'correspondents', label: 'Korrespondenten', icon: 'mdi-account-group-outline' },
+  { value: 'document_types', label: 'Dokumenttyp', icon: 'mdi-file-document-outline' }
+];
+const DOCUMENT_VIEW_MODES = documentViewModeOptions.map(option => option.value);
 const DOCUMENT_VIEW_MODE_KEY = 'pm.documentViewMode';
 function loadDocumentViewMode() {
   try {
@@ -3591,40 +3557,17 @@ const documentViewMode = ref(loadDocumentViewMode());
 const showViewModeSwitcher = computed(() =>
   !isChatView.value && !isTagView.value && !isCategoryView.value && !isTrashView.value && !isFavoritesView.value
 );
-const canShowDocumentFlow = computed(() => activeView.value === 'all' && !isSelectionMode.value);
-const baseDocumentViewModeOptions = [
-  { value: 'list', label: 'Liste', icon: 'mdi-format-list-bulleted' },
-  { value: 'flow', label: 'Cover-Ansicht', icon: 'mdi-view-carousel-outline' },
-  { value: 'timeline', label: 'Zeitleiste', icon: 'mdi-timeline-text-outline' },
-  { value: 'correspondents', label: 'Korrespondenten', icon: 'mdi-account-group-outline' },
-  { value: 'document_types', label: 'Dokumenttyp', icon: 'mdi-file-document-outline' }
-];
-const documentViewModeOptions = computed(() => baseDocumentViewModeOptions.filter(option =>
-  option.value !== 'flow' || canShowDocumentFlow.value));
 const documentViewModeIcon = computed(() =>
-  documentViewModeOptions.value.find((o) => o.value === effectiveDocViewMode.value)?.icon || 'mdi-format-list-bulleted'
+  documentViewModeOptions.find((o) => o.value === effectiveDocViewMode.value)?.icon || 'mdi-format-list-bulleted'
 );
 const documentViewModeLabel = computed(() =>
-  documentViewModeOptions.value.find((o) => o.value === effectiveDocViewMode.value)?.label || 'Liste'
+  documentViewModeOptions.find((o) => o.value === effectiveDocViewMode.value)?.label || 'Liste'
 );
 // Effektiver Modus: außerhalb der Dokumentlisten-Kontexte immer 'list',
 // damit Chat/Tags/Typen/Papierkorb ihre eigene Ansicht behalten.
 const effectiveDocViewMode = computed(() =>
-  showViewModeSwitcher.value && (documentViewMode.value !== 'flow' || canShowDocumentFlow.value)
-    ? documentViewMode.value : 'list'
+  showViewModeSwitcher.value ? documentViewMode.value : 'list'
 );
-const isDocumentFlowActive = computed(() => effectiveDocViewMode.value === 'flow');
-const isDocumentFlowPreviewOpen = ref(false);
-const documentPreviewPanel = ref(null);
-watch(isDocumentFlowActive, active => { if (!active) isDocumentFlowPreviewOpen.value = false; });
-async function toggleDocumentFlowPreview() {
-  if (isDocumentFlowPreviewOpen.value && !canDiscardMetadataChanges()) return;
-  isDocumentFlowPreviewOpen.value = !isDocumentFlowPreviewOpen.value;
-  if (isDocumentFlowPreviewOpen.value && window.matchMedia('(max-width: 1260px)').matches) {
-    await nextTick();
-    documentPreviewPanel.value?.scrollIntoView({ block: 'nearest' });
-  }
-}
 function setDocumentViewMode(mode) {
   if (!DOCUMENT_VIEW_MODES.includes(mode) || mode === documentViewMode.value) return;
   documentViewMode.value = mode;
@@ -5936,7 +5879,6 @@ async function openCitation(citation) {
   }
 
   activeView.value = 'all';
-  if (isDocumentFlowActive.value) isDocumentFlowPreviewOpen.value = true;
   searchText.value = '';
   const toolbarState = resolveDocumentToolbarState('all');
   patchDocumentListQuery({
@@ -7837,7 +7779,6 @@ async function openDocumentFromDashboard(documentId, options = {}) {
   // überschreiben, sobald die Dokumentenliste geladen wird.
   await nextTick();
   pendingSelectFirstDocument = false;
-  if (isDocumentFlowActive.value) isDocumentFlowPreviewOpen.value = true;
   // 1) Zielauswahl + Detail (Vorschau) setzen. selectDocument setzt
   //    selectedDocumentId, sodass die anschließende Reconciliation das Ziel als
   //    aktuelle Auswahl sieht und nicht auf ein anderes Dokument zurückfällt.

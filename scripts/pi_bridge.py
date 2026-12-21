@@ -57,6 +57,11 @@ VALID_ACTIONS = {
     "start_view_release_apply",
     "start_view_release_status",
     "start_view_release_verify",
+    "cover_view_release_inspect",
+    "cover_view_release_prepare",
+    "cover_view_release_apply",
+    "cover_view_release_status",
+    "cover_view_release_verify",
 }
 
 

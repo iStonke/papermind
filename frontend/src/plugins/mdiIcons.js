@@ -288,7 +288,6 @@ export {
   mdiTuneVariant,
   mdiUndo,
   mdiViewAgendaOutline,
-  mdiViewCarouselOutline,
   mdiViewDashboardEditOutline,
   mdiViewDashboardOutline,
   mdiViewGridOutline,

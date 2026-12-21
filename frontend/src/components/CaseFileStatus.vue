@@ -6,14 +6,14 @@
       <h2 id="status-title">Stand der Dinge</h2>
       <v-btn
         v-if="state?.summary && !generating" class="status-refresh" icon="mdi-refresh" variant="text" size="small"
-        aria-label="Neu erstellen" title="Neu erstellen" @click="generate"
+        aria-label="Neu erstellen" title="Neu erstellen" @click="emit('generate')"
       />
     </header>
 
     <div v-if="generating" class="status-busy" aria-live="polite">
       <span class="skeleton" /><span class="skeleton" /><span class="skeleton skeleton--short" />
       <p>Wird lokal erstellt – das kann einige Minuten dauern.
-        <button type="button" class="status-link" @click="cancel">Abbrechen</button></p>
+        <button type="button" class="status-link" @click="emit('cancel')">Abbrechen</button></p>
     </div>
 
     <template v-else-if="state?.summary">
@@ -26,82 +26,36 @@
       </footer>
     </template>
 
-    <div v-else class="status-empty">
+    <div v-else-if="state?.can_generate" class="status-empty">
       <p>Eine kurze Zusammenfassung, worum es geht und was zuletzt passiert ist – lokal erstellt, deine Dokumente verlassen das Gerät nicht.</p>
-      <v-btn variant="tonal" size="small" prepend-icon="mdi-creation" @click="generate">Stand der Dinge erstellen</v-btn>
+      <v-btn variant="tonal" size="small" prepend-icon="mdi-creation" @click="emit('generate')">Stand der Dinge erstellen</v-btn>
     </div>
 
-    <p v-if="failure && !generating" class="status-error" role="alert">
-      {{ failure }} <button type="button" class="status-link" @click="generate">Erneut versuchen</button>
+    <p v-if="(generationError || loadError) && !generating" class="status-error" role="alert">
+      {{ generationError || loadError }}
+      <button type="button" class="status-link" @click="emit(generationError ? 'generate' : 'reload')">Erneut versuchen</button>
     </p>
   </section>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { apiGet, apiPost } from '../api/client.js';
+import { computed, onBeforeUnmount, ref } from 'vue';
 
 const props = defineProps({
-  fileId: { type: String, required: true },
-  revision: { type: Number, default: 0 },
+  state: { type: Object, default: null },
+  generating: Boolean,
+  loadError: { type: String, default: '' },
+  generationError: { type: String, default: '' },
 });
+const emit = defineEmits(['reload', 'generate', 'cancel']);
 
-const state = ref(null);
-const generating = ref(false);
-const failure = ref('');
 const now = ref(Date.now());
-let loadController = null;
-let generateController = null;
 const clock = setInterval(() => { now.value = Date.now(); }, 60_000);
-
-const base = computed(() => '/api/case-files/' + encodeURIComponent(props.fileId) + '/summary');
-// Leere Dossiers zeigen keine Karte; während des ersten Ladens bleibt sie aus, damit nichts springt.
-const visible = computed(() => generating.value || !!state.value?.summary || !!state.value?.can_generate);
-
-async function load() {
-  loadController?.abort();
-  const controller = new AbortController();
-  loadController = controller;
-  try {
-    const data = await apiGet(base.value, { signal: controller.signal });
-    if (!controller.signal.aborted) state.value = data;
-  } catch (error) {
-    if (!controller.signal.aborted) failure.value = error.message;
-  }
-}
-
-async function generate() {
-  generateController?.abort();
-  const controller = new AbortController();
-  generateController = controller;
-  generating.value = true;
-  failure.value = '';
-  try {
-    const data = await apiPost(base.value, {}, { signal: controller.signal });
-    if (!controller.signal.aborted) state.value = data;
-  } catch (error) {
-    if (!controller.signal.aborted) failure.value = error.message || 'Der Stand der Dinge konnte nicht erstellt werden.';
-  } finally {
-    if (generateController === controller) { generating.value = false; generateController = null; }
-  }
-}
-
-/** Nur die Anzeige wartet nicht mehr; der Server stellt die Fassung trotzdem fertig. */
-function cancel() {
-  generateController?.abort();
-  generateController = null;
-  generating.value = false;
-}
-
-watch(() => [props.fileId, props.revision], () => {
-  cancel();
-  failure.value = '';
-  if (props.fileId) load();
-}, { immediate: true });
-onBeforeUnmount(() => { clearInterval(clock); loadController?.abort(); generateController?.abort(); });
+onBeforeUnmount(() => clearInterval(clock));
+const visible = computed(() => props.generating || props.state?.summary || props.state?.can_generate || props.loadError);
 
 const sourceLabel = computed(() => {
-  const count = state.value?.source_count || 0;
+  const count = props.state?.source_count || 0;
   return count === 1 ? 'Aus 1 Dokument' : `Aus ${count} Dokumenten`;
 });
 
@@ -109,13 +63,13 @@ const sourceLabel = computed(() => {
 const refreshLabel = computed(() => ({
   immediate: 'wird automatisch aktualisiert',
   off: '„Neu erstellen“ aktualisiert'
-}[state.value?.schedule] || 'wird nachts automatisch aktualisiert'));
+}[props.state?.schedule] || 'wird nachts automatisch aktualisiert'));
 const newLabel = computed(() => {
-  const count = state.value?.new_documents || 0;
+  const count = props.state?.new_documents || 0;
   return count === 1 ? '1 neues Dokument' : `${count} neue Dokumente`;
 });
 const ageLabel = computed(() => {
-  const created = Date.parse(state.value?.created_at || '');
+  const created = Date.parse(props.state?.created_at || '');
   if (!Number.isFinite(created)) return '';
   const minutes = Math.max(0, Math.round((now.value - created) / 60_000));
   if (minutes < 1) return 'gerade eben';
@@ -131,9 +85,28 @@ const ageLabel = computed(() => {
 
 <style scoped>
 .status {
+  position: relative; isolation: isolate; overflow: hidden;
   margin-bottom: 26px; padding: 16px 18px 14px;
   border: 1px solid var(--line, rgba(var(--v-theme-on-surface), .12)); border-radius: 16px;
   background: linear-gradient(var(--wash), var(--wash)), rgb(var(--v-theme-surface));
+}
+.status::before {
+  content: '';
+  position: absolute;
+  inset: -32% -12%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 36% 44%, color-mix(in srgb, rgb(var(--v-theme-primary)) 30%, transparent), transparent 66%),
+    radial-gradient(ellipse at 70% 56%, color-mix(in srgb, var(--accent) 27%, transparent), transparent 64%);
+  opacity: .55;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .status:not(.pm-no-animations *)::before { animation: status-glow-pulse 8s ease-in-out infinite; }
+}
+@keyframes status-glow-pulse {
+  0%, 74%, 100% { opacity: .28; transform: scale(.96); }
+  24% { opacity: 1; transform: scale(1.06); }
 }
 .status-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .status-head h2 { flex: 1; font-size: 1rem; font-weight: 620; }
