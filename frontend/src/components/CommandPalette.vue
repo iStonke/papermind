@@ -8,7 +8,7 @@
     >
       <div
         v-if="modelValue"
-        class="pm-palette-scrim"
+        class="pm-palette-scrim pm-scrim"
         role="presentation"
         @mousedown.self="close"
       >
@@ -543,10 +543,6 @@ watch(
   align-items: flex-start;
   justify-content: center;
   padding: 12vh 16px 16px;
-  /* Die Palette ist ein fokussiertes Modal, keine Drawer-Ansicht: Der
-     Drawer-Scrim ist absichtlich transparent und würde den Hintergrund hier
-     nahezu unverändert lassen. */
-  background: rgba(15, 23, 42, 0.64);
 }
 
 .pm-palette {

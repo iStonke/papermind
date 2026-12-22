@@ -2,10 +2,10 @@ import { expect, test } from '@playwright/test';
 
 const user = { id: '20000000-0000-4000-8000-000000000001', username: 'review', is_admin: true, is_active: true };
 
-async function open(page, { scanner = null, quick } = {}) {
+async function open(page, { scanner = null, quick, mode = 'light' } = {}) {
   let loggedIn = false;
   const scans = [];
-  const ui = { start_view: 'all', ...(quick ? { sidebar_quick_actions: quick } : {}) };
+  const ui = { start_view: 'all', theme_mode: mode, ...(quick ? { sidebar_quick_actions: quick } : {}) };
   const tokens = () => ({
     user, access_token: `test.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.test`,
     token_type: 'bearer', expires_in: 3600,
@@ -176,3 +176,41 @@ test('windows opened elsewhere and reduced motion keep the plain transition', as
   await expect(page.locator('.pm-palette input')).toHaveValue('+ ');
   expect(await page.evaluate(() => window.__grow)).toBeNull();
 });
+
+// Farbe eines freien Punkts der Seitenleiste im fertigen Bild.
+async function dimmed(page) {
+  await page.waitForTimeout(600);
+  const png = (await page.screenshot({ clip: { x: 6, y: 160, width: 2, height: 2 } })).toString('base64');
+  return page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const context = document.createElement('canvas').getContext('2d');
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  }, png);
+}
+
+for (const mode of ['light', 'dark']) {
+  test(`all dialogs dim the ${mode} app equally`, async ({ page }) => {
+    await open(page, { mode });
+    const plain = await dimmed(page);
+    await bar(page).getByRole('button', { name: 'Importieren' }).click();
+    const standard = await dimmed(page);
+    expect(standard[0]).toBeLessThan(plain[0] - 5);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.v-dialog.v-overlay--active')).toHaveCount(0);
+
+    await bar(page).getByRole('button', { name: 'Gedanke festhalten' }).click();
+    const palette = await dimmed(page);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pm-palette')).toHaveCount(0);
+
+    // Direkt eingebundener v-dialog ohne BaseDialog.
+    await page.getByRole('button', { name: /Onboarding/i }).first().click();
+    const onboarding = await dimmed(page);
+    for (const color of [palette, onboarding]) {
+      color.forEach((value, i) => expect(Math.abs(value - standard[i])).toBeLessThanOrEqual(3));
+    }
+  });
+}

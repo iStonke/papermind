@@ -92,7 +92,7 @@
       </section>
     </div>
 
-    <div v-if="editorOpen" class="vm-modal" @mousedown.self="closeEditor">
+    <div v-if="editorOpen" class="vm-modal pm-scrim" @mousedown.self="closeEditor">
       <div class="vm-modal__card" role="dialog" aria-modal="true">
         <div class="vm-modal__title">
           <v-icon size="18">mdi-view-agenda-outline</v-icon>
@@ -446,7 +446,6 @@ async function doDeleteStart(tpl) {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgba(10, 20, 24, 0.42);
 }
 .vm-modal__card {
   width: min(560px, 100%);
