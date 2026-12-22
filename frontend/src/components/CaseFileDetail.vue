@@ -591,9 +591,9 @@ const tabs = computed(() => [
   { key: 'timeline', title: 'Chronologie', count: history.value.length },
   { key: 'docs', title: 'Dokumente', kind: 'document', count: file.value?.document_count ?? documents.value.length,
     action: 'Dokument zuordnen' },
-  { key: 'facts', title: 'Fakten', count: facts.value?.facts.filter(fact => !fact.hidden).length || 0 },
   { key: 'people', title: 'Beteiligte', kind: 'correspondent', count: people.value.length,
     action: 'Beteiligte hinzufügen' },
+  { key: 'facts', title: 'Fakten', count: facts.value?.facts.filter(fact => !fact.hidden).length || 0 },
   { key: 'notes', title: 'Notizen', kind: 'note', count: notes.value.length,
     action: 'Notiz zuordnen' },
 ]);
@@ -1182,6 +1182,9 @@ async function submit() {
 .detail {
   --ink: color-mix(in srgb, var(--accent) 78%, rgb(var(--v-theme-on-surface)));
   --wash: color-mix(in srgb, var(--accent) 10%, transparent);
+  --dossier-shimmer-base: color-mix(in srgb, var(--accent) 14%, transparent);
+  --dossier-shimmer: linear-gradient(90deg, var(--dossier-shimmer-base) 25%,
+    color-mix(in srgb, var(--accent) 30%, transparent) 50%, var(--dossier-shimmer-base) 75%);
   position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden;
 }
 /* Vorschau: Herkunft als kleines Etikett, Aktionen als ruhige Knopfgruppe. */

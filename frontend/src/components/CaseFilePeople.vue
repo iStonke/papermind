@@ -46,7 +46,7 @@ function openDocument(id) {
 
 <style scoped>
 /* Im Dossier trägt dessen Farbe Auswahl und Symbole. */
-.case-people { --pm-accent: var(--accent); --pm-accent-text: var(--ink); padding: 4px 0 8px; }
+.case-people { --pm-accent: var(--accent); --pm-accent-text: var(--ink); --cmt-min: 230px; padding: 4px 0 8px; }
 .case-people__role {
   display: flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 6px; margin-left: -6px; border-radius: 6px;
   color: var(--ink); font-size: .78rem; font-weight: 600; line-height: 1.4;

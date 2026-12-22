@@ -214,7 +214,7 @@ function sourceText(source) {
 .cf-facts__busy { display: grid; gap: 10px; }
 .skeleton {
   height: 14px; border-radius: 7px;
-  background: linear-gradient(90deg, rgba(var(--v-theme-on-surface), .06) 25%, rgba(var(--v-theme-on-surface), .13) 50%, rgba(var(--v-theme-on-surface), .06) 75%);
+  background: var(--dossier-shimmer);
   background-size: 200% 100%; animation: shimmer 1.6s ease-in-out infinite;
 }
 .skeleton--short { width: 60%; }

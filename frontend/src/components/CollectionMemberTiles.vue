@@ -367,7 +367,7 @@ defineExpose({ toggleMember, openKey });
 .cmt-grid {
   --cmt-gap: 12px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 196px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--cmt-min, 196px)), 1fr));
   column-gap: var(--cmt-gap);
   row-gap: 0;
   margin: 0 0 calc(-1 * var(--cmt-gap));

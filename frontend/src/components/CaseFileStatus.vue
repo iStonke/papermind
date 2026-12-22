@@ -121,7 +121,7 @@ const ageLabel = computed(() => {
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(ellipse at 36% 44%, color-mix(in srgb, rgb(var(--v-theme-primary)) 30%, transparent), transparent 66%),
+    radial-gradient(ellipse at 36% 44%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 66%),
     radial-gradient(ellipse at 70% 56%, color-mix(in srgb, var(--accent) 27%, transparent), transparent 64%);
   opacity: .55;
 }
@@ -147,7 +147,7 @@ const ageLabel = computed(() => {
 .status-busy { display: grid; gap: 8px; }
 .skeleton {
   height: 12px; border-radius: 6px;
-  background: linear-gradient(90deg, rgba(var(--v-theme-on-surface), .06) 25%, rgba(var(--v-theme-on-surface), .13) 50%, rgba(var(--v-theme-on-surface), .06) 75%);
+  background: var(--dossier-shimmer);
   background-size: 200% 100%; animation: shimmer 1.6s ease-in-out infinite;
 }
 .skeleton--short { width: 55%; margin-bottom: 4px; }

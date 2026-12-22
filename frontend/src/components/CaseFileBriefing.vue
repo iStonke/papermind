@@ -307,8 +307,7 @@ function sourceText(row) {
 .briefing__pending span { height: 12px; border-radius: 6px; background: rgba(var(--v-theme-on-surface), .06); }
 .briefing__pending span:last-child { width: 62%; }
 .briefing__pending.is-current span {
-  background: linear-gradient(90deg, rgba(var(--v-theme-on-surface), .06) 25%, rgba(var(--v-theme-primary), .16) 50%,
-    rgba(var(--v-theme-on-surface), .06) 75%);
+  background: var(--dossier-shimmer);
   background-size: 200% 100%; animation: briefing-shimmer 1.6s ease-in-out infinite;
 }
 @keyframes briefing-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
