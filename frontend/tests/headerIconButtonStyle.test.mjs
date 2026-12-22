@@ -12,9 +12,10 @@ const [globalStyleSource, documentsSource, notesSource, noteEditorSource, action
 ]);
 
 test('compact header actions share one fixed tonal icon-button geometry', () => {
+  assert.match(globalStyleSource, /^:root\s*\{[^}]*--pm-header-action-height:\s*36px;/m);
   assert.match(
     globalStyleSource,
-    /\.pm-header-icon-btn\.v-btn\s*\{[\s\S]*?width:\s*36px;[\s\S]*?height:\s*36px;[\s\S]*?border-radius:\s*10px;/,
+    /\.pm-header-icon-btn\.v-btn\s*\{[^}]*\swidth:\s*36px;[^}]*\sheight:\s*var\(--pm-header-action-height\);[^}]*\sborder-radius:\s*10px;/,
   );
   assert.match(documentsSource, /list-header-viewmode--documents pm-header-icon-btn/);
   assert.equal((documentsSource.match(/knowledge-header-btn[^"\n]*pm-header-icon-btn/g) || []).length, 2);

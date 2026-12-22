@@ -9,30 +9,26 @@
       :icon="kind === 'note' ? 'mdi-note-search-outline' : 'mdi-file-search-outline'"
       :title="kind === 'note' ? 'Keine passenden Notizen' : 'Keine passenden Dokumente'"
       :subtitle="kind === 'document' ? 'Für dieses Dossier gibt es derzeit keine weiteren Vorschläge aus deinem Archiv.' : ''" />
-    <div v-else class="results">
-      <article v-for="item in items" :key="item.id">
-        <button v-if="item.document_id" class="preview" :title="label(item)" @click="$emit('preview', item, items.filter(entry => entry.document_id))">
-          <span class="stage"><CaseFilePaper :id="item.document_id" /></span>
-          <strong>{{ label(item) }}</strong>
-          <span v-if="item.sender">{{ item.sender }}</span>
-          <time>{{ dateLabel(item.document_date) }}</time>
-        </button>
-        <div v-else class="preview">
-          <span class="badge">
-            <v-icon v-if="item.note_id" size="24">mdi-note-outline</v-icon>
+    <!-- Ruhige Liste: Miniatur, Angaben, Plus. Ohne Kartenrahmen und eigene Knopfflächen. -->
+    <ul v-else class="results">
+      <li v-for="item in items" :key="item.id">
+        <component :is="item.document_id ? 'button' : 'div'" class="preview" :type="item.document_id ? 'button' : undefined"
+          :title="item.document_id ? label(item) : undefined" @click="item.document_id && openPreview(item)">
+          <CaseFilePaper v-if="item.document_id" :id="item.document_id" />
+          <span v-else class="badge" aria-hidden="true">
+            <v-icon v-if="item.note_id" size="20">mdi-note-outline</v-icon>
             <template v-else>{{ item.title.slice(0, 1).toUpperCase() }}</template>
           </span>
-          <strong>{{ item.title }}</strong>
-          <span v-if="item.note_id" class="excerpt">{{ item.snippet }}</span>
-          <span v-else-if="item.subtitle">{{ item.subtitle }}</span>
-          <time v-if="item.note_created">{{ dateLabel(item.note_created) }}</time>
-        </div>
-        <small>{{ item.reason }}</small>
-        <button class="assign" :disabled="saving" :aria-label="label(item) + ' zuordnen'" @click="$emit('assign', { kind, id: item.id })">
-          <v-icon size="17">mdi-plus</v-icon> Zuordnen
-        </button>
-      </article>
-    </div>
+          <span class="text">
+            <strong>{{ label(item) }}</strong>
+            <span v-if="detail(item)" class="detail-line">{{ detail(item) }}</span>
+            <small>{{ facts(item) }}</small>
+          </span>
+        </component>
+        <v-btn class="assign" icon="mdi-plus" variant="text" size="small" :disabled="saving"
+          :aria-label="label(item) + ' zuordnen'" title="Zuordnen" @click="$emit('assign', { kind, id: item.id })" />
+      </li>
+    </ul>
   </section>
 </template>
 <script setup>
@@ -55,7 +51,7 @@ const props = defineProps({
   side: Boolean,
   hideHeading: Boolean,
 });
-defineEmits(['preview', 'assign']);
+const emit = defineEmits(['preview', 'assign']);
 const headings = {
   document: 'Passende Dokumente',
   correspondent: 'Mögliche Beteiligte',
@@ -67,6 +63,14 @@ const busy = ref(false);
 const failed = ref(false);
 const emptyInSidebar = computed(() => props.side && (props.kind === 'document' || props.kind === 'note')
   && !busy.value && !failed.value && !items.value.length);
+const detail = item => (item.document_id ? item.sender : item.note_id ? item.snippet : item.subtitle);
+function facts(item) {
+  const day = item.document_id ? item.document_date : item.note_created;
+  return [day && dateLabel(day), item.reason].filter(Boolean).join(' · ');
+}
+function openPreview(item) {
+  emit('preview', item, items.value.filter(entry => entry.document_id));
+}
 const retry = ref(0);
 watch([() => props.file, () => props.kind, retry], async ([file, kind], _, cleanup) => {
   const request = new AbortController();
@@ -93,30 +97,23 @@ section { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 22px
   from { opacity: 0; }
 }
 h2 { font-size: 1.05rem; margin-bottom: 16px; }
-p, small, time, .preview > span:not(.stage) { color: var(--muted); font-size: .79rem; }
+p, small, .detail-line { color: var(--muted); font-size: .79rem; }
 p button { text-decoration: underline; }
-.results { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,178px),1fr)); gap: 16px; }
-article, .preview { display: flex; flex-direction: column; gap: 5px; }
-article { min-width: 0; border-radius: 16px; border: 1px solid var(--line); padding: 10px; }
-.preview { text-align: left; overflow-wrap: anywhere; flex: 1; padding-bottom: 8px; }
-.stage { display: grid; place-items: center; padding: 16px; background: var(--wash); border-radius: 10px; }
-.stage .paper { width: 92px; }
-strong { font-size: .88rem; line-height: 1.4; margin-top: 7px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.assign { display: flex; gap: 5px; align-items: center; justify-content: center; border-radius: 9px; color: var(--ink); background: var(--wash); padding: 8px; font-size: .84rem; font-weight: 600; }
-.assign:hover { box-shadow: inset 0 0 0 1px var(--accent); }
-.preview .badge { display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink); background: var(--wash); border-radius: 14px; font-size: 1.15rem; font-weight: 600; }
+.results { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 2px 24px; margin: 0 -10px; padding: 0; list-style: none; }
+li { display: flex; align-items: center; min-width: 0; padding-right: 4px; border-radius: 12px; transition: background-color var(--pm-duration-fast, 140ms) ease; }
+li:hover { background: rgba(var(--v-theme-on-surface), .045); }
+.preview { display: flex; flex: 1; align-items: center; gap: 14px; min-width: 0; padding: 10px; border-radius: 12px; text-align: left; }
+.text { display: grid; gap: 2px; min-width: 0; }
+strong { font-size: .88rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.detail-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.badge { display: grid; place-items: center; flex: none; width: 40px; height: 40px; color: var(--ink); background: var(--wash); border-radius: 12px; font-weight: 600; }
+.assign { flex: none; color: var(--muted); }
+li:hover .assign, .assign:focus-visible { color: rgb(var(--v-theme-primary)); }
 .side { margin-top: 6px; }
 .side:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
 .side h2 { display: flex; align-items: center; gap: 8px; font-size: .95rem; margin-bottom: 12px; }
 .side--empty { display: grid; place-items: center; }
 .count { padding: 0 7px; border-radius: 999px; background: var(--wash); color: var(--ink); font-size: .74rem; font-weight: 600; line-height: 1.6; }
-.side .results { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px; }
-.side .stage { padding: 12px; }
-.side .stage .paper { width: 74px; }
-.excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-button.preview:hover strong { text-decoration: underline; }
-@container (max-width: 460px) {
-  .results { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
-  .stage .paper { width: min(100%,75px); }
-}
+/* In der Seitenspalte immer untereinander. */
+.side .results { grid-template-columns: minmax(0, 1fr); }
 </style>

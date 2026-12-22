@@ -43,14 +43,10 @@ test('wiki link chip is keyboard operable and announced as a button', () => {
 });
 
 test('toolbar menu buttons follow the ARIA menu-button pattern', () => {
-  // Alle vier Gruppen-Buttons als Menü-Trigger ausgezeichnet + Pfeil-öffnen.
-  assert.equal((editorSource.match(/aria-haspopup="menu"/g) || []).length, 4);
-  for (const id of ['note-editor-menu-text', 'note-editor-menu-layout', 'note-editor-menu-insert', 'note-editor-menu-blocks']) {
-    assert.match(editorSource, new RegExp(`aria-controls="${id}"`), `${id} nicht als aria-controls verknüpft`);
-    assert.match(editorSource, new RegExp(`id="${id}" role="menu"`), `${id} ohne role="menu"`);
-  }
-  assert.equal((editorSource.match(/@keydown\.down\.prevent="openMenuFocus\(/g) || []).length, 4);
-  assert.equal((editorSource.match(/@keydown\.up\.prevent="openMenuFocus\(/g) || []).length, 4);
+  assert.match(editorSource, /aria-haspopup="menu"\s+:aria-controls="menuIds\[group\.key\]"/);
+  assert.match(editorSource, /:id="menuIds\[group\.key\]"\s+role="menu"/);
+  assert.match(editorSource, /@keydown\.down\.prevent="openMenuFocus\(group\.key, 'first'\)"/);
+  assert.match(editorSource, /@keydown\.up\.prevent="openMenuFocus\(group\.key, 'last'\)"/);
   // Einträge tragen menuitem-Rollen (radios für die Spaltenauswahl).
   assert.ok((editorSource.match(/role="menuitem"/g) || []).length >= 6);
   assert.match(editorSource, /role="menuitemradio"[\s\S]*?:aria-checked=/);

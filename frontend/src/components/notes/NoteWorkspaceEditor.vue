@@ -8,7 +8,7 @@
   <section
     ref="rootRef"
     class="note-workspace-editor"
-    :class="{ 'has-doc-split': splitVisible }"
+    :class="{ 'has-doc-split': splitVisible, 'is-compact': compact }"
     :aria-busy="loading || switching ? 'true' : undefined"
     @keydown.capture="handleWorkspaceKeydown"
     @pm-note-quote-remove="removeDocumentQuote"
@@ -31,7 +31,7 @@
       />
       </div>
 
-      <div class="note-workspace-editor__actions">
+      <div v-if="!compact" class="note-workspace-editor__actions">
         <div v-if="!listVisible" class="note-workspace-editor__action-group" role="group" aria-label="Notiz erstellen">
           <v-btn
             class="note-workspace-editor__create-btn"
@@ -52,9 +52,9 @@
             icon
             aria-label="Rückgängig"
             title="Rückgängig"
-            :disabled="!hasLoadedContent || switching || !noteEditorRef?.canUndo"
+            :disabled="!canUndo"
             @mousedown.prevent
-            @click="noteEditorRef?.undo()"
+            @click="undo"
           >
             <v-icon size="18">mdi-undo</v-icon>
           </v-btn>
@@ -64,9 +64,9 @@
             icon
             aria-label="Wiederholen"
             title="Wiederholen"
-            :disabled="!hasLoadedContent || switching || !noteEditorRef?.canRedo"
+            :disabled="!canRedo"
             @mousedown.prevent
-            @click="noteEditorRef?.redo()"
+            @click="redo"
           >
             <v-icon size="18">mdi-redo</v-icon>
           </v-btn>
@@ -245,8 +245,8 @@
       @submit="exportNoteAsAudio"
     />
 
-    <div v-if="hasLoadedContent" class="note-workspace-editor__meta">
-      <div class="note-workspace-editor__meta-main">
+    <div v-if="hasLoadedContent && (!compact || syncIssueVisible)" class="note-workspace-editor__meta">
+      <div v-if="!compact" class="note-workspace-editor__meta-main">
         <NoteNotebookChip
           :note-id="noteId"
           :notebook-id="noteNotebookId"
@@ -420,7 +420,7 @@
         <button v-else-if="status === 'error'" type="button" @click="retrySave">Erneut versuchen</button>
       </div>
 
-      <span class="note-workspace-editor__word-count">
+      <span v-if="!compact" class="note-workspace-editor__word-count">
         <NoteStatsPopover
           :label="wordCountLabel(wordCount, selectionWordCount)"
           :compute="() => noteEditorRef?.computeStats()"
@@ -473,6 +473,7 @@
           :class="{ 'is-fullscreen': !listVisible }"
           v-model="body"
           workspace
+          :toolbar-target="toolbarTarget"
           :note-id="loadedNoteId"
           :document-items="slashDocuments"
           :link-targets="linkTargets"
@@ -782,6 +783,8 @@ const EMPTY_DOC = { type: 'doc', content: [{ type: 'paragraph' }] };
 
 const props = defineProps({
   noteId: { type: String, required: true },
+  compact: Boolean,
+  toolbarTarget: { type: Object, default: null },
   listVisible: { type: Boolean, default: false },
   creating: { type: Boolean, default: false },
   createdNoteId: { type: String, default: null },
@@ -883,6 +886,10 @@ const loading = ref(true);
 const switching = ref(false);
 const hasLoadedContent = ref(false);
 const canFindText = computed(() => hasLoadedContent.value && wordCount.value > 0);
+const canUndo = computed(() => hasLoadedContent.value && !switching.value && !!noteEditorRef.value?.canUndo);
+const canRedo = computed(() => hasLoadedContent.value && !switching.value && !!noteEditorRef.value?.canRedo);
+const undo = () => noteEditorRef.value?.undo();
+const redo = () => noteEditorRef.value?.redo();
 const loadedNoteId = ref(null);
 const loadError = ref(false);
 const documentDetailsOpen = ref(false);
@@ -944,7 +951,7 @@ const activeLectureLayoutOption = computed(() =>
 // Vorlesungsmitschrift: enthält Folien-Abschnitte oder hat ein Vorlesungs-Layout.
 const isLectureNote = computed(() => Boolean(noteAttributes.value.lectureMode || noteAttributes.value.lectureLayout)
   || Boolean(body.value?.content?.some((node) => node.type === 'lectureSlide')));
-const splitVisible = computed(() => Boolean(linkedDocument.value?.id) && splitOpen.value && hasLoadedContent.value);
+const splitVisible = computed(() => !props.compact && Boolean(linkedDocument.value?.id) && splitOpen.value && hasLoadedContent.value);
 const splitMainClasses = computed(() => ({
   'is-split': splitVisible.value,
   'is-split-compact': splitVisible.value,
@@ -1005,6 +1012,7 @@ const syncStatusLabel = computed(() => {
   return '';
 });
 const aiAvailable = computed(() => {
+  if (props.compact) return false;
   const config = settingsStore.settingsDraft?.text_generation;
   if (!config?.enabled) return false;
   const provider = config.provider;
@@ -1018,6 +1026,7 @@ const aiAvailable = computed(() => {
   return aiCredentialStatus.value?.[provider]?.configured === true;
 });
 const reviewAvailable = computed(() => {
+  if (props.compact) return false;
   const config = settingsStore.settingsDraft?.text_generation;
   return Boolean(config?.enabled && String(config.ollama_model || '').trim()
     && settingsStore.settingsDraft?.ollama?.enabled === true);
@@ -1086,7 +1095,9 @@ async function loadBacklinks(noteId = props.noteId) {
     if (rev === backlinksRequestId) backlinks.value = [];
   }
 }
-watch(() => props.noteId, (noteId) => loadBacklinks(noteId), { immediate: true });
+watch(() => props.noteId, (noteId) => {
+  if (!props.compact) loadBacklinks(noteId);
+}, { immediate: true });
 
 function openBacklink(noteId) {
   if (noteId) notesStore.requestOpen(noteId);
@@ -1961,8 +1972,10 @@ async function loadSlashDocuments() {
 onMounted(() => {
   window.addEventListener('pm-note:quote-reveal', onQuoteReveal);
   loadSlashDocuments();
-  loadAICredentialStatus();
-  window.addEventListener('papermind:ai-configuration-changed', loadAICredentialStatus);
+  if (!props.compact) {
+    loadAICredentialStatus();
+    window.addEventListener('papermind:ai-configuration-changed', loadAICredentialStatus);
+  }
   window.addEventListener('online', onNetworkOnline);
   window.addEventListener('offline', onNetworkOffline);
   window.addEventListener('beforeunload', onBeforePageUnload);
@@ -2193,6 +2206,7 @@ function flushPendingEditorFocus(noteId = loadedNoteId.value) {
     !request
     || request.noteId !== noteId
     || request.noteId !== props.noteId
+    || request.noteId !== loadedNoteId.value
     || loadingContent
   ) return false;
   const focused = noteEditorRef.value?.focusBody?.(request.position) === true;
@@ -2431,7 +2445,10 @@ function flushSave() {
   return Promise.resolve();
 }
 
-defineExpose({ cancelPendingSave, discardPendingDraft, resumePendingSave, flushSave, focusEditorBody, focusTitle, isEmpty });
+defineExpose({
+  cancelPendingSave, discardPendingDraft, resumePendingSave, flushSave, focusEditorBody, focusTitle, isEmpty,
+  canFindText, openFindBar, canUndo, canRedo, undo, redo,
+});
 
 onBeforeUnmount(() => {
   titleSuggestionDisposed = true;
@@ -2478,6 +2495,23 @@ onBeforeUnmount(() => {
   background: var(--pm-note-editor-header-bg);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+}
+
+.note-workspace-editor.is-compact {
+  --pm-compact-note-padding-inline: clamp(16px, 4%, 32px);
+}
+
+.note-workspace-editor.is-compact .note-workspace-editor__bar {
+  height: auto;
+  min-height: 0;
+  padding: 8px calc(var(--pm-compact-note-padding-inline) - 9px) 0;
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.note-workspace-editor.is-compact :deep(.note-editor__surface) {
+  padding-top: 6px;
+  padding-inline: var(--pm-compact-note-padding-inline);
 }
 
 .note-workspace-editor__title {
@@ -2783,6 +2817,14 @@ onBeforeUnmount(() => {
   padding: 0 16px;
   border-bottom: 1px solid var(--pm-divider, #d8dfe1);
   background: var(--pm-note-editor-header-bg);
+}
+.note-workspace-editor.is-compact .note-workspace-editor__meta {
+  height: auto;
+  padding: 6px 10px;
+}
+.note-workspace-editor.is-compact .note-workspace-editor__sync {
+  flex-wrap: wrap;
+  white-space: normal;
 }
 .note-workspace-editor__meta-main {
   display: flex;

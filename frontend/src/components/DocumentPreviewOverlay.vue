@@ -11,7 +11,8 @@
   (Knöpfe vor dem Blättern), beide mit `{ item }`; `expandable` ergänzt einen
   Vollbild-Knopf (Ereignis `toggle-expand`). Einträge ohne
   `document_id` brauchen einen eigenen `key` und erscheinen mit `text` als
-  Textblatt (z. B. Notizen).
+  Textblatt (z. B. Notizen). Der Slot `note` kann das Textblatt ersetzen
+  und über `toolbarTarget` Editor-Werkzeuge in die Kopfzeile setzen.
 
   `target` setzt die Fläche in ein bestimmtes Element (z. B. eine feste
   Lese-Spalte); `vertical-keys` lässt dort auch ↑/↓ blättern.
@@ -24,16 +25,17 @@
         v-if="current"
         ref="rootEl"
         class="doc-overlay"
-        :class="{ 'doc-overlay--detached': !containerEl, 'doc-overlay--compact': compact, 'doc-overlay--morph': morphing, 'is-static': staticMotion || closingByTransition }"
+        :class="{ 'doc-overlay--detached': !containerEl, 'doc-overlay--compact': compact, 'doc-overlay--note-editor': editingNote, 'doc-overlay--morph': morphing, 'is-static': staticMotion || closingByTransition }"
         role="region"
-        :aria-label="`Vorschau: ${titleOf(current)}`"
+        :aria-label="`${editingNote ? 'Notiz bearbeiten' : 'Vorschau'}: ${titleOf(current)}`"
         tabindex="-1"
         @keydown="onKeydown"
         @click.self="close"
       >
         <header class="doc-overlay__bar">
           <!-- Kompakter Kopf mit Umfang und Position, wenn verfügbar. -->
-          <div v-if="compact" class="doc-overlay__caption">
+          <div v-if="editingNote" ref="noteToolbarEl" class="doc-overlay__caption" />
+          <div v-else-if="compact" class="doc-overlay__caption">
             <span v-if="current.document_id && pageLabel" class="doc-overlay__pages" :title="pageLabel">
               <v-icon size="15" aria-hidden="true">mdi-file-document-outline</v-icon>
               <strong>{{ pageCount }}</strong> {{ pageCount === 1 ? 'Seite' : 'Seiten' }}
@@ -86,7 +88,7 @@
           </div>
           <div class="doc-overlay__nav">
             <button
-              v-if="!compact && items.length > 1"
+              v-if="!editingNote && !compact && items.length > 1"
               type="button"
               class="doc-overlay__btn"
               :disabled="index <= 0"
@@ -95,7 +97,7 @@
               @click="step(-1)"
             ><v-icon size="20" aria-hidden="true">mdi-chevron-left</v-icon></button>
             <button
-              v-if="!compact && items.length > 1"
+              v-if="!editingNote && !compact && items.length > 1"
               type="button"
               class="doc-overlay__btn"
               :disabled="index >= items.length - 1"
@@ -116,7 +118,7 @@
         <div class="doc-overlay__stages">
           <Transition name="doc-swap" :css="switchMotion" @before-leave="hideLeavingStage">
             <div
-              :key="keyOf(current)"
+              :key="editingNote ? 'note-editor' : keyOf(current)"
               class="doc-overlay__stage"
               :class="{ 'is-opening': opening, 'is-ready': pageReady && !opening }"
               :aria-busy="!pageReady"
@@ -134,11 +136,14 @@
                   </div>
                 </div>
               </div>
-              <article v-if="!current.document_id" class="doc-overlay__text" @click.self="close">
-                <div class="doc-overlay__paper">
-                  <h3>{{ titleOf(current) }}</h3>
-                  <p>{{ current.text || 'Diese Notiz ist leer.' }}</p>
-                </div>
+              <article v-if="!current.document_id" class="doc-overlay__text"
+                :class="{ 'doc-overlay__text--editor': editingNote }" @click.self="close">
+                <slot name="note" :item="current" :toolbar-target="noteToolbarEl">
+                  <div class="doc-overlay__paper">
+                    <h3>{{ titleOf(current) }}</h3>
+                    <p>{{ current.text || 'Diese Notiz ist leer.' }}</p>
+                  </div>
+                </slot>
               </article>
               <PdfPreview
                 v-else
@@ -160,7 +165,7 @@
 
 <script setup>
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, useSlots, watch } from 'vue';
 import { PREVIEW_STAGE } from '../utils/previewStageMotion.js';
 import { documentFileUrl } from '../api/documents.js';
 import { formatDocumentDateInputFromIso } from '../utils/dates.js';
@@ -192,6 +197,7 @@ const props = defineProps({
   verticalKeys: { type: Boolean, default: false },
 });
 const emit = defineEmits(['update:modelValue', 'closed', 'toggle-expand']);
+const slots = useSlots();
 
 const anchorEl = ref(null);
 const closestEl = ref(null);
@@ -199,6 +205,7 @@ const containerEl = computed(() => props.target || closestEl.value);
 const sheetEl = ref(null);
 const previewRef = ref(null);
 const closeRef = ref(null);
+const noteToolbarEl = ref(null);
 const opening = ref(null);
 const pageReady = ref(false);
 const staticMotion = ref(false);
@@ -218,6 +225,7 @@ function keyOf(item) {
   return item?.document_id || item?.key || null;
 }
 const current = computed(() => props.items.find(item => keyOf(item) === props.modelValue) || null);
+const editingNote = computed(() => !!current.value && !current.value.document_id && !!slots.note);
 const index = computed(() => props.items.findIndex(item => keyOf(item) === props.modelValue));
 const pageCount = computed(() => previewRef.value?.pageCount || 0);
 const pageLabel = computed(() => {
@@ -302,6 +310,7 @@ function step(delta) {
 }
 
 function onKeydown(event) {
+  if (event.defaultPrevented) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
@@ -421,6 +430,11 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
 .doc-overlay--compact .doc-overlay__nav { gap: 4px; }
 .doc-overlay--compact .doc-overlay__btn { width: 30px; height: 30px; }
 .doc-overlay--compact .doc-overlay__caption { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+.doc-overlay--note-editor {
+  --doc-overlay-note-inset: clamp(8px, 3%, 32px);
+  container-type: size;
+}
+.doc-overlay--note-editor .doc-overlay__bar { gap: 4px; padding-inline: var(--doc-overlay-note-inset); }
 .doc-overlay__steps { display: flex; align-items: center; gap: 2px; }
 /* Umfang des Dokuments als ruhige Plakette links. */
 .doc-overlay__pages {
@@ -521,6 +535,7 @@ watch(() => props.modelValue, async (id, previous, onCleanup) => {
 
 /* Textblatt: dieselbe Papierfläche wie ein PDF, nur mit Fließtext. */
 .doc-overlay__text { position: absolute; inset: 4px clamp(24px, 6%, 56px) 12px; overflow-y: auto; overscroll-behavior: contain; }
+.doc-overlay__text--editor { inset-inline: var(--doc-overlay-note-inset); overflow: hidden; border-radius: 8px; }
 .doc-overlay__paper {
   max-width: 720px; min-height: 100%; margin: 0 auto; padding: clamp(24px, 5%, 56px);
   border-radius: 3px; background: #fff; color: #1f2933;

@@ -2,7 +2,7 @@
   <Transition name="case-entry" @after-enter="titleField?.focus()">
     <div v-if="open" class="case-entry">
       <div class="case-entry__clip">
-        <form class="case-entry__form" :aria-label="event ? 'Neues Ereignis' : 'Neue Notiz'" @submit.prevent="emit('save')"
+        <form class="case-entry__form" :aria-label="label" @submit.prevent="emit('save')"
           @keydown.esc.stop="emit('cancel')">
           <v-text-field ref="titleField" v-model="draft.title" label="Titel" maxlength="160"
             variant="outlined" density="compact" hide-details :disabled="saving || created" />
@@ -27,9 +27,10 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
-defineProps({ open: Boolean, event: Boolean, saving: Boolean, created: Boolean, error: String });
+const props = defineProps({ open: Boolean, event: Boolean, editing: Boolean, saving: Boolean, created: Boolean, error: String });
+const label = computed(() => props.editing ? 'Ereignis bearbeiten' : props.event ? 'Neues Ereignis' : 'Neue Notiz');
 const draft = defineModel({ type: Object, required: true });
 const emit = defineEmits(['save', 'cancel']);
 const titleField = ref(null);

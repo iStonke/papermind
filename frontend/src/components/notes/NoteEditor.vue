@@ -38,15 +38,16 @@
       @keydown.enter.prevent="focusBody"
     />
 
-    <NoteEditorToolbar
-      v-if="workspace"
-      :controller="toolbar"
-      :readonly="readonly"
-      :toolbar-scrolled="toolbarScrolled"
-    >
-
-      <NoteWritingToolbar v-if="aiAvailable" :controller="writing" />
-    </NoteEditorToolbar>
+    <Teleport v-if="workspace" :to="toolbarTarget || 'body'" :disabled="!toolbarTarget">
+      <NoteEditorToolbar
+        :controller="toolbar"
+        :readonly="readonly"
+        :embedded="!!toolbarTarget"
+        :toolbar-scrolled="toolbarScrolled"
+      >
+        <NoteWritingToolbar v-if="aiAvailable" :controller="writing" />
+      </NoteEditorToolbar>
+    </Teleport>
 
     <input
       ref="imageInputEl"
@@ -350,6 +351,7 @@ const props = defineProps({
   autofocus: { type: Boolean, default: false },
   /** Eingebettete Workspace-Variante mit fester Formatleiste. */
   workspace: { type: Boolean, default: false },
+  toolbarTarget: { type: Object, default: null },
   /** Maximale Zeilenlänge der Schreibfläche. */
   writingWidth: { type: String, default: 'comfortable' },
   /** Vertikaler Abstand zwischen Absätzen und anderen Textblöcken. */
@@ -978,7 +980,7 @@ function scrollToDocumentPosition(position, { focus = false, behavior = 'smooth'
       ? nodeDom.getBoundingClientRect()
       : ed.view.coordsAtPos(Math.min(maxPosition, targetPosition + 1));
     const scrollRect = scrollElement.getBoundingClientRect();
-    const toolbarOffset = props.workspace ? 62 : 18;
+    const toolbarOffset = props.workspace && !props.toolbarTarget ? 62 : 18;
     scrollElement.scrollTo({
       top: Math.max(0, scrollElement.scrollTop + targetRect.top - scrollRect.top - toolbarOffset),
       behavior,

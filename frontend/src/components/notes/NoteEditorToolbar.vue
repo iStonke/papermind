@@ -1,244 +1,209 @@
 <template>
   <div
     class="note-editor__toolbar-guard"
-    :class="{ 'is-scrolled': toolbarScrolled }"
+    :class="{ 'is-scrolled': toolbarScrolled && !embedded, 'is-embedded': embedded }"
   >
     <div
       ref="toolbarEl"
       class="note-editor__toolbar"
-      :class="{ 'is-compact': toolbarCompact }"
+      :class="{ 'is-compact': toolbarCompact || embedded }"
       role="toolbar"
-      aria-label="Text formatieren"
+      :aria-label="embedded ? 'Text formatieren und einfügen' : 'Text formatieren'"
       :aria-disabled="readonly ? 'true' : undefined"
       :inert="readonly ? '' : undefined"
     >
-      <div class="note-editor__toolbar-menu">
-        <button
-          type="button"
-          class="note-editor__toolbar-btn note-editor__toolbar-btn--group"
-          :class="{ 'is-open': openMenu === 'block' }"
-          :aria-expanded="openMenu === 'block' ? 'true' : 'false'"
-          aria-haspopup="menu"
-          aria-controls="note-editor-menu-text"
-          title="Text"
-          aria-label="Text"
-          @mousedown.prevent
-          @click.prevent="toggleMenu('block')"
-          @keydown.down.prevent="openMenuFocus('block', 'first')"
-          @keydown.up.prevent="openMenuFocus('block', 'last')"
-        >
-          <span class="note-editor__toolbar-type-icon" aria-hidden="true">Aa</span>
-          <span class="note-editor__toolbar-btn-label">Text</span>
-          <v-icon class="note-editor__toolbar-menu-chevron" size="12">mdi-chevron-down</v-icon>
-        </button>
-        <div v-if="openMenu === 'block'" id="note-editor-menu-text" role="menu" aria-label="Text" class="note-editor__toolbar-dropdown note-editor__text-menu" @keydown="onMenuKeydown">
-          <div class="note-editor__text-menu-heading">Textart</div>
-          <button
-            v-for="item in blockStyleItems"
-            :key="item.key"
-            type="button"
-            role="menuitem"
-            class="note-editor__toolbar-dropitem note-editor__toolbar-dropitem--block"
-            :class="[`is-${item.key}`, { 'is-active': isBlockActive(item.key) }]"
-            @mousedown.prevent
-            @click.prevent="runBlockStyle(item.key)"
-          >{{ item.label }}</button>
-          <div class="note-editor__text-menu-divider" aria-hidden="true"></div>
-          <div class="note-editor__text-menu-heading">Listen</div>
-          <button
-            v-for="item in listStyleItems"
-            :key="item.key"
-            type="button"
-            role="menuitem"
-            class="note-editor__toolbar-dropitem"
-            :class="{ 'is-active': isBlockActive(item.key) }"
-            @mousedown.prevent
-            @click.prevent="runBlockStyle(item.key)"
-          >
-            <span class="note-editor__toolbar-dropitem-glyph">
-              <v-icon size="17">{{ item.icon }}</v-icon>
-            </span>
-            <span>{{ item.label }}</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="note-editor__toolbar-menu">
-        <button
-          type="button"
-          class="note-editor__toolbar-btn note-editor__toolbar-btn--group"
-          :class="{ 'is-open': openMenu === 'layout' }"
-          :aria-expanded="openMenu === 'layout' ? 'true' : 'false'"
-          aria-haspopup="menu"
-          aria-controls="note-editor-menu-layout"
-          title="Layout"
-          aria-label="Layout"
-          @mousedown.prevent
-          @click.prevent="toggleMenu('layout')"
-          @keydown.down.prevent="openMenuFocus('layout', 'first')"
-          @keydown.up.prevent="openMenuFocus('layout', 'last')"
-        >
-          <PmActionIcon name="columns" :size="18" />
-          <span class="note-editor__toolbar-btn-label">Layout</span>
-          <v-icon class="note-editor__toolbar-menu-chevron" size="12">mdi-chevron-down</v-icon>
-        </button>
-        <div v-if="openMenu === 'layout'" id="note-editor-menu-layout" role="menu" aria-label="Layout" class="note-editor__toolbar-dropdown note-editor__layout-menu" @keydown="onMenuKeydown">
-          <div class="note-editor__layout-menu-label">
-            {{ currentPageLayoutColumns() ? 'Aktuelles Layout' : 'Layout einfügen' }}
-          </div>
-          <button
-            v-for="item in pageLayoutItems"
-            :key="item.columns"
-            type="button"
-            role="menuitemradio"
-            class="note-editor__toolbar-dropitem"
-            :class="{ 'is-active': currentPageLayoutColumns() === item.columns }"
-            :aria-checked="currentPageLayoutColumns() === item.columns ? 'true' : 'false'"
-            @mousedown.prevent
-            @click.prevent="runPageLayout(item.columns)"
-          >
-            <span
-              class="note-editor__layout-preview"
-              :style="{ '--pm-layout-preview-columns': item.columns }"
-              aria-hidden="true"
-            >
-              <span v-for="column in item.columns" :key="column"></span>
-            </span>
-            <span>{{ item.label }}</span>
-          </button>
-          <template v-if="currentPageLayoutColumns()">
-            <div class="note-editor__layout-menu-divider" aria-hidden="true"></div>
-            <div class="note-editor__layout-menu-label">Neues Layout</div>
-            <button
-              type="button"
-              role="menuitem"
-              class="note-editor__toolbar-dropitem"
-              @mousedown.prevent
-              @click.prevent="insertAdjacentPageLayout('before')"
-            >
-              <span class="note-editor__toolbar-dropitem-glyph"><v-icon size="17">mdi-arrow-up</v-icon></span>
-              <span>Darüber einfügen</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="note-editor__toolbar-dropitem"
-              @mousedown.prevent
-              @click.prevent="insertAdjacentPageLayout('after')"
-            >
-              <span class="note-editor__toolbar-dropitem-glyph"><v-icon size="17">mdi-arrow-down</v-icon></span>
-              <span>Darunter einfügen</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="note-editor__toolbar-dropitem note-editor__layout-remove"
-              @mousedown.prevent
-              @click.prevent="removeCurrentPageLayout"
-            >
-              <span class="note-editor__toolbar-dropitem-glyph"><v-icon size="17">mdi-view-agenda-outline</v-icon></span>
-              <span>Layout auflösen</span>
-            </button>
-          </template>
-        </div>
-      </div>
-
-      <div class="note-editor__toolbar-menu">
-        <button
-          type="button"
-          class="note-editor__toolbar-btn note-editor__toolbar-btn--group"
-          :class="{ 'is-open': openMenu === 'insert' }"
-          :aria-expanded="openMenu === 'insert' ? 'true' : 'false'"
-          aria-haspopup="menu"
-          aria-controls="note-editor-menu-insert"
-          title="Einfügen"
-          aria-label="Einfügen"
-          @mousedown.prevent
-          @click.prevent="toggleMenu('insert')"
-          @keydown.down.prevent="openMenuFocus('insert', 'first')"
-          @keydown.up.prevent="openMenuFocus('insert', 'last')"
-        >
-          <PmActionIcon name="plus" :size="18" />
-          <span class="note-editor__toolbar-btn-label">Einfügen</span>
-          <v-icon class="note-editor__toolbar-menu-chevron" size="12">mdi-chevron-down</v-icon>
-        </button>
-        <div v-if="openMenu === 'insert'" id="note-editor-menu-insert" role="menu" aria-label="Einfügen" class="note-editor__toolbar-dropdown note-editor__insert-menu" @keydown="onMenuKeydown">
-          <button
-            v-for="item in overflowItems"
-            :key="item.key"
-            type="button"
-            role="menuitem"
-            class="note-editor__toolbar-dropitem"
-            :class="{ 'is-active': item.name ? toolbarActive(item.name) : false }"
-            :disabled="insertItemDisabled(item)"
-            @mousedown.prevent
-            @click.prevent="runMenuItem(item)"
-          >
-            <span class="note-editor__toolbar-dropitem-glyph">
-              <v-icon v-if="item.icon" size="17">{{ item.icon }}</v-icon>
-              <span v-else class="note-editor__toolbar-dropitem-text">{{ item.glyph }}</span>
-            </span>
-            <span>{{ item.label }}</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="note-editor__toolbar-menu">
+      <div v-for="group in menuGroups" :key="group.key" class="note-editor__toolbar-menu">
         <button
           type="button"
           class="note-editor__toolbar-btn note-editor__toolbar-btn--group"
           :class="{
-            'is-open': openMenu === 'blocks',
-            'is-active': toolbarActive('callout') || toolbarActive('templateBox'),
+            'is-open': openMenu === group.key,
+            'is-active': group.key === 'blocks' && (toolbarActive('callout') || toolbarActive('templateBox')),
           }"
-          :aria-expanded="openMenu === 'blocks' ? 'true' : 'false'"
+          :aria-expanded="openMenu === group.key"
           aria-haspopup="menu"
-          aria-controls="note-editor-menu-blocks"
-          title="Blöcke"
-          aria-label="Blöcke"
+          :aria-controls="menuIds[group.key]"
+          :title="group.label"
+          :aria-label="group.label"
           @mousedown.prevent
-          @click.prevent="toggleMenu('blocks')"
-          @keydown.down.prevent="openMenuFocus('blocks', 'first')"
-          @keydown.up.prevent="openMenuFocus('blocks', 'last')"
+          @click.prevent="toggleMenu(group.key)"
+          @keydown.down.prevent="openMenuFocus(group.key, 'first')"
+          @keydown.up.prevent="openMenuFocus(group.key, 'last')"
         >
-          <PmActionIcon name="layers" :size="18" />
-          <span class="note-editor__toolbar-btn-label">Blöcke</span>
+          <PmActionIcon v-if="group.icon" :name="group.icon" :size="18" />
+          <span v-else class="note-editor__toolbar-type-icon" aria-hidden="true">Aa</span>
+          <span class="note-editor__toolbar-btn-label">{{ group.label }}</span>
           <v-icon class="note-editor__toolbar-menu-chevron" size="12">mdi-chevron-down</v-icon>
         </button>
-        <div v-if="openMenu === 'blocks'" id="note-editor-menu-blocks" role="menu" aria-label="Blöcke" class="note-editor__toolbar-dropdown note-editor__blocks-menu" @keydown="onMenuKeydown">
-          <div class="note-editor__blocks-menu-heading">Hinweisblöcke</div>
-          <button
-            v-for="option in toolbarCalloutOptions"
-            :key="option.value"
-            type="button"
-            role="menuitem"
-            class="note-editor__toolbar-dropitem"
-            :class="{ 'is-active': toolbarActive('callout', { kind: option.value }) }"
-            @mousedown.prevent
-            @click.prevent="runCalloutKind(option.value)"
-          >
-            <span class="note-editor__toolbar-dropitem-glyph">
-              <PmActionIcon :name="option.icon" :size="18" />
-            </span>
-            <span>{{ option.label }}</span>
-          </button>
-          <template v-if="quickBlockItems.length">
-            <div class="note-editor__blocks-menu-divider" aria-hidden="true"></div>
-            <div class="note-editor__blocks-menu-heading">Schnellblöcke</div>
+        <div
+          v-if="openMenu === group.key"
+          :id="menuIds[group.key]"
+          role="menu"
+          :aria-label="group.label"
+          class="note-editor__toolbar-dropdown"
+          :class="group.menuClass"
+          @keydown="onMenuKeydown"
+        >
+          <template v-if="group.key === 'block'">
+            <template v-if="embedded">
+              <div class="note-editor__text-menu-heading">Formatierung</div>
+              <button
+                v-for="item in inlineStyleItems"
+                :key="item.key"
+                type="button"
+                role="menuitemcheckbox"
+                class="note-editor__toolbar-dropitem"
+                :class="{ 'is-active': toolbarActive(item.key) }"
+                :aria-checked="Boolean(toolbarActive(item.key))"
+                @mousedown.prevent
+                @click.prevent="runMenuItem(item)"
+              >{{ item.label }}</button>
+              <div class="note-editor__text-menu-divider" aria-hidden="true"></div>
+            </template>
+            <div class="note-editor__text-menu-heading">Textart</div>
             <button
-              v-for="item in quickBlockItems"
+              v-for="item in blockStyleItems"
+              :key="item.key"
+              type="button"
+              role="menuitem"
+              class="note-editor__toolbar-dropitem note-editor__toolbar-dropitem--block"
+              :class="[`is-${item.key}`, { 'is-active': isBlockActive(item.key) }]"
+              @mousedown.prevent
+              @click.prevent="runBlockStyle(item.key)"
+            >{{ item.label }}</button>
+            <div class="note-editor__text-menu-divider" aria-hidden="true"></div>
+            <div class="note-editor__text-menu-heading">Listen</div>
+            <button
+              v-for="item in listStyleItems"
               :key="item.key"
               type="button"
               role="menuitem"
               class="note-editor__toolbar-dropitem"
+              :class="{ 'is-active': isBlockActive(item.key) }"
               @mousedown.prevent
-              @click.prevent="runQuickBlock(item)"
+              @click.prevent="runBlockStyle(item.key)"
             >
               <span class="note-editor__toolbar-dropitem-glyph">
-                <span class="note-editor__quick-block-glyph" aria-hidden="true">{{ item.glyph }}</span>
+                <v-icon size="17">{{ item.icon }}</v-icon>
               </span>
               <span>{{ item.label }}</span>
             </button>
+          </template>
+          <template v-if="group.key === 'layout' || (embedded && group.key === 'block')">
+            <div v-if="embedded" class="note-editor__text-menu-divider" aria-hidden="true"></div>
+            <div class="note-editor__layout-menu-label">
+              {{ currentPageLayoutColumns() ? 'Aktuelles Layout' : 'Layout einfügen' }}
+            </div>
+            <button
+              v-for="item in pageLayoutItems"
+              :key="item.columns"
+              type="button"
+              role="menuitemradio"
+              class="note-editor__toolbar-dropitem"
+              :class="{ 'is-active': currentPageLayoutColumns() === item.columns }"
+              :aria-checked="currentPageLayoutColumns() === item.columns ? 'true' : 'false'"
+              @mousedown.prevent
+              @click.prevent="runPageLayout(item.columns)"
+            >
+              <span
+                class="note-editor__layout-preview"
+                :style="{ '--pm-layout-preview-columns': item.columns }"
+                aria-hidden="true"
+              >
+                <span v-for="column in item.columns" :key="column"></span>
+              </span>
+              <span>{{ item.label }}</span>
+            </button>
+            <template v-if="currentPageLayoutColumns()">
+              <div class="note-editor__layout-menu-divider" aria-hidden="true"></div>
+              <div class="note-editor__layout-menu-label">Neues Layout</div>
+              <button
+                type="button"
+                role="menuitem"
+                class="note-editor__toolbar-dropitem"
+                @mousedown.prevent
+                @click.prevent="insertAdjacentPageLayout('before')"
+              >
+                <span class="note-editor__toolbar-dropitem-glyph"><v-icon size="17">mdi-arrow-up</v-icon></span>
+                <span>Darüber einfügen</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="note-editor__toolbar-dropitem"
+                @mousedown.prevent
+                @click.prevent="insertAdjacentPageLayout('after')"
+              >
+                <span class="note-editor__toolbar-dropitem-glyph"><v-icon size="17">mdi-arrow-down</v-icon></span>
+                <span>Darunter einfügen</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="note-editor__toolbar-dropitem note-editor__layout-remove"
+                @mousedown.prevent
+                @click.prevent="removeCurrentPageLayout"
+              >
+                <span class="note-editor__toolbar-dropitem-glyph"><v-icon size="17">mdi-view-agenda-outline</v-icon></span>
+                <span>Layout auflösen</span>
+              </button>
+            </template>
+          </template>
+          <template v-if="group.key === 'insert'">
+            <button
+              v-for="item in overflowItems"
+              :key="item.key"
+              type="button"
+              role="menuitem"
+              class="note-editor__toolbar-dropitem"
+              :class="{ 'is-active': item.name ? toolbarActive(item.name) : false }"
+              :disabled="insertItemDisabled(item)"
+              @mousedown.prevent
+              @click.prevent="runMenuItem(item)"
+            >
+              <span class="note-editor__toolbar-dropitem-glyph">
+                <v-icon v-if="item.icon" size="17">{{ item.icon }}</v-icon>
+                <span v-else class="note-editor__toolbar-dropitem-text">{{ item.glyph }}</span>
+              </span>
+              <span>{{ item.label }}</span>
+            </button>
+          </template>
+          <template v-if="group.key === 'blocks' || (embedded && group.key === 'insert')">
+            <div v-if="embedded" class="note-editor__blocks-menu-divider" aria-hidden="true"></div>
+            <div class="note-editor__blocks-menu-heading">Hinweisblöcke</div>
+            <button
+              v-for="option in toolbarCalloutOptions"
+              :key="option.value"
+              type="button"
+              role="menuitem"
+              class="note-editor__toolbar-dropitem"
+              :class="{ 'is-active': toolbarActive('callout', { kind: option.value }) }"
+              @mousedown.prevent
+              @click.prevent="runCalloutKind(option.value)"
+            >
+              <span class="note-editor__toolbar-dropitem-glyph">
+                <PmActionIcon :name="option.icon" :size="18" />
+              </span>
+              <span>{{ option.label }}</span>
+            </button>
+            <template v-if="quickBlockItems.length">
+              <div class="note-editor__blocks-menu-divider" aria-hidden="true"></div>
+              <div class="note-editor__blocks-menu-heading">Schnellblöcke</div>
+              <button
+                v-for="item in quickBlockItems"
+                :key="item.key"
+                type="button"
+                role="menuitem"
+                class="note-editor__toolbar-dropitem"
+                @mousedown.prevent
+                @click.prevent="runQuickBlock(item)"
+              >
+                <span class="note-editor__toolbar-dropitem-glyph">
+                  <span class="note-editor__quick-block-glyph" aria-hidden="true">{{ item.glyph }}</span>
+                </span>
+                <span>{{ item.label }}</span>
+              </button>
+            </template>
           </template>
         </div>
       </div>
@@ -250,14 +215,17 @@
 </template>
 
 <script setup>
+import { computed } from 'vue';
 import PmActionIcon from '../PmActionIcon.vue';
 const props = defineProps({
   controller: { type: Object, required: true },
   readonly: Boolean,
   toolbarScrolled: Boolean,
+  embedded: Boolean,
 });
 const {
   toolbarEl,
+  menuIds,
   openMenu,
   toolbarCompact,
   blockStyleItems,
@@ -281,6 +249,20 @@ const {
   runQuickBlock,
   toolbarActive,
 } = props.controller;
+
+const menuGroups = computed(() => [
+  { key: 'block', label: props.embedded ? 'Formatierung und Layout' : 'Text', menuClass: 'note-editor__text-menu' },
+  { key: 'layout', label: 'Layout', icon: 'columns', menuClass: 'note-editor__layout-menu' },
+  { key: 'insert', label: 'Einfügen', icon: 'plus', menuClass: 'note-editor__insert-menu' },
+  { key: 'blocks', label: 'Blöcke', icon: 'layers', menuClass: 'note-editor__blocks-menu' },
+].filter(group => !props.embedded || group.key === 'block' || group.key === 'insert'));
+
+const inlineStyleItems = [
+  { key: 'bold', label: 'Fett' },
+  { key: 'italic', label: 'Kursiv' },
+  { key: 'underline', label: 'Unterstreichen' },
+  { key: 'code', label: 'Inline-Code' },
+];
 </script>
 
 <style scoped>
@@ -333,6 +315,14 @@ const {
     transparent 100%
   );
 }
+
+.note-editor__toolbar-guard.is-embedded {
+  position: static;
+  min-height: 0;
+  background: transparent;
+}
+
+.note-editor__toolbar-guard.is-embedded::after { content: none; }
 
 .note-editor__toolbar {
   position: relative;
@@ -514,6 +504,25 @@ const {
 .note-editor__text-menu {
   min-width: 218px;
 }
+
+.is-embedded .note-editor__toolbar {
+  width: auto;
+  max-width: none;
+  min-height: 0;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.is-embedded .note-editor__toolbar-btn--group { height: 32px; }
+.is-embedded .note-editor__toolbar-menu { position: static; }
+.is-embedded .note-editor__toolbar-dropdown {
+  max-height: min(420px, calc(100cqh - 60px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.is-embedded .note-editor__toolbar-dropdown > * { flex: none; }
 
 .note-editor__text-menu-heading {
   padding: 6px 10px 4px;

@@ -4,18 +4,16 @@ import test from 'node:test';
 
 const editorSource = await readNoteEditorSource();
 test('toolbar menus retain accessible dropdowns with visible labels', () => {
-  for (const label of ['Text', 'Layout', 'Einfügen', 'Blöcke']) {
-    assert.ok(editorSource.includes(`aria-label="${label}"`));
-    assert.ok(editorSource.includes(`class="note-editor__toolbar-btn-label">${label}</span>`));
-  }
-  assert.equal(editorSource.match(/class="note-editor__toolbar-menu-chevron"/g)?.length, 4);
+  assert.match(editorSource, /:aria-label="group\.label"/);
+  assert.match(editorSource, /class="note-editor__toolbar-btn-label">\{\{ group\.label \}\}/);
+  assert.match(editorSource, /class="note-editor__toolbar-menu-chevron"/);
   assert.match(editorSource, /is-compact \.note-editor__toolbar-btn-label \{ display: none; \}/);
   assert.match(editorSource, /\.note-editor__toolbar-dropitem--block \{ font-weight: 400; \}/);
 });
 
 test('callouts and template-backed quick blocks share one conditionally grouped toolbar menu', () => {
   const quickBlockItemsSource = editorSource.match(/const quickBlockItems = computed\(\(\) => \(\[([\s\S]*?)\n\s*\]\)\);/)?.[1] || '';
-  assert.match(editorSource, /v-if="openMenu === 'blocks'"/);
+  assert.match(editorSource, /v-if=\"group\.key === 'blocks' \|\| \(embedded && group\.key === 'insert'\)\"/);
   assert.match(editorSource, /note-editor__blocks-menu-heading">Hinweisblöcke/);
   assert.match(editorSource, /<template v-if="quickBlockItems\.length">[\s\S]*?note-editor__blocks-menu-heading">Schnellblöcke/);
   assert.match(editorSource, /v-for="item in quickBlockItems"/);
@@ -78,7 +76,7 @@ test('first toolbar icon aligns with the tag chip edge above it', () => {
 });
 
 test('sticky toolbar becomes subtly translucent after the editor is scrolled', () => {
-  assert.match(editorSource, /:class="\{ 'is-scrolled': toolbarScrolled \}"/);
+  assert.match(editorSource, /:class="\{ 'is-scrolled': toolbarScrolled && !embedded, 'is-embedded': embedded \}"/);
   assert.match(editorSource, /toolbarScrolled\.value = Boolean\(toolbarScrollContainer\?\.scrollTop > 2\)/);
   assert.match(editorSource, /\.note-editor__toolbar-guard\.is-scrolled \{[\s\S]*?88%, transparent[\s\S]*?backdrop-filter: blur\(9px\) saturate\(1\.06\)/);
   assert.match(editorSource, /\.note-editor__toolbar-guard\.is-scrolled::after \{[\s\S]*?78%, transparent/);

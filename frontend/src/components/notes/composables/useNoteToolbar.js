@@ -119,7 +119,7 @@ export function useNoteToolbar({
 
   // ── Tastatur-Semantik der Menü-Buttons (ARIA Menu Button Pattern) ──────────────
   // Jeder Gruppen-Button ist ein Menü-Trigger; das zugehörige Dropdown hat role="menu".
-  const MENU_DROPDOWN_IDS = {
+  const menuIds = {
     block: 'note-editor-menu-text',
     layout: 'note-editor-menu-layout',
     insert: 'note-editor-menu-insert',
@@ -129,9 +129,10 @@ export function useNoteToolbar({
   // Pfeil-runter/-hoch auf dem Button öffnet das Menü und setzt den Fokus auf den
   // ersten bzw. letzten Eintrag.
   function openMenuFocus(which, position = 'first') {
+    beforeOpen();
     openMenu.value = which;
     nextTick(() => {
-      const items = menuItemsOf(document.getElementById(MENU_DROPDOWN_IDS[which]));
+      const items = menuItemsOf(toolbarEl.value?.querySelector('#' + menuIds[which]));
       if (!items.length) return;
       (position === 'last' ? items[items.length - 1] : items[0]).focus();
     });
@@ -262,6 +263,7 @@ export function useNoteToolbar({
     canRedo,
     runHistory,
     toolbarEl,
+    menuIds,
     openMenu,
     toolbarCompact,
     blockStyleItems,

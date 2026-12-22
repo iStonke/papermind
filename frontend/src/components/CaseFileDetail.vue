@@ -78,8 +78,11 @@
             :aria-label="ascending ? 'Neueste zuerst' : 'Älteste zuerst'" :title="ascending ? 'Neueste zuerst' : 'Älteste zuerst'"
             @click="ascending = !ascending" />
           <v-btn v-if="active === 'notes'" variant="text" size="small" prepend-icon="mdi-note-plus-outline"
-            aria-label="Neue Notiz" title="Neue Notiz" @click="newNote"><span class="tool-label">Neue Notiz</span></v-btn>
-          <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-plus" :aria-label="tools.action.label"
+            aria-label="Neue Notiz" title="Neue Notiz" :loading="creatingNote"
+            @click="newNote"><span class="tool-label">Neue Notiz</span></v-btn>
+          <v-btn :id="active === 'timeline' ? timelineEventTriggerId : undefined"
+            :aria-expanded="active === 'timeline' ? timelineEventOpen : undefined"
+            variant="tonal" color="primary" size="small" prepend-icon="mdi-plus" :aria-label="tools.action.label"
             :title="tools.action.label" @click="tools.action.run()"><span class="tool-label">{{ tools.action.short }}</span></v-btn>
         </div>
         <div v-if="showNoteSuggestionsPanel" class="tab-actions">
@@ -90,6 +93,10 @@
           </v-btn>
         </div>
       </div>
+      <div v-if="active === 'timeline' && !showStart" class="timeline-toolbar-form">
+        <CaseFileEntryForm v-model="inlineEventDraft" v-bind="inlineEventForm" :open="timelineEventOpen"
+          event @save="saveInlineEvent" @cancel="closeInlineEvent" />
+      </div>
       <!-- Breit: Liste links, feste Lese-Spalte rechts (außer in Überblick, Fakten und Beteiligte). -->
       <div class="content" :class="{ docked }">
       <div :key="active" class="scroll" :aria-busy="overviewLoading || undefined">
@@ -99,18 +106,22 @@
           <CaseFileFactsProgress v-if="startPage.progress" :progress="startPage.progress" class="welcome-progress" />
           <div v-if="startPage.actions.length" class="starters" :style="{ '--columns': startPage.actions.length }">
             <button v-for="item in startPage.actions" :key="item.title"
-              :id="item === overviewNoteAction ? overviewNoteTriggerId : item === overviewEventAction ? overviewEventTriggerId : undefined"
-              :aria-expanded="item === overviewNoteAction ? overviewNoteOpen : item === overviewEventAction ? overviewEventForm.open : undefined"
+              v-bind="starterTriggerAttributes.get(item)"
+              :disabled="item === noteAction && creatingNote"
               @click="item.run()">
               <span class="art"><v-icon :icon="item.icon" size="32" /></span>
               <strong>{{ item.title }}</strong>
               <small>{{ item.hint }}</small>
-              <v-progress-circular v-if="item.busy" indeterminate size="18" width="2" class="starter-busy" />
+              <v-progress-circular v-if="item.busy || (item === noteAction && creatingNote)"
+                indeterminate size="18" width="2" class="starter-busy" />
             </button>
           </div>
-          <div v-if="active === 'overview'" class="welcome-entry">
-            <CaseFileEntryForm v-model="overviewEventDraft" v-bind="overviewEventForm" event @save="saveOverviewEvent" @cancel="closeOverviewEvent" />
-            <CaseFileEntryForm v-model="overviewNoteDraft" v-bind="overviewNoteForm" @save="saveOverviewNote" @cancel="closeOverviewNote" />
+          <div v-if="active === 'overview' || active === 'timeline'" class="welcome-entry">
+            <CaseFileEntryForm v-model="inlineEventDraft" v-bind="inlineEventForm"
+              :open="active === 'overview' ? overviewEventOpen : timelineEventOpen" event
+              @save="saveInlineEvent" @cancel="closeInlineEvent" />
+            <CaseFileEntryForm v-if="active === 'overview'" v-model="overviewNoteDraft" v-bind="overviewNoteForm"
+              @save="saveOverviewNote" @cancel="closeOverviewNote" />
           </div>
         </section>
         <div v-else-if="active === 'overview'" v-show="!overviewLoading" class="overview">
@@ -156,10 +167,11 @@
             </button>
             <div class="tools">
               <button v-if="!gallery.length && (history.length || notes.length)" @click="pick('document')"><v-icon>mdi-file-document-outline</v-icon>Dokument zuordnen</button>
-              <button :id="overviewEventTriggerId" type="button" :aria-expanded="overviewEventForm.open" @click="toggleOverviewEvent">
+              <button :id="overviewEventTriggerId" type="button" :aria-expanded="overviewEventOpen" @click="overviewEventAction.run()">
                 <v-icon>mdi-calendar-outline</v-icon>Ereignis anlegen
               </button>
-              <CaseFileEntryForm v-model="overviewEventDraft" v-bind="overviewEventForm" event @save="saveOverviewEvent" @cancel="closeOverviewEvent" />
+              <CaseFileEntryForm v-model="inlineEventDraft" v-bind="inlineEventForm" :open="overviewEventOpen"
+                event @save="saveInlineEvent" @cancel="closeInlineEvent" />
               <button :id="overviewNoteTriggerId" type="button" :aria-expanded="overviewNoteOpen" @click="toggleOverviewNote">
                 <v-icon>mdi-note-plus-outline</v-icon>Neue Notiz
               </button>
@@ -169,29 +181,34 @@
           </aside>
         </div>
         <template v-else-if="active === 'timeline'">
-          <section v-for="[year, entries] in years" :key="year" class="year">
-            <button class="year-title" :aria-expanded="!collapsed.has(year)" @click="toggle(year)">
-              <v-icon size="17">{{ collapsed.has(year) ? 'mdi-chevron-right' : 'mdi-chevron-down' }}</v-icon>
-              {{ year }} <small>{{ entries.length }}</small>
-            </button>
-            <div v-if="!collapsed.has(year)" class="track">
+          <!-- Eine durchgehende Achse über alle Jahre; sie wächst beim Öffnen und beim Scrollen. -->
+          <div v-if="years.length" v-timeline-grow="kind + ascending" class="track">
+            <span data-grow-line class="track-line" aria-hidden="true" />
+            <template v-for="[year, entries] in years" :key="year">
+              <h2 data-grow class="year"><span data-grow-node class="year-node" aria-hidden="true" />{{ year }}</h2>
               <template v-for="(row, index) in entries" :key="row.kind + row.id">
-                <h3 v-if="row.day && row.day.slice(0, 7) !== entries[index - 1]?.day.slice(0, 7)">{{ month.format(new Date(row.day + 'T12:00:00')) }}</h3>
-                <article class="row point" :class="{ event: !row.document_id, previewed: isPreviewed(row) }">
-                  <span class="marker"><v-icon size="16">{{ row.document_id ? 'mdi-file-document-outline' : 'mdi-calendar-outline' }}</v-icon></span>
-                  <button class="body entry" @click="inspect(row)">
+                <h3 data-grow v-if="row.day && row.day.slice(0, 7) !== entries[index - 1]?.day.slice(0, 7)">{{ month.format(new Date(row.day + 'T12:00:00')) }}</h3>
+                <article data-grow class="row point" :class="{ event: !row.document_id, previewed: isPreviewed(row) }">
+                  <span data-grow-node class="marker"><v-icon size="16">{{ row.document_id ? 'mdi-file-document-outline' : 'mdi-calendar-outline' }}</v-icon></span>
+                  <button :id="row.document_id ? undefined : 'case-event-entry-' + row.id"
+                    :aria-expanded="row.document_id ? undefined : inlineEventTarget?.key === row.id"
+                    type="button" class="body entry" @click="openTimelineEntry(row, $event)">
                     <CaseFilePaper v-if="row.document_id" :id="row.document_id" />
                     <small>{{ dateLabel(row.day) }} · {{ row.document_id ? row.sender || 'Dokument' : 'Ereignis' }}</small>
                     <b>{{ docTitle(row) }}</b><p v-if="row.body">{{ row.body }}</p>
                   </button>
                   <v-btn v-if="!row.document_id" variant="text" size="small" icon="mdi-delete-outline" aria-label="Ereignis löschen" @click="unlink(row)" />
                   <v-btn variant="text" size="small" :icon="row.document_id ? 'mdi-eye' : 'mdi-pencil-outline'"
-                    :aria-label="row.document_id ? 'PDF öffnen' : 'Ereignis bearbeiten'" @click="inspect(row)" />
+                    :id="row.document_id ? undefined : 'case-event-edit-' + row.id"
+                    :aria-expanded="row.document_id ? undefined : inlineEventTarget?.key === row.id"
+                    :aria-label="row.document_id ? 'PDF öffnen' : 'Ereignis bearbeiten'" @click="openTimelineEntry(row, $event)" />
                 </article>
+                <CaseFileEntryForm v-if="!row.document_id" v-model="inlineEventDraft" v-bind="inlineEventForm"
+                  :open="inlineEventTarget?.key === row.id" event editing @save="saveInlineEvent" @cancel="closeInlineEvent" />
               </template>
-            </div>
-          </section>
-          <div v-if="!years.length" class="welcome">
+            </template>
+          </div>
+          <div v-else class="welcome">
             <h2>{{ kind === 'event' ? 'Noch keine Ereignisse' : 'Noch keine Dokumente' }}</h2>
             <v-btn v-if="kind === 'document'" variant="tonal" @click="pick('document')">Dokument zuordnen</v-btn>
             <v-btn variant="text" @click="kind = 'all'">Alle Einträge anzeigen</v-btn>
@@ -284,8 +301,8 @@
         <CaseFileSuggestions v-if="showSuggestions && active !== 'notes' && !(docked && active === 'docs')" :file="file"
           :kind="current.kind || 'document'" :saving="saving" @preview="inspect" @assign="assignSuggestion" />
       </div>
-      <aside v-if="docked" ref="readerEl" class="reader" aria-label="Lese-Ansicht">
-        <div class="facts" :class="{ 'facts--suggestions': hasSuggestionSidebar }">
+      <aside v-if="docked" ref="readerEl" class="reader" :class="{ 'reader--note-editor': noteEditorOpen }" aria-label="Lese-Ansicht">
+        <div v-show="!noteEditorOpen" class="facts" :class="{ 'facts--suggestions': hasSuggestionSidebar }">
           <template v-if="!hasSuggestionSidebar">
             <h2 class="facts-title">Auf einen Blick</h2>
             <dl class="facts-metrics">
@@ -380,10 +397,10 @@
           <v-text-field v-model="role" label="Rolle im Dossier (optional)" placeholder="z. B. Vermieter"
             maxlength="100" variant="outlined" density="comfortable" :disabled="saving" hide-details />
         </template>
-        <template v-if="action === 'event' || action === 'note'">
+        <template v-if="action === 'event'">
           <v-text-field v-model="draft.title" label="Titel" maxlength="160" variant="outlined" hide-details />
-          <v-text-field v-if="action === 'event'" v-model="draft.occurred_on" label="Datum" type="date" variant="outlined" hide-details />
-          <v-textarea v-model="draft.body" :label="action === 'event' ? 'Beschreibung' : 'Notiz'" rows="5" maxlength="10000" variant="outlined" hide-details />
+          <v-text-field v-model="draft.occurred_on" label="Datum" type="date" variant="outlined" hide-details />
+          <v-textarea v-model="draft.body" label="Beschreibung" rows="5" maxlength="10000" variant="outlined" hide-details />
         </template>
         <p v-if="action === 'remove'">{{ removalMessage }}</p>
         <p v-if="error" role="alert">{{ error }}</p>
@@ -394,6 +411,9 @@
       :target="miniPreview ? readerEl : null" :hide-page-count="miniPreview" :vertical-keys="docked" :animate-switch="docked"
       compact :expandable="docked" :expanded="previewExpanded" @toggle-expand="previewExpanded = !previewExpanded"
       @closed="previewThumb = null">
+      <template v-if="active === 'notes'" #note="{ item, toolbarTarget }">
+        <NoteWorkspaceEditor ref="noteEditor" :note-id="item.note_id" :toolbar-target="toolbarTarget" compact list-visible />
+      </template>
       <!-- Schlichter Kopf: Herkunft und alle Aktionen liegen im ⋯-Menü. -->
       <template #actions="{ item }">
         <v-menu location="bottom end" :offset="6">
@@ -403,11 +423,20 @@
             </button>
           </template>
           <v-list density="compact" class="pm-menu" min-width="240">
-            <v-list-subheader class="preview-origin" :class="'preview-origin--' + previewOrigin(item).tone">
+            <template v-if="active === 'notes' && item.note_id">
+              <v-list-item prepend-icon="mdi-magnify" title="Suchen und ersetzen" :disabled="!noteEditor?.canFindText"
+                @click="noteEditor?.openFindBar()" />
+              <v-list-item prepend-icon="mdi-undo" title="Rückgängig" :disabled="!noteEditor?.canUndo"
+                @click="noteEditor?.undo()" />
+              <v-list-item prepend-icon="mdi-redo" title="Wiederholen" :disabled="!noteEditor?.canRedo"
+                @click="noteEditor?.redo()" />
+              <v-divider />
+            </template>
+            <v-list-subheader v-else class="preview-origin" :class="'preview-origin--' + previewOrigin(item).tone">
               {{ [previewOrigin(item).label, item.sender].filter(Boolean).join(' · ') }}
             </v-list-subheader>
             <template v-if="item.note_id">
-              <v-list-item prepend-icon="mdi-pencil-outline" title="Bearbeiten" @click="emit('open-note', item.note_id)" />
+              <v-list-item prepend-icon="mdi-open-in-new" title="Im Notizenbereich öffnen" @click="emit('open-note', item.note_id)" />
               <v-list-item v-if="linkOf(item)" prepend-icon="mdi-link-off" title="Zuordnung lösen" :disabled="saving"
                 @click="unlink(linkOf(item))" />
             </template>
@@ -434,13 +463,14 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
-import { useNotesStore } from '../stores/notes.js';
+import { notePreview, useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, initials, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { factDocuments, factsNoteBody, factsStart } from '../utils/caseFileFacts.js';
 import { briefingActive, briefingStart, keyValues } from '../utils/caseFileBriefing.js';
 import { useNotifications } from '../stores/notifications.js';
 import { useUiStore } from '../stores/ui.js';
+import { vTimelineGrow } from '../directives/timelineGrow.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFileStatus from './CaseFileStatus.vue';
@@ -452,6 +482,8 @@ import CaseFilePaper from './CaseFilePaper.vue';
 import CaseFilePeople from './CaseFilePeople.vue';
 import BaseDialog from './BaseDialog.vue';
 import DocumentPreviewOverlay from './DocumentPreviewOverlay.vue';
+
+const NoteWorkspaceEditor = defineAsyncComponent(() => import('./notes/NoteWorkspaceEditor.vue'));
 
 const props = defineProps({ fileId: String, categoryNames: Map, revision: Number });
 const emit = defineEmits(['edit', 'back', 'updated', 'open-note', 'open-document', 'open-correspondent', 'favorite']);
@@ -480,6 +512,15 @@ const documents = computed(() => file.value.links.filter(row => row.document_id)
 const { formatFilename } = useDocumentTitles();
 const docTitle = row => (row?.document_id ? formatFilename(row.title) : row?.title);
 const notes = computed(() => file.value.links.filter(row => row.note_id));
+function syncSavedNote(event) {
+  const noteId = event.detail?.noteId;
+  if (!noteId) return;
+  const row = file.value?.links.find(link => link.note_id === noteId);
+  const note = row && noteStore.peek(noteId);
+  if (!note) return;
+  row.title = note.title?.trim() || 'Ohne Titel';
+  row.note_text = notePreview(note.body_json);
+}
 // Herkunftsfilter, sobald automatische Zuordnungen im Spiel sind.
 const origin = ref('all');
 const showOriginFilter = computed(() => !!file.value.rules_enabled || documents.value.some(row => row.origin === 'rule'));
@@ -509,7 +550,7 @@ const tools = computed(() => {
     const counts = { all: history.value.length, event: history.value.filter(row => !row.document_id).length };
     counts.document = counts.all - counts.event;
     return filterTool('Einträge', kind, types.map(choice => ({ ...choice, count: counts[choice.value] })),
-      { short: 'Ereignis', label: 'Ereignis hinzufügen', run: () => editEvent() });
+      { short: 'Ereignis', label: 'Ereignis hinzufügen', run: timelineEventAction.run });
   }
   const tab = current.value;
   const action = { short: tab.kind === 'correspondent' ? 'Hinzufügen' : 'Zuordnen', label: tab.action, run: () => pick(tab.kind) };
@@ -546,16 +587,18 @@ const showSuggestions = computed(() => active.value !== 'facts'
 const empty = computed(() => !!file.value && !file.value.events.length
   && !file.value.links.some(row => row.document_id || row.note_id || row.correspondent_id));
 const documentAction = { title: 'Dokument zuordnen', hint: 'Aus dem Archiv auswählen', icon: 'mdi-file-document-outline', run: () => pick('document') };
-const eventAction = { title: 'Ereignis festhalten', hint: 'Ein Datum mit Details ergänzen', icon: 'mdi-calendar-outline', run: () => editEvent() };
-const overviewEventAction = { ...eventAction, title: 'Ereignis anlegen', run: toggleOverviewEvent };
+const timelineEventAction = { title: 'Ereignis festhalten', hint: 'Ein Datum mit Details ergänzen',
+  icon: 'mdi-calendar-outline', run: () => toggleInlineEvent('timeline', timelineEventTriggerId) };
+const overviewEventAction = { ...timelineEventAction, title: 'Ereignis anlegen',
+  run: () => toggleInlineEvent('overview', overviewEventTriggerId) };
 const personAction = { title: 'Beteiligte hinzufügen', hint: 'Person oder Organisation wählen', icon: 'mdi-account-group-outline', run: () => pick('correspondent') };
 const automationAction = { title: 'Automatisch füllen', hint: 'Passende Dokumente per Regel aufnehmen',
   icon: 'mdi-auto-fix', run: () => emit('edit', file.value, { automation: true }) };
-const noteAction = { title: 'Notiz erstellen', hint: 'Gedanken und Fakten festhalten', icon: 'mdi-note-plus-outline', run: newNote };
-const overviewNoteAction = { ...noteAction, title: 'Neue Notiz', run: toggleOverviewNote };
+const noteAction = { title: 'Neue Notiz', hint: 'Gedanken und Fakten festhalten', icon: 'mdi-note-plus-outline', run: newNote };
+const overviewNoteAction = { ...noteAction, run: toggleOverviewNote };
 const startPages = {
   overview: { title: 'Womit möchtest du beginnen?', actions: [documentAction, overviewEventAction, personAction, overviewNoteAction] },
-  timeline: { title: 'Wie beginnt deine Chronologie?', actions: [eventAction, documentAction] },
+  timeline: { title: 'Wie beginnt deine Chronologie?', actions: [timelineEventAction, documentAction] },
   docs: { title: 'Welche Dokumente gehören dazu?', actions: [documentAction, automationAction] },
   people: { title: 'Wer ist beteiligt?', actions: [personAction, { ...documentAction, hint: 'Korrespondenten automatisch übernehmen' }] },
   notes: { title: 'Was möchtest du festhalten?', actions: [noteAction,
@@ -563,7 +606,6 @@ const startPages = {
 };
 const kind = ref('all');
 const ascending = ref(false);
-const collapsed = ref(new Set());
 const types = [{ value: 'all', title: 'Alle' }, { value: 'event', title: 'Ereignisse' }, { value: 'document', title: 'Dokumente' }];
 const history = computed(() => timeline(file.value));
 watch(() => file.value && history.value.length, count => { if (!count) kind.value = 'all'; });
@@ -579,9 +621,6 @@ const years = computed(() => {
   }
   return [...groups];
 });
-function toggle(year) {
-  if (!collapsed.value.delete(year)) collapsed.value.add(year);
-}
 const tabs = computed(() => [
   { key: 'overview', title: 'Überblick' },
   { key: 'timeline', title: 'Chronologie', count: history.value.length },
@@ -918,10 +957,19 @@ const dialogTitle = ref('');
 const target = ref(null);
 const draft = ref({});
 const overviewEventTriggerId = 'case-event-trigger-' + props.fileId;
-const overviewEventDraft = ref(createEventDraft());
-const overviewEventForm = reactive({ open: false, saving: false, error: '' });
+const timelineEventTriggerId = 'case-timeline-event-trigger-' + props.fileId;
+const inlineEventDraft = ref(createEventDraft());
+const inlineEventTarget = ref(null);
+const inlineEventForm = reactive({ saving: false, error: '' });
+const overviewEventOpen = computed(() => inlineEventTarget.value?.key === 'overview');
+const timelineEventOpen = computed(() => inlineEventTarget.value?.key === 'timeline');
 const overviewNoteTriggerId = 'case-note-trigger-' + props.fileId;
 const overviewNoteOpen = ref(false);
+const starterTriggerAttributes = computed(() => new Map([
+  [overviewEventAction, { id: overviewEventTriggerId, 'aria-expanded': overviewEventOpen.value }],
+  [timelineEventAction, { id: timelineEventTriggerId, 'aria-expanded': timelineEventOpen.value }],
+  [overviewNoteAction, { id: overviewNoteTriggerId, 'aria-expanded': overviewNoteOpen.value }],
+]));
 const overviewNoteDraft = ref({ title: '', body: '' });
 const overviewNoteSaving = ref(false);
 const overviewNoteError = ref('');
@@ -959,7 +1007,6 @@ const removalMessage = computed(() => {
 });
 const valid = computed(() => {
   if (action.value === 'event') return !!draft.value.title?.trim() && !!draft.value.occurred_on;
-  if (action.value === 'note') return !!draft.value.title?.trim() && !!draft.value.body?.trim();
   return !!target.value;
 });
 function start(type, title, row = null) {
@@ -975,6 +1022,15 @@ function start(type, title, row = null) {
 const previewId = ref(null);
 const previewSource = ref(null);
 const previewThumb = ref(null);
+const noteEditor = ref(null);
+const pendingNoteFocus = ref(null);
+const creatingNote = ref(false);
+let pendingNewNote = null;
+watch([noteEditor, previewId, pendingNoteFocus], ([editor, selected, newNoteId]) => {
+  if (!editor?.focusEditorBody || !newNoteId || selected !== 'note:' + newNoteId) return;
+  pendingNoteFocus.value = null;
+  void editor.focusEditorBody();
+}, { flush: 'post' });
 let clickOrigin = null;
 const previewKey = item => item.document_id || item.key;
 function previewItem(row) {
@@ -1045,12 +1101,17 @@ const readerEl = ref(null);
 const wide = ref(false);
 let resizeObserver = null;
 onMounted(() => {
+  window.addEventListener('papermind:note-content-saved', syncSavedNote);
   resizeObserver = new ResizeObserver(([entry]) => { wide.value = entry.contentRect.width >= DOCKED_MIN_WIDTH; });
   if (detailEl.value) resizeObserver.observe(detailEl.value);
 });
-onBeforeUnmount(() => resizeObserver?.disconnect());
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  window.removeEventListener('papermind:note-content-saved', syncSavedNote);
+});
 // Überblick, Fakten und Beteiligte nutzen die ganze Breite; die Vorschau öffnet dort als Fläche darüber.
 const docked = computed(() => wide.value && !!file.value && !['overview', 'facts', 'people'].includes(active.value));
+const noteEditorOpen = computed(() => active.value === 'notes' && previewId.value?.startsWith('note:'));
 const hasSuggestionSidebar = computed(() => active.value === 'docs' || active.value === 'notes');
 const showNoteSuggestionsPanel = computed(() => !!file.value && active.value === 'notes' && !docked.value);
 const noteSuggestionsOpen = ref(false);
@@ -1103,47 +1164,82 @@ function editEvent(row) {
 async function saveEvent(event, id) {
   if (id) await apiPut(base + '/events/' + id, event);
   else await apiPost(base + '/events', event);
-  collapsed.value.delete(event.occurred_on.slice(0, 4));
   if (kind.value === 'document') kind.value = 'all';
 }
-function toggleOverviewEvent() {
-  if (overviewEventForm.saving) return;
-  if (overviewEventForm.open) {
-    closeOverviewEvent();
-  } else {
-    overviewEventDraft.value = createEventDraft();
-    overviewEventForm.error = '';
-    overviewEventForm.open = true;
+function openTimelineEntry(row, event) {
+  if (row.document_id) inspect(row);
+  else toggleInlineEvent(row.id, event.currentTarget.id, row);
+}
+function toggleInlineEvent(key, triggerId, row) {
+  if (inlineEventForm.saving) return;
+  if (inlineEventTarget.value?.key === key) {
+    closeInlineEvent();
+    return;
   }
+  inlineEventDraft.value = createEventDraft(row);
+  inlineEventForm.error = '';
+  inlineEventTarget.value = { key, triggerId, id: row?.id };
 }
-function closeOverviewEvent() {
-  if (overviewEventForm.saving) return;
-  overviewEventForm.open = false;
-  void focusOverviewTrigger(overviewEventTriggerId);
+function closeInlineEvent() {
+  if (inlineEventForm.saving || !inlineEventTarget.value) return;
+  const { triggerId } = inlineEventTarget.value;
+  inlineEventTarget.value = null;
+  void focusEntryTrigger(triggerId);
 }
-async function saveOverviewEvent() {
-  const event = overviewEventDraft.value;
-  if (overviewEventForm.saving || !event.title.trim() || !event.occurred_on) return;
-  overviewEventForm.saving = true;
-  overviewEventForm.error = '';
+async function saveInlineEvent() {
+  const event = inlineEventDraft.value;
+  const entry = inlineEventTarget.value;
+  if (!entry || inlineEventForm.saving || !event.title.trim() || !event.occurred_on) return;
+  inlineEventForm.saving = true;
+  inlineEventForm.error = '';
   try {
-    await saveEvent(event);
-    overviewEventForm.open = false;
+    await saveEvent(event, entry.id);
+    inlineEventTarget.value = null;
     await load();
-    await focusOverviewTrigger(overviewEventTriggerId);
+    await focusEntryTrigger(entry.triggerId);
   } catch (e) {
-    overviewEventForm.error = e.message || 'Das Ereignis konnte nicht gespeichert werden.';
+    inlineEventForm.error = e.message || 'Das Ereignis konnte nicht gespeichert werden.';
   } finally {
-    overviewEventForm.saving = false;
+    inlineEventForm.saving = false;
   }
 }
-async function focusOverviewTrigger(triggerId) {
+async function focusEntryTrigger(triggerId) {
   await nextTick();
   detailEl.value?.querySelector('#' + CSS.escape(triggerId))?.focus({ preventScroll: true });
 }
-function newNote() {
-  draft.value = { title: '', body: '' };
-  start('note', 'Neue Notiz');
+async function newNote() {
+  if (creatingNote.value) return;
+  creatingNote.value = true;
+  try {
+    // Nach einer fehlgeschlagenen Zuordnung dieselbe Notiz erneut verwenden.
+    pendingNewNote ||= await noteStore.create();
+    const note = pendingNewNote;
+    const link = await apiPost(base + '/links', { kind: 'note', target_id: note.id });
+    pendingNewNote = null;
+    if (!detailEl.value) return;
+
+    let row = notes.value.find(item => item.note_id === note.id);
+    if (!row) {
+      row = {
+        ...link, note_id: note.id, title: note.title?.trim() || 'Ohne Titel',
+        note_text: notePreview(note.body_json), note_created: note.created_at, origin: 'manual',
+      };
+      file.value.links.unshift(row);
+    }
+    if (active.value === 'notes') {
+      previewExpanded.value = false;
+      pendingNoteFocus.value = note.id;
+      inspect(row);
+    }
+  } catch (e) {
+    if (pendingNewNote) {
+      notify({ type: 'error', message: 'Die Notiz wurde angelegt. Über „Neue Notiz“ kannst du die Zuordnung erneut versuchen.' });
+    } else {
+      notifyError(e, 'Die Notiz konnte nicht angelegt werden.');
+    }
+  } finally {
+    creatingNote.value = false;
+  }
 }
 function createTextNote({ title, body }) {
   const content = body.split('\n').map(text => text
@@ -1160,7 +1256,7 @@ async function resetOverviewNote() {
   overviewNoteDraft.value = { title: '', body: '' };
   overviewNoteError.value = '';
   overviewNoteId.value = null;
-  await focusOverviewTrigger(overviewNoteTriggerId);
+  await focusEntryTrigger(overviewNoteTriggerId);
 }
 function closeOverviewNote() {
   if (!overviewNoteSaving.value) void resetOverviewNote();
@@ -1248,19 +1344,12 @@ async function submit() {
     } else if (action.value === 'event') {
       await saveEvent(draft.value, row?.id);
     } else {
-      if (action.value === 'note') {
-        target.value = await createTextNote(draft.value);
-        linkKind.value = 'note';
-      }
       await apiPost(base + '/links', { kind: linkKind.value, target_id: target.value.id, role: action.value === 'role' ? role.value : undefined });
     }
     dialog.value = false;
     await load();
   } catch (e) {
-    if (action.value === 'note' && target.value) {
-      dialog.value = false;
-      failure.value = 'Die Notiz wurde gespeichert. Bitte über „Notiz zuordnen“ verknüpfen.';
-    } else error.value = e.message;
+    error.value = e.message;
   } finally { saving.value = false; }
 }
 </script>
@@ -1282,7 +1371,7 @@ async function submit() {
 .preview-more:hover, .preview-more[aria-expanded="true"] { background: rgba(var(--v-theme-on-surface), .08); }
 .preview-origin { font-weight: 600; }
 .preview-origin--suggestion { color: rgb(var(--v-theme-primary)); }
-.head, .bar, .hero, nav, .row, .line, .year-title { display: flex; align-items: center; gap: 12px; }
+.head, .bar, .hero, nav, .row, .line { display: flex; align-items: center; gap: 12px; }
 .head { justify-content: space-between; padding: 10px 16px 0; }
 .hero { gap: 18px; }
 .hero-text { flex: 1; min-width: 0; }
@@ -1304,6 +1393,9 @@ async function submit() {
 h1 { font-size: clamp(1.2rem, 3cqw, 1.65rem); line-height: 1.3; font-weight: 650; margin: 3px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 small { font-size: .8rem; color: var(--muted, rgba(var(--v-theme-on-surface), .68)); }
 .tabbar { display: flex; flex: none; gap: 12px; padding: 0 clamp(16px, 3cqw, 40px); border-bottom: 1px solid var(--line); }
+.timeline-toolbar-form {
+  flex: none; width: min(460px, 100%); margin-inline-start: auto; padding-inline: clamp(16px, 3cqw, 40px);
+}
 nav { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; gap: 22px; }
 .tab-actions { display: flex; flex: none; align-items: center; gap: 4px; }
 /* Miniaturansicht im Dokumente-Tab. */
@@ -1336,14 +1428,15 @@ nav span { font-size: .76rem; margin-left: 4px; }
 .content { display: flex; flex: 1; min-height: 0; }
 .content > .scroll { min-width: 0; }
 /* Listeneinträge werden auf breiten Flächen nicht endlos gestreckt. */
-.row, .year, .filter-empty, .truncated { max-width: 980px; }
+.row, .filter-empty, .truncated { max-width: 980px; }
 .row.previewed { background: var(--wash); box-shadow: inset 3px 0 0 var(--accent); }
-.row.point.previewed { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 /* Lese-Spalte: Vorschau fest neben der Liste; ohne Auswahl die Eckdaten des Dossiers. */
 .reader {
+  padding: 0; /* den Innenabstand der Überblick-Randspalte (aside) nicht übernehmen */
   position: relative; flex: none; width: clamp(440px, 44%, 860px); min-height: 0; overflow-y: auto; scrollbar-width: thin;
   border-left: 1px solid var(--line); background: rgba(var(--v-theme-on-surface), .018);
 }
+.reader--note-editor { overflow: clip; }
 .reader :deep(.doc-overlay) { background: rgb(var(--v-theme-surface)); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .note-suggestions-panel {
   --line: rgba(var(--v-theme-on-surface), .10);
@@ -1445,12 +1538,24 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
   .facts-tab.with-sheet { grid-template-columns: minmax(0, 1fr); }
   .facts-sheet { position: static; max-height: none; }
 }
-.year-title { width: 100%; font-size: 1.05rem; font-weight: 620; padding: 12px 0; }
-.year-title::after { content: ''; height: 1px; flex: 1; background: var(--line); }
-.track { border-left: 2px solid var(--wash); margin: 0 0 12px 16px; padding: 4px 0 4px 26px; }
-.point { position: relative; border: 1px solid var(--line); border-radius: 14px; padding: 13px 15px; }
-.point + .point { margin-top: 12px; }
-.marker { position: absolute; top: 20px; left: -42px; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 13%, rgb(var(--v-theme-surface))); }
+/* Chronologie: eine Linie von oben bis unten, Jahre und Einträge sitzen als Knoten darauf. */
+.track { position: relative; max-width: 980px; padding: 2px 0 28px 44px; }
+.track-line {
+  position: absolute; top: 14px; left: 15px; width: 2px; height: calc(100% - 14px); border-radius: 1px;
+  background: color-mix(in srgb, var(--accent) 32%, rgb(var(--v-theme-surface)));
+  -webkit-mask-image: linear-gradient(to top, transparent, #000 36px); mask-image: linear-gradient(to top, transparent, #000 36px);
+}
+.track > [data-grow="waiting"] { opacity: 0; }
+.track > .year { position: relative; margin: 34px 0 10px; font-size: 1.2rem; font-weight: 650; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.track > .year:first-of-type { margin-top: 0; }
+.year-node {
+  position: absolute; top: calc(50% - 6px); left: -34px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 4px rgb(var(--v-theme-surface));
+}
+.point { position: relative; border: 0; border-radius: 14px; padding: 12px 14px; }
+.point + .point, .track :deep(.case-entry) + .point { margin-top: 8px; }
+.track :deep(.case-entry) { width: min(420px, 100%); margin-inline-start: auto; }
+.marker { position: absolute; top: 14px; left: -42px; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 13%, rgb(var(--v-theme-surface))); }
 .truncated { margin: 12px 4px; font-size: .8rem; color: var(--muted); }
 .form { display: grid; gap: 14px; padding-top: 6px; }
 .chosen-contact { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: rgba(var(--v-theme-primary), .055); overflow-wrap: anywhere; }
@@ -1500,8 +1605,8 @@ b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere
 .filter-empty { padding: 26px 4px; color: var(--muted); font-size: .9rem; }
 .main { min-width: 0; }
 .avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--wash); color: var(--ink); font-weight: 650; }
-.track h3 { font-size: .83rem; color: var(--muted); font-weight: 600; margin: 20px 0 8px; }
-.track h3:first-child { margin-top: 0; }
+.track h3 { font-size: .83rem; color: var(--muted); font-weight: 600; margin: 20px 0 6px 14px; }
+.track .year + h3 { margin-top: 0; }
 .point.event { background: linear-gradient(100deg, var(--wash), transparent); }
 .event .marker { background: rgb(var(--v-theme-surface)); border: 2px solid var(--accent); }
 .entry .paper { float: left; margin-right: 14px; }

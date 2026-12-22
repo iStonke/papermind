@@ -265,6 +265,281 @@ for (const hasEvents of [true, false]) {
   });
 }
 
+test('the chronology creates and edits events directly below their actions', async ({ page }) => {
+  const file = {
+    id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+    default_view: 'timeline', document_count: 0, links: [], events: [],
+  };
+  const base = `/api/case-files/${file.id}`;
+  const saves = [];
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+    if (pathname === base) return route.fulfill({ json: file });
+    if (pathname === base + '/facts') return route.fulfill({ json: { facts: [] } });
+    if (pathname === base + '/summary') return route.fulfill({ json: { summary: null } });
+    if (pathname.startsWith(base + '/events') && ['POST', 'PUT'].includes(request.method())) {
+      const event = { id: 'event-1', ...request.postDataJSON() };
+      saves.push({ method: request.method(), pathname });
+      file.events = [event];
+      return route.fulfill({ json: event });
+    }
+    return route.fulfill({ json: { items: [] } });
+  });
+
+  await openWorkspace(page);
+  await page.getByRole('button', { name: /Wohnung öffnen/ }).click();
+  const create = page.getByRole('form', { name: 'Neues Ereignis' });
+  await page.getByRole('button', { name: /^Ereignis festhalten/ }).click();
+  await expect(create).toBeVisible();
+  await create.getByRole('textbox', { name: 'Titel' }).fill('Einzug');
+  await create.getByLabel('Datum', { exact: true }).fill('2026-09-10');
+  await create.getByRole('button', { name: 'Speichern' }).click();
+  const entry = page.locator('article').filter({ hasText: 'Einzug' });
+  await expect(entry).toContainText('10.09.2026');
+
+  const add = page.getByRole('button', { name: 'Ereignis hinzufügen', exact: true });
+  await add.click();
+  await expect(page.locator('.timeline-toolbar-form').getByRole('form', { name: 'Neues Ereignis' })).toBeVisible();
+  await create.getByRole('button', { name: 'Abbrechen' }).click();
+  await expect(add).toBeFocused();
+
+  const pencil = entry.getByRole('button', { name: 'Ereignis bearbeiten', exact: true });
+  await pencil.click();
+  const edit = page.getByRole('form', { name: 'Ereignis bearbeiten' });
+  const title = edit.getByRole('textbox', { name: 'Titel' });
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue('Einzug');
+  await expect(entry.locator('xpath=following-sibling::*[1]').getByRole('form', { name: 'Ereignis bearbeiten' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await title.fill('Schlüsselübergabe');
+  await edit.getByLabel('Datum', { exact: true }).fill('2025-11-18');
+  await edit.getByRole('textbox', { name: 'Beschreibung' }).fill('Schlüssel im Büro abgeholt.');
+  await edit.getByRole('button', { name: 'Speichern' }).click();
+  const updated = page.locator('article').filter({ hasText: 'Schlüsselübergabe' });
+  await expect(updated).toContainText('18.11.2025');
+  await expect(updated).toContainText('Schlüssel im Büro abgeholt.');
+  await expect(updated.getByRole('button', { name: 'Ereignis bearbeiten' })).toBeFocused();
+  expect(saves).toEqual([
+    { method: 'POST', pathname: base + '/events' },
+    { method: 'PUT', pathname: base + '/events/event-1' },
+  ]);
+});
+
+test('the dossier note pane edits and saves rich text from a single toolbar', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const notes = [
+    { id: 'note-1', title: 'Übergabe', text: 'Schlüssel', revision: 1 },
+    { id: 'note-2', title: 'Zähler', text: 'Strom ablesen', revision: 1 },
+  ].map(note => ({
+    ...note,
+    body_json: { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: note.text, marks: [{ type: 'bold' }] }] },
+    ] },
+  }));
+  const file = {
+    id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+    default_view: 'notes', document_count: 0, events: [],
+  };
+  const base = `/api/case-files/${file.id}`;
+  const patches = [];
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+    if (pathname === base) return route.fulfill({ json: {
+      ...file, links: notes.map(note => ({ id: 'link-' + note.id, note_id: note.id, title: note.title, note_text: note.text })),
+    } });
+    if (pathname === base + '/facts') return route.fulfill({ json: { facts: [] } });
+    if (pathname === base + '/summary') return route.fulfill({ json: { summary: null } });
+    const note = notes.find(item => pathname === '/api/notes/' + item.id);
+    if (note && request.method() === 'PATCH') {
+      const patch = request.postDataJSON();
+      patches.push({ id: note.id, ...patch });
+      Object.assign(note, { title: patch.title, body_json: patch.body_json, revision: note.revision + 1 });
+    }
+    if (note) return route.fulfill({ json: note });
+    return route.fulfill({ json: { items: [] } });
+  });
+
+  await openWorkspace(page);
+  await page.getByRole('button', { name: /Wohnung öffnen/ }).click();
+  const list = page.locator('.case-notes-list');
+  await list.getByRole('button', { name: /^Übergabe/ }).click();
+  const reader = page.getByRole('complementary', { name: 'Lese-Ansicht' });
+  const title = reader.getByRole('textbox', { name: 'Titel der Notiz' });
+  const editor = reader.locator('.tiptap');
+  await expect(title).toHaveValue('Übergabe');
+  await expect(editor.locator('strong')).toHaveText('Schlüssel');
+
+  const bar = reader.locator('.doc-overlay__bar');
+  const format = bar.getByRole('button', { name: 'Formatierung und Layout' });
+  const insert = bar.getByRole('button', { name: 'Einfügen' });
+  const actions = bar.getByRole('button', { name: 'Aktionen' });
+  await expect(bar.getByRole('toolbar')).toHaveCount(1);
+  await expect(reader.getByRole('toolbar')).toHaveCount(1);
+  await expect(bar.getByText('Notiz', { exact: true })).toHaveCount(0);
+  await expect(bar.locator('.doc-overlay__steps, .doc-overlay__counter')).toHaveCount(0);
+  const closeButton = bar.getByRole('button', { name: 'Vorschau schließen' });
+  const closeBox = await closeButton.boundingBox();
+  const writingPane = await reader.locator('.doc-overlay__text--editor').boundingBox();
+  const formatBox = await format.boundingBox();
+  expect(Math.abs(formatBox.x - writingPane.x)).toBeLessThan(1);
+  expect(Math.abs(closeBox.x + closeBox.width - (writingPane.x + writingPane.width))).toBeLessThan(1);
+
+  await bar.getByRole('button', { name: 'Vollbild' }).click();
+  const expandedPane = page.getByRole('region', { name: 'Notiz bearbeiten: Übergabe' });
+  await expect(expandedPane.getByRole('toolbar')).toBeVisible();
+  await expect(expandedPane.getByRole('textbox', { name: 'Titel der Notiz' })).toHaveValue('Übergabe');
+  await expandedPane.getByRole('button', { name: 'Vollbild verlassen' }).click();
+  await expect(format).toBeVisible();
+  await format.press('ArrowDown');
+  const formatMenu = bar.getByRole('menu', { name: 'Formatierung und Layout' });
+  await expect(formatMenu.getByRole('menuitemcheckbox', { name: 'Fett' })).toBeFocused();
+  await expect(formatMenu.getByRole('menuitemradio', { name: '2 Spalten' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(format).toBeFocused();
+  await expect(formatMenu).toBeHidden();
+  await insert.click();
+  const insertMenu = bar.getByRole('menu', { name: 'Einfügen' });
+  await expect(insertMenu.getByRole('menuitem', { name: 'Tabelle' })).toBeVisible();
+  await expect(insertMenu.getByRole('menuitem', { name: 'Mitschrift' })).toBeVisible();
+  await insert.click();
+
+  await actions.click();
+  await page.getByText('Suchen und ersetzen', { exact: true }).click();
+  const search = reader.getByRole('textbox', { name: 'Suchbegriff in dieser Notiz' });
+  await expect(search).toBeFocused();
+  await search.fill('Schlüssel');
+  await search.press('Escape');
+  await expect(search).toBeHidden();
+  await expect(title).toBeVisible();
+
+  await title.fill('Schlüsselübergabe');
+  await editor.locator('strong').click();
+  await editor.press('ControlOrMeta+ArrowRight');
+  await page.keyboard.insertText(' am Montag');
+  await expect.poll(() => patches.length).toBeGreaterThan(0);
+  expect(patches.at(-1)).toMatchObject({ id: 'note-1', title: 'Schlüsselübergabe', base_revision: 1 });
+  expect(JSON.stringify(patches.at(-1).body_json)).toContain('"type":"bold"');
+  await expect(list.getByRole('button', { name: /^Schlüsselübergabe/ })).toContainText('am Montag');
+
+  await format.click();
+  await formatMenu.getByRole('menuitem', { name: 'Überschrift 2' }).click();
+  await expect(editor.locator('h2')).toHaveText('Schlüssel am Montag');
+  await expect(editor).toBeFocused();
+  await actions.click();
+  await page.getByText('Rückgängig', { exact: true }).click();
+  await expect(editor.locator('h2')).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(page.getByText('Wiederholen', { exact: true })).toBeHidden();
+  await actions.click();
+  await page.getByText('Wiederholen', { exact: true }).click();
+  await expect(editor.locator('h2')).toHaveText('Schlüssel am Montag');
+
+  await list.getByRole('button', { name: /^Zähler/ }).click();
+  await expect(title).toHaveValue('Zähler');
+  await expect(editor).toContainText('Strom ablesen');
+  expect(patches.filter(patch => patch.id === 'note-2')).toEqual([]);
+  await title.fill('Energiezähler');
+  await reader.getByRole('button', { name: 'Vorschau schließen' }).click();
+  await expect(list.getByRole('button', { name: /^Energiezähler/ })).toBeVisible();
+  expect(patches.at(-1)).toMatchObject({ id: 'note-2', title: 'Energiezähler', base_revision: 1 });
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(reader).toHaveCount(0);
+  await list.getByRole('button', { name: /^Energiezähler/ }).click();
+  const narrowPane = page.getByRole('region', { name: 'Notiz bearbeiten: Energiezähler' });
+  const narrowBar = narrowPane.locator('.doc-overlay__bar');
+  const narrowTitle = narrowPane.getByRole('textbox', { name: 'Titel der Notiz' });
+  await expect(narrowBar.getByRole('toolbar')).toBeVisible();
+  await expect(narrowTitle).toHaveValue('Energiezähler');
+  await narrowBar.getByRole('button', { name: 'Formatierung und Layout' }).click();
+  const narrowMenu = narrowBar.getByRole('menu');
+  await expect(narrowMenu).toBeVisible();
+  const menuBox = await narrowMenu.boundingBox();
+  const paneBox = await narrowPane.boundingBox();
+  expect(menuBox.x).toBeGreaterThanOrEqual(paneBox.x);
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(paneBox.x + paneBox.width);
+});
+
+for (const hasNotes of [true, false]) {
+  test(`new note opens a blank dossier editor on a ${hasNotes ? 'wide' : 'narrow'} screen`, async ({ page }) => {
+    await page.setViewportSize({ width: hasNotes ? 1600 : 540, height: 900 });
+    const file = {
+      id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+      default_view: 'notes', document_count: 0, events: [],
+      links: hasNotes ? [{ id: 'link-1', note_id: 'note-1', title: 'Übergabeprotokoll' }] : [],
+    };
+    const base = `/api/case-files/${file.id}`;
+    const note = {
+      id: 'note-2', title: '', revision: 1, created_at: '2026-09-10T08:00:00Z',
+      body_json: { type: 'doc', content: [{ type: 'paragraph' }] },
+    };
+    const creations = [];
+    const assignments = [];
+    const edits = [];
+    await page.route(url => url.pathname.startsWith('/api/'), route => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+      if (pathname === base) return route.fulfill({ json: file });
+      if (pathname === base + '/facts') return route.fulfill({ json: { facts: [] } });
+      if (pathname === base + '/summary') return route.fulfill({ json: { summary: null } });
+      if (pathname === '/api/notes' && request.method() === 'POST') {
+        creations.push(request.postDataJSON());
+        return route.fulfill({ json: note, status: 201 });
+      }
+      if (pathname === '/api/notes/note-1') {
+        return route.fulfill({ json: { ...note, id: 'note-1', title: 'Übergabeprotokoll' } });
+      }
+      if (pathname === base + '/links' && request.method() === 'POST') {
+        assignments.push(request.postDataJSON());
+        if (hasNotes && assignments.length === 1) return route.fulfill({ json: { detail: 'Vorübergehender Fehler' }, status: 503 });
+        const link = { id: 'link-2', note_id: note.id };
+        file.links.unshift({ ...link, title: 'Ohne Titel', note_created: note.created_at });
+        return route.fulfill({ json: link, status: 201 });
+      }
+      if (pathname === '/api/notes/' + note.id && request.method() === 'PATCH') {
+        const patch = request.postDataJSON();
+        edits.push(patch);
+        Object.assign(note, { title: patch.title, body_json: patch.body_json, revision: note.revision + 1 });
+        return route.fulfill({ json: note });
+      }
+      return route.fulfill({ json: { items: [] } });
+    });
+
+    await openWorkspace(page);
+    await page.getByRole('button', { name: /Wohnung öffnen/ }).click();
+    const trigger = page.getByRole('button', { name: /^Neue Notiz/ });
+    if (hasNotes) {
+      await page.getByRole('button', { name: /^Übergabeprotokoll/ }).click();
+      await expect(page.getByRole('textbox', { name: 'Titel der Notiz' })).toHaveValue('Übergabeprotokoll');
+      const failedAssignment = page.waitForResponse(response => new URL(response.url()).pathname === base + '/links');
+      await trigger.click();
+      expect((await failedAssignment).status()).toBe(503);
+      await expect(page.getByRole('region', { name: 'Notiz bearbeiten: Übergabeprotokoll' })).toBeVisible();
+    }
+    await trigger.click();
+    const pane = page.getByRole('region', { name: 'Notiz bearbeiten: Ohne Titel' });
+    if (hasNotes) await expect(page.getByRole('complementary', { name: 'Lese-Ansicht' }).getByRole('region', { name: 'Notiz bearbeiten: Ohne Titel' })).toBeVisible();
+    const title = pane.getByRole('textbox', { name: 'Titel der Notiz' });
+    const body = pane.locator('.tiptap');
+    await expect(title).toHaveValue('');
+    await expect(body).toHaveText('');
+    await expect(body).toBeFocused();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(creations).toEqual([{}]);
+    expect(assignments).toEqual(Array(hasNotes ? 2 : 1).fill({ kind: 'note', target_id: 'note-2' }));
+
+    await page.keyboard.insertText('Schlüssel im Büro abholen.');
+    await expect.poll(() => edits.length).toBeGreaterThan(0);
+    expect(edits.at(-1)).toMatchObject({ base_revision: 1 });
+    await expect(page.locator('.case-notes-list')).toContainText('Schlüssel im Büro abholen.');
+  });
+}
+
 test('only the docked dossier PDF preview hides the page-count badge', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -382,7 +657,7 @@ test('participants reuse the member tiles with a document panel below the row', 
 });
 
 test('dossier note suggestions stay in the sidebar on wide and narrow layouts', async ({ page }) => {
-  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.setViewportSize({ width: 1600, height: 640 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const file = {
     id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
@@ -391,6 +666,9 @@ test('dossier note suggestions stay in the sidebar on wide and narrow layouts', 
   };
   const base = `/api/case-files/${file.id}`;
   const suggestion = { note_id: 'note-2', title: 'Übergabe', snippet: 'Schlüssel bei der Übergabe', reason: 'Passend zum Titel' };
+  const suggestions = [suggestion, ...Array.from({ length: 10 }, (_, index) => ({
+    ...suggestion, note_id: `match-${index}`, title: `Notizvorschlag ${index + 1}`,
+  }))];
   const assignments = [];
   await page.route(url => url.pathname.startsWith('/api/'), route => {
     const request = route.request();
@@ -400,8 +678,12 @@ test('dossier note suggestions stay in the sidebar on wide and narrow layouts', 
     if (pathname === base + '/facts') return route.fulfill({ json: { facts: [] } });
     if (pathname === base + '/summary') return route.fulfill({ json: { summary: null } });
     if (pathname === base + '/suggestions' && searchParams.get('kind') === 'note') {
-      return route.fulfill({ json: { items: assignments.length ? [] : [suggestion] } });
+      return route.fulfill({ json: { items: assignments.length ? [] : suggestions } });
     }
+    if (pathname === '/api/notes/note-1') return route.fulfill({ json: {
+      id: 'note-1', title: 'Umzugsplan', revision: 1,
+      body_json: { type: 'doc', content: [{ type: 'paragraph' }] },
+    } });
     if (pathname === base + '/links' && request.method() === 'POST') {
       assignments.push(request.postDataJSON());
       file.links.push({ id: 'link-2', note_id: suggestion.note_id, title: suggestion.title });
@@ -418,6 +700,20 @@ test('dossier note suggestions stay in the sidebar on wide and narrow layouts', 
   await expect(reader.getByRole('region', { name: 'Passende Notizen' })).toContainText('Übergabe');
   await expect(section).toHaveCount(1);
   await expect(reader.getByRole('heading', { name: 'Auf einen Blick' })).toHaveCount(0);
+
+  expect(await reader.evaluate(element => {
+    element.scrollTop = element.scrollHeight;
+    return element.scrollTop;
+  })).toBeGreaterThan(0);
+  await list.getByRole('button', { name: /^Umzugsplan/ }).click();
+  await expect(reader.getByRole('textbox', { name: 'Titel der Notiz' })).toHaveValue('Umzugsplan');
+  await expect(section).toBeHidden();
+  expect(await reader.evaluate(element => {
+    element.scrollTop = element.scrollHeight;
+    return element.scrollTop;
+  })).toBe(0);
+  await reader.getByRole('button', { name: 'Vorschau schließen' }).click();
+  await expect(section.getByText('Übergabe', { exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 540, height: 900 });
   await expect(reader).toHaveCount(0);
@@ -615,4 +911,85 @@ test('the rules panel shows matches directly and flags blank conditions', async 
   await expect(any).toHaveAttribute('aria-pressed', 'true');
   await expect(matches.getByText('Bußgeldbescheid', { exact: true })).toBeVisible();
   await expect.poll(() => previews.at(-1).op).toBe('OR');
+});
+
+test('the chronology is one continuous line that grows with scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 760 });
+  const events = Array.from({ length: 18 }, (_, index) => ({
+    id: 'event-' + index, title: 'Eintrag ' + (index + 1), body: index % 4 ? '' : 'Kurze Beschreibung zum Eintrag.',
+    occurred_on: `${2026 - Math.floor(index / 6)}-${String(12 - (index % 6) * 2).padStart(2, '0')}-10`,
+  }));
+  const file = {
+    id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+    default_view: 'timeline', document_count: 0, links: [], events,
+  };
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+    if (pathname === '/api/case-files/case-1') return route.fulfill({ json: file });
+    if (pathname.endsWith('/facts')) return route.fulfill({ json: { facts: [] } });
+    if (pathname.endsWith('/summary')) return route.fulfill({ json: { summary: null } });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await openWorkspace(page);
+  await page.getByRole('button', { name: /Wohnung öffnen/ }).click();
+  const track = page.locator('.track');
+  const line = track.locator('.track-line');
+  const height = () => line.evaluate(el => el.offsetHeight);
+  const trackHeight = () => track.evaluate(el => el.clientHeight);
+  const last = track.locator('article').last();
+  await expect(track).toHaveCount(1);
+  await expect(track.getByRole('heading', { level: 2 })).toHaveText(['2026', '2025', '2024']);
+  await expect(track.getByRole('button', { name: /^20\d\d/ })).toHaveCount(0);
+  await expect(track.locator('article').first()).toHaveCSS('opacity', '1');
+  await expect(last).toHaveCSS('opacity', '0');
+  expect(await height()).toBeLessThan(await trackHeight() - 100);
+
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toHaveCSS('opacity', '1');
+  await expect(track.locator('[data-grow="waiting"]')).toHaveCount(0);
+  await expect.poll(async () => await trackHeight() - await height()).toBeLessThan(20);
+
+  await page.getByRole('button', { name: 'Älteste zuerst' }).click();
+  await expect(track.getByRole('heading', { level: 2 })).toHaveText(['2024', '2025', '2026']);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: 'Neueste zuerst' }).click();
+  await expect(track.locator('[data-grow="waiting"]')).toHaveCount(0);
+  await expect(track.locator('article').last()).toHaveCSS('opacity', '1');
+  expect(await trackHeight() - await height()).toBeLessThan(20);
+});
+
+test('the reading column centers its content on every tab', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const file = {
+    id: 'case-1', title: 'Auto', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+    default_view: 'timeline', document_count: 1, events: [],
+    links: [
+      { id: 'link-1', document_id: 'doc-1', title: 'Rechnung', document_date: '2026-04-30', origin: 'manual' },
+      { id: 'link-2', note_id: 'note-1', title: 'Übergabe', note_text: 'Schlüssel', origin: 'manual' },
+    ],
+  };
+  const suggestion = { id: 'other-1', title: 'Versicherung', reason: 'Gleicher Beteiligter', day: '2026-01-01' };
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+    if (pathname === '/api/case-files/case-1') return route.fulfill({ json: file });
+    if (pathname.endsWith('/facts')) return route.fulfill({ json: { facts: [] } });
+    if (pathname.endsWith('/summary')) return route.fulfill({ json: { summary: null } });
+    if (pathname.endsWith('/suggestions')) return route.fulfill({ json: { items: [suggestion] } });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await openWorkspace(page);
+  await page.getByRole('button', { name: /Auto öffnen/ }).click();
+  const reader = page.getByRole('complementary', { name: 'Lese-Ansicht' });
+  for (const [tab, heading] of [['Chronologie', 'Auf einen Blick'], ['Dokumente', 'Passende Dokumente'], ['Notizen', 'Passende Notizen']]) {
+    await page.locator('nav').getByRole('button', { name: new RegExp('^' + tab) }).click();
+    await expect(reader.getByRole('heading', { name: heading })).toBeVisible();
+    const gaps = await reader.evaluate(el => {
+      const outer = el.getBoundingClientRect();
+      const inner = el.querySelector('.facts > *').getBoundingClientRect();
+      return { left: inner.left - outer.left - el.clientLeft, right: outer.left + el.clientLeft + el.clientWidth - inner.right };
+    });
+    expect(Math.abs(gaps.left - gaps.right), tab + JSON.stringify(gaps)).toBeLessThanOrEqual(1);
+  }
 });

@@ -53,7 +53,7 @@ test('layout menu inserts one through five columns and exposes contextual block 
   assert.equal(normalizeNotePageLayoutColumns(8), 5);
   assert.equal(normalizeNotePageLayoutColumns(1), 1);
   assert.equal(normalizeNotePageLayoutColumns(0), 1);
-  assert.match(editorSource, /aria-label="Layout"/);
+  assert.match(editorSource, /key: 'layout', label: 'Layout'/);
   assert.match(editorSource, /v-for="item in pageLayoutItems"/);
   assert.match(editorSource, /columns === 1 \? 'Spalte' : 'Spalten'/);
   assert.match(editorSource, /ed\.commands\.insertPageLayout\(columns\)/);

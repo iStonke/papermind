@@ -93,14 +93,9 @@ test('callouts are available through slash commands and in read-only previews', 
 });
 
 test('callouts share the blocks toolbar menu directly after the insert menu', () => {
-  const insertMenu = editorSource.indexOf("@click.prevent=\"toggleMenu('insert')\"");
-  const blocksMenu = editorSource.indexOf("@click.prevent=\"toggleMenu('blocks')\"");
-  const aiSlot = editorSource.indexOf('<slot />', blocksMenu);
-  assert.ok(insertMenu >= 0);
-  assert.ok(blocksMenu > insertMenu);
-  assert.ok(aiSlot > blocksMenu);
-  assert.match(editorSource, /title="Blöcke"\s+aria-label="Blöcke"/);
-  assert.match(editorSource, /v-if="openMenu === 'blocks'"/);
+  assert.match(editorSource, /key: 'insert', label: 'Einfügen'[^\n]*\n\s*\{ key: 'blocks', label: 'Blöcke'/);
+  assert.match(editorSource, /v-for="group in menuGroups"[\s\S]*?<slot \/>/);
+  assert.match(editorSource, /group\.key === 'blocks' \|\| \(embedded && group\.key === 'insert'\)/);
   assert.match(editorSource, /note-editor__blocks-menu-heading">Hinweisblöcke/);
   assert.match(editorSource, /v-for="option in toolbarCalloutOptions"/);
   assert.match(editorSource, /const toolbarCalloutOptions = NOTE_CALLOUT_OPTIONS;/);

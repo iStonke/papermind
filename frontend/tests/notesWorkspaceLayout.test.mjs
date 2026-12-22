@@ -620,7 +620,7 @@ test('workspace title is prominent while keeping the compact left inset', () => 
 });
 
 test('fullscreen metadata row grows to the same width as the title row', () => {
-  assert.match(workspaceEditorSource, /v-if="hasLoadedContent" class="note-workspace-editor__meta"/);
+  assert.match(workspaceEditorSource, /v-if="hasLoadedContent && \(!compact \|\| syncIssueVisible\)" class="note-workspace-editor__meta"/);
   assert.doesNotMatch(workspaceEditorSource, /note-workspace-editor__meta"\s*:class="\{ 'is-centered': !listVisible \}"/);
   assert.doesNotMatch(workspaceEditorSource, /\.note-workspace-editor__meta\.is-centered/);
   assert.match(workspaceEditorSource, /\.note-workspace-editor__meta\s*\{[\s\S]*?display:\s*flex;[\s\S]*?padding:\s*0 16px/);
