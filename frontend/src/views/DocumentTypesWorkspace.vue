@@ -208,10 +208,15 @@
         <div v-if="!selected && isProfileSwitching" class="document-types__status document-types__profile-loading" role="status" aria-label="Dokumenttyp wird geladen">
           <v-progress-circular indeterminate size="22" width="2" color="primary" />
         </div>
-        <ProfileEmptyIllustration
+        <PmEmptyState
           v-else-if="!selected"
-          icon="document"
-          label="Kein Dokumenttyp ausgewählt. Wähle einen Eintrag aus der Liste, um sein Profil zu öffnen."
+          class="document-types__profile-empty"
+          icon="mdi-file-document-outline"
+          title="Kein Dokumenttyp ausgewählt"
+          shape="profile"
+          size="lg"
+          role="status"
+          aria-label="Kein Dokumenttyp ausgewählt. Wähle einen Eintrag aus der Liste, um sein Profil zu öffnen."
         />
         <template v-else>
           <header class="document-types__profile-header" :inert="isProfileSwitching">
@@ -395,7 +400,6 @@ import DocumentTypeRetention from '../components/DocumentTypeRetention.vue';
 import ListActionToolbar from '../components/ListActionToolbar.vue';
 import PmEmptyState from '../components/PmEmptyState.vue';
 import PmListHeader from '../components/PmListHeader.vue';
-import ProfileEmptyIllustration from '../components/ProfileEmptyIllustration.vue';
 import { vListReveal } from '../directives/listReveal.js';
 import { useCategoryStore } from '../stores/categories.js';
 import { mapApiError } from '../stores/notifications.js';
@@ -924,6 +928,7 @@ onBeforeUnmount(() => {
 .document-types__profile { position: relative; }
 .document-types__profile-view { flex: 1; }
 .document-types__profile-loading { flex: 1; justify-content: center; }
+.document-types__profile-empty { flex: 1; min-height: 0; background: var(--pm-viewer-surface); }
 .document-types__review-profile { position: relative; flex: 1; }
 .document-types__status {
   display: flex;

@@ -622,15 +622,12 @@ defineExpose({ focusTitle: () => titleRef.value?.focus() });
 
 /* Abschluss: das Häkchen im leeren Zustand springt auf, ein Ring läuft aus. */
 .assign__done--celebrate :deep(.pm-empty-state__icon) { animation: assign-done-pop 620ms cubic-bezier(.34, 1.56, .64, 1) both; }
-.assign__done--celebrate :deep(.pm-empty-state__illustration)::after {
+.assign__done--celebrate :deep(.pm-empty-state__tile:has(.pm-empty-state__icon))::after {
   content: '';
   position: absolute;
   inset: 0;
-  margin: auto;
-  width: 64px;
-  height: 64px;
-  border: 2px solid var(--pm-accent);
-  border-radius: 50%;
+  border: 1.5px solid var(--pm-accent);
+  border-radius: 9px;
   animation: assign-done-ring 900ms cubic-bezier(.22, 1, .36, 1) 120ms both;
   pointer-events: none;
 }
@@ -649,7 +646,7 @@ defineExpose({ focusTitle: () => titleRef.value?.focus() });
 @media (prefers-reduced-motion: reduce) {
   .assign-card-move, .assign-tick-enter-active, .assign-tick-leave-active, .assign__progress-fill { transition: none; }
   .assign__done--celebrate :deep(.pm-empty-state__icon),
-  .assign__done--celebrate :deep(.pm-empty-state__illustration)::after { animation: none; }
+  .assign__done--celebrate :deep(.pm-empty-state__tile:has(.pm-empty-state__icon))::after { animation: none; }
 }
 @media (pointer: coarse) { .assign__link { min-height: 44px; } }
 </style>

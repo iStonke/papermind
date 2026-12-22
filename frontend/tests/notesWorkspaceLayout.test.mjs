@@ -39,10 +39,6 @@ const noteAudioExportDialogSource = await readFile(
   new URL('../src/components/notes/NoteAudioExportDialog.vue', import.meta.url),
   'utf8',
 );
-const editorIllustrationSource = await readFile(
-  new URL('../src/components/notes/NotesEditorIllustration.vue', import.meta.url),
-  'utf8',
-);
 const noteEditorSource = await readNoteEditorSource();
 const notePreviewSource = await readFile(
   new URL('../src/components/notes/NotePreview.vue', import.meta.url),
@@ -103,7 +99,7 @@ test('notes list slides in and out while the workspace seam keeps the toggle acc
   assert.match(templateSource, /:inert="panelInert"/);
   assert.match(workspaceSource, /panelInert = computed\(\(\) => isListPanelCollapsed\.value \|\| isManageMode\.value\)/);
   assert.match(templateSource, /<NoteWorkspaceEditor[\s\S]*?v-if="activeNote"/);
-  assert.match(templateSource, /<NotesEditorIllustration[\s\S]*?v-if="!activeNote"/);
+  assert.match(templateSource, /<PmEmptyState\s+v-if="!activeNote"/);
   assert.match(templateSource, /class="notes-ws__list-handle"/);
   assert.match(templateSource, /isListPanelCollapsed \? 'Notizenliste einblenden' : 'Notizenliste ausblenden'/);
   assert.match(templateSource, /class="notes-ws__list-handle"[\s\S]*?@click="toggleNotesList"/);
@@ -215,22 +211,13 @@ test('notes loading errors reuse the centered empty-state language with a quiet 
   assert.match(templateSource, /class="notes-ws__retry"[\s\S]*?mdi-refresh[\s\S]*?Erneut versuchen/);
   assert.doesNotMatch(templateSource, /notes-ws__state--error/);
   assert.match(workspaceSource, /\.notes-ws__empty-state-wrap\s*\{[\s\S]*?width:\s*100%;[\s\S]*?height:\s*100%;[\s\S]*?align-items:\s*center;[\s\S]*?justify-content:\s*center/);
-  assert.match(workspaceSource, /\.notes-ws__empty-state-wrap--error :deep\(\.pm-empty-state__halo\)\s*\{[\s\S]*?var\(--pm-danger/);
+  assert.match(templateSource, /icon="mdi-alert-circle-outline"\s+tone="error"/);
   assert.match(workspaceSource, /\.notes-ws__retry\s*\{[\s\S]*?height:\s*34px[\s\S]*?border-radius:\s*999px/);
   assert.doesNotMatch(workspaceSource, /\.notes-ws__retry:hover[^{]*\{[^}]*transform:/);
 });
 
-test('empty editor uses a generous note illustration instead of a second placeholder', () => {
-  assert.match(templateSource, /<NotesEditorIllustration[\s\S]*?v-if="!activeNote"/);
-  assert.doesNotMatch(templateSource, /<PmEmptyState\s+v-if="!activeNote"/);
-  assert.match(editorIllustrationSource, /<svg[\s\S]*?viewBox="0 0 560 360"/);
-  assert.match(editorIllustrationSource, /class="notes-editor-illustration__sheet-outline"/);
-  assert.match(editorIllustrationSource, /class="notes-editor-illustration__sheet-echo"/);
-  assert.match(editorIllustrationSource, /class="notes-editor-illustration__flourish"/);
-  assert.doesNotMatch(editorIllustrationSource, /drop-shadow|filter:\s*blur|infinite/);
-  assert.match(editorIllustrationSource, /role="status"[\s\S]*?aria-label="Keine Notiz ausgewählt/);
-  assert.match(editorIllustrationSource, /prefers-reduced-motion:\s*reduce/);
-  assert.match(editorIllustrationSource, /:global\(\.pm-no-animations\)/);
+test('empty editor uses the shared placeholder as a ghost note', () => {
+  assert.match(templateSource, /<PmEmptyState\s+v-if="!activeNote"[^>]*title="Keine Notiz ausgewählt"[^>]*shape="note"[^>]*role="status"/);
 });
 
 test('global note preferences control list mode, typography, and spellcheck', () => {

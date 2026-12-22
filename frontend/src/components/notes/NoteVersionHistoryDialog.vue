@@ -29,8 +29,7 @@
     </div>
 
     <div v-else-if="!revisions.length" class="note-version-history__state">
-      <v-icon size="24">mdi-history</v-icon>
-      <span>Noch keine früheren Stände vorhanden.</span>
+      <PmEmptyState icon="mdi-history" title="Noch keine früheren Stände vorhanden" />
     </div>
 
     <div v-else class="note-version-history">
@@ -80,6 +79,7 @@ import { computed, ref, watch } from 'vue';
 
 import { getNoteRevision, listNoteRevisions } from '../../api/notes.js';
 import BaseDialog from '../BaseDialog.vue';
+import PmEmptyState from '../PmEmptyState.vue';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },

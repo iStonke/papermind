@@ -394,6 +394,7 @@
           <div v-else class="global-search-preview__empty">
             <PmEmptyState
               icon="mdi-file-search-outline"
+              shape="page"
               title="Vorschau"
               subtitle="Wähle links einen Suchtreffer aus."
               size="md"
@@ -1249,8 +1250,14 @@
                   @refresh="refreshStagePrompts"
                 />
               </div>
-              <DocumentPreviewIllustration
+              <PmEmptyState
                 v-else
+                icon="mdi-file-document-outline"
+                title="Kein Dokument ausgewählt"
+                shape="page"
+                size="lg"
+                role="status"
+                aria-label="Kein Dokument ausgewählt. Wähle ein Dokument aus der Liste, um die Vorschau zu öffnen."
               />
             </template>
 
@@ -1514,7 +1521,6 @@ import { resolveOcrQuality } from '../utils/ocrDetails.js';
 import { missingDocumentFields } from '../utils/documentKnowledge.js';
 import RelatedDocumentsSection from '../components/RelatedDocumentsSection.vue';
 import PreviewSwap from '../components/PreviewSwap.vue';
-import DocumentPreviewIllustration from '../components/DocumentPreviewIllustration.vue';
 import NotificationStack from '../components/NotificationStack.vue';
 import AppSidebar from '../components/AppSidebar.vue';
 import SidebarQuickActions from '../components/SidebarQuickActions.vue';

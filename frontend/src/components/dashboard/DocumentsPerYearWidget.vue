@@ -47,7 +47,7 @@
       </svg>
       <span class="dash-line__dot" :style="cumulativeEndStyle" :title="`Gesamt: ${cumulativeTotal}`" />
     </div>
-    <p v-else class="dash-card__empty">Noch keine datierten Dokumente.</p>
+    <PmInlineEmptyState v-else class="dash-card__empty" icon="mdi-timeline-text-outline">Noch keine datierten Dokumente.</PmInlineEmptyState>
 
     <div v-if="years.length" class="dash-bars__axis">
       <span
@@ -61,6 +61,7 @@
 </template>
 
 <script setup>
+import PmInlineEmptyState from '../PmInlineEmptyState.vue';
 import { computed } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useDashboardStore } from '../../stores/dashboard.js';

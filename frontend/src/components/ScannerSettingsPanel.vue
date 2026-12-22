@@ -32,13 +32,8 @@
     <template v-else>
       <div class="scanner-overview">
         <div v-if="!hasVisibleScanners" class="scanner-empty">
-          <v-icon size="28">mdi-scanner-off</v-icon>
-          <div>
-            <div class="scanner-empty__title">Keine Scanner gefunden</div>
-            <div class="scanner-empty__text">
-              Schließe einen Scanner an. Die Geräteliste aktualisiert sich automatisch.
-            </div>
-          </div>
+          <PmEmptyState icon="mdi-scanner-off" size="sm" title="Keine Scanner gefunden"
+            subtitle="Schließe einen Scanner an. Die Geräteliste aktualisiert sich automatisch." />
         </div>
 
         <template v-else>
@@ -280,6 +275,7 @@ import {
 import { listUsers } from '../api/users.js';
 import { useAuthStore } from '../stores/auth.js';
 import { notifyError } from '../stores/notifications.js';
+import PmEmptyState from './PmEmptyState.vue';
 import DestructiveDialog from './DestructiveDialog.vue';
 import SettingsInfoCard from './SettingsInfoCard.vue';
 import UserAvatar from './UserAvatar.vue';
@@ -547,8 +543,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .scanner-settings-panel { width: 100%; }
-.scanner-state,
-.scanner-empty {
+.scanner-state {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -567,13 +562,6 @@ onBeforeUnmount(() => {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-.scanner-empty {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
-  border-radius: 12px;
-  background: rgba(var(--v-theme-on-surface), 0.025);
-}
-.scanner-empty__title { color: rgba(var(--v-theme-on-surface), 0.84); font-weight: 650; }
-.scanner-empty__text { margin-top: 2px; font-size: 0.8rem; }
 .scanner-device-list {
   overflow: hidden;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.09);

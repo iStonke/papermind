@@ -28,8 +28,8 @@ defineProps({
   place-items: center;
   flex: 0 0 30px;
   height: 30px;
-  border: 1px solid var(--pm-divider);
-  border-radius: 8px;
-  color: var(--pm-accent-text);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--pm-accent, rgb(var(--v-theme-primary))) 12%, transparent);
+  color: var(--pm-accent, rgb(var(--v-theme-primary)));
 }
 </style>

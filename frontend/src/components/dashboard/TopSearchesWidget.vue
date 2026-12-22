@@ -17,11 +17,12 @@
         </div>
       </li>
     </ul>
-    <p v-else class="dash-card__empty">Noch keine Suchen erfasst.</p>
+    <PmInlineEmptyState v-else class="dash-card__empty" icon="mdi-magnify">Noch keine Suchen erfasst.</PmInlineEmptyState>
   </article>
 </template>
 
 <script setup>
+import PmInlineEmptyState from '../PmInlineEmptyState.vue';
 import { vListReveal } from '../../directives/listReveal.js';
 import { computed } from 'vue';
 import { storeToRefs } from 'pinia';

@@ -33,11 +33,12 @@
         </span>
       </button>
     </div>
-    <p v-else class="dash-card__empty">Noch keine Dokumente vorhanden.</p>
+    <PmInlineEmptyState v-else class="dash-card__empty" icon="mdi-tray-arrow-down">Noch keine Dokumente vorhanden.</PmInlineEmptyState>
   </div>
 </template>
 
 <script setup>
+import PmInlineEmptyState from '../PmInlineEmptyState.vue';
 import { useDocumentTitles } from '../../composables/useDocumentTitles.js';
 import { correspondentDisplayName } from '../../utils/correspondentHierarchy.js';
 import { vListReveal } from '../../directives/listReveal.js';

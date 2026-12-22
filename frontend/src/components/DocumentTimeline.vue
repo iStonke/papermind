@@ -1,9 +1,7 @@
 <template>
   <div ref="root" class="doc-timeline">
-    <div v-if="!documents.length && !loading" class="doc-timeline__empty">
-      <v-icon size="30">mdi-timeline-text-outline</v-icon>
-      <p>Keine datierten Dokumente in dieser Auswahl.</p>
-    </div>
+    <PmEmptyState v-if="!documents.length && !loading" class="doc-timeline__empty" icon="mdi-timeline-text-outline"
+      title="Keine datierten Dokumente in dieser Auswahl" />
 
     <div v-else ref="scroller" v-list-reveal="{ selector: '.doc-timeline__item', ready: !loading }" class="doc-timeline__scroll">
       <div class="doc-timeline__body">
@@ -72,6 +70,7 @@
 </template>
 
 <script setup>
+import PmEmptyState from './PmEmptyState.vue';
 import { formatDocumentFilename, getDocumentTitle } from '../utils/documentTitles.js';
 import { resolveDocumentCorrespondent } from '../workspaces/documents/documentListMeta.js';
 import { vListReveal } from '../directives/listReveal.js';
@@ -176,18 +175,6 @@ function docCorr(doc) {
 
 .doc-timeline__body {
   padding: 8px 18px 24px;
-}
-
-.doc-timeline__empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  color: var(--pm-muted);
-  padding: 48px 20px;
-  text-align: center;
 }
 
 .doc-timeline__year {

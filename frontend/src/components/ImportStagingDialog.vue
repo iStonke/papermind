@@ -452,7 +452,7 @@
             </div>
             <div v-else class="isd-preview-canvas">
               <div class="isd-preview-empty isd-preview-empty--illustrated">
-                <DocumentPreviewIllustration aria-label="Keine Seite ausgewählt" />
+                <PmEmptyState icon="mdi-file-document-outline" title="Keine Seite ausgewählt" shape="page" role="status" />
               </div>
             </div>
           </div>
@@ -607,7 +607,7 @@ import ImportScannerError from './ImportScannerError.vue';
 import { useAvailableImportRemoval } from '../composables/useAvailableImportRemoval.js';
 import { useImportFieldFocus } from '../composables/useImportFieldFocus.js';
 import { usefulAnalysisNote, importAnalysisScope } from '../utils/importPresentation.js';
-import DocumentPreviewIllustration from './DocumentPreviewIllustration.vue';
+import PmEmptyState from './PmEmptyState.vue';
 import PreviewToolbar from './PreviewToolbar.vue';
 import { useContinuousPagePreview } from '../composables/useContinuousPagePreview.js';
 import TagInlineEditor from './TagInlineEditor.vue';
@@ -5770,14 +5770,6 @@ button.isd-dropzone__action:active:not(:disabled) {
 .isd-preview-empty--illustrated {
   width: 100%;
   padding: 24px;
-}
-
-.isd-preview-empty--illustrated .document-preview-illustration { height: auto; }
-.isd-preview-empty--illustrated :deep(.document-preview-illustration__canvas) {
-  width: min(100%, 640px);
-  min-width: 0;
-  max-height: min(58vh, 520px);
-  animation: none;
 }
 
 /* ── Fields ── */

@@ -161,6 +161,7 @@
           >
             <PmEmptyState
               icon="mdi-alert-circle-outline"
+              tone="error"
               :title="loadError"
               subtitle="Prüfe deine Verbindung und versuche es erneut."
               size="md"
@@ -370,8 +371,14 @@
         <v-icon size="18" aria-hidden="true">{{ isListPanelCollapsed ? 'mdi-chevron-right' : 'mdi-chevron-left' }}</v-icon>
       </button>
 
-      <NotesEditorIllustration
+      <PmEmptyState
         v-if="!activeNote"
+        icon="mdi-note-text-outline"
+        title="Keine Notiz ausgewählt"
+        shape="note"
+        size="lg"
+        role="status"
+        aria-label="Keine Notiz ausgewählt. Wähle eine Notiz aus der Liste, um den Editor zu öffnen."
       />
     </section>
 
@@ -517,7 +524,6 @@ import DestructiveDialog from '../components/DestructiveDialog.vue';
 import ListActionToolbar from '../components/ListActionToolbar.vue';
 import PmEmptyState from '../components/PmEmptyState.vue';
 import NoteWorkspaceEditor from '../components/notes/NoteWorkspaceEditor.vue';
-import NotesEditorIllustration from '../components/notes/NotesEditorIllustration.vue';
 import NotesManageGrid from '../components/notes/NotesManageGrid.vue';
 import { useNoteListPreferences } from '../components/notes/composables/useNoteListPreferences.js';
 import { importNoteArchive } from '../api/notes.js';
@@ -2517,20 +2523,6 @@ function formatDate(value) {
   min-height: 260px;
   align-items: center;
   justify-content: center;
-}
-
-.notes-ws__empty-state-wrap--error :deep(.pm-empty-state__halo) {
-  border-color: color-mix(in srgb, var(--pm-danger, #c84c4c) 28%, transparent);
-  background: color-mix(in srgb, var(--pm-danger, #c84c4c) 7%, transparent);
-}
-
-.notes-ws__empty-state-wrap--error :deep(.pm-empty-state__halo::after) {
-  border-color: color-mix(in srgb, var(--pm-danger, #c84c4c) 48%, transparent);
-}
-
-.notes-ws__empty-state-wrap--error :deep(.pm-empty-state__icon) {
-  color: var(--pm-danger, #c84c4c);
-  opacity: 0.46;
 }
 
 .notes-ws__editor-slot {

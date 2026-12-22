@@ -20,11 +20,12 @@
         </div>
       </button>
     </div>
-    <p v-else class="dash-card__empty">Noch keine Korrespondenten zugeordnet.</p>
+    <PmInlineEmptyState v-else class="dash-card__empty" icon="mdi-account-group-outline">Noch keine Korrespondenten zugeordnet.</PmInlineEmptyState>
   </article>
 </template>
 
 <script setup>
+import PmInlineEmptyState from '../PmInlineEmptyState.vue';
 import { vListReveal } from '../../directives/listReveal.js';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';

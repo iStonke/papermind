@@ -55,11 +55,8 @@
       </div>
 
       <!-- Leerer Zustand -->
-      <div v-if="isEmpty" class="dash-empty">
-        <div class="dash-empty__icon"><v-icon size="34">mdi-view-dashboard-outline</v-icon></div>
-        <h2 class="dash-empty__title">Noch keine Dokumente</h2>
-        <p class="dash-empty__text">Sobald du dein erstes Dokument ablegst, erscheinen hier Kennzahlen und Auswertungen.</p>
-      </div>
+      <PmEmptyState v-if="isEmpty" class="dash-empty" icon="mdi-view-dashboard-outline" title="Noch keine Dokumente"
+        subtitle="Sobald du dein erstes Dokument ablegst, erscheinen hier Kennzahlen und Auswertungen." />
 
       <!--
         Phase 2: Konfigurierbares Board. Die Widgets (components/dashboard/,
@@ -81,6 +78,7 @@ import { useSettingsStore } from '../stores/settings.js';
 import { useUiStore } from '../stores/ui.js';
 import { getBackgroundWarnings } from '../api/system.js';
 import { DASHBOARD_ACTIONS } from '../components/dashboard/dashboardShared.js';
+import PmEmptyState from '../components/PmEmptyState.vue';
 import DashboardBoard from '../components/dashboard/DashboardBoard.vue';
 import '../components/dashboard/dashboard.css';
 

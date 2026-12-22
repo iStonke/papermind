@@ -13,6 +13,7 @@
     <div v-if="errorMessage" class="pdf-preview__placeholder">
       <PmEmptyState
         icon="mdi-file-document-outline"
+        shape="page"
         title="Vorschau nicht verfügbar"
         :subtitle="errorMessage"
         size="md"

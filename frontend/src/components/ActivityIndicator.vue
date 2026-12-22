@@ -76,7 +76,8 @@
         <v-btn v-for="filter in filters" :key="filter.value" size="small" :variant="activeFilter === filter.value ? 'tonal' : 'text'" :aria-pressed="activeFilter === filter.value" @click="activeFilter = filter.value">{{ filter.label }}</v-btn>
       </div>
       <div v-if="visibleGroups.length === 0 && visibleAudioExports.length === 0 && visibleBackground.length === 0 && !hasBackupFail" class="activity-empty">
-        {{ activeFilter === 'all' ? 'Alles erledigt.' : 'Keine passenden Vorgänge.' }}
+        <PmEmptyState icon="mdi-check-circle-outline" size="sm" :animated="false"
+          :title="activeFilter === 'all' ? 'Alles erledigt' : 'Keine passenden Vorgänge'" />
       </div>
 
       <v-list v-else density="compact" class="activity-list">
@@ -198,6 +199,7 @@ import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useTheme } from 'vuetify';
+import PmEmptyState from './PmEmptyState.vue';
 import ActivityStatusIcon from './ActivityStatusIcon.vue';
 import { apiPost } from '../api/client.js';
 import {
@@ -709,12 +711,6 @@ onBeforeUnmount(() => {
   font-size: 0.72rem;
   font-weight: 400;
   opacity: 0.7;
-}
-.activity-empty {
-  padding: 18px 14px;
-  font-size: 0.85rem;
-  opacity: 0.7;
-  text-align: center;
 }
 .activity-list {
   max-height: 340px;

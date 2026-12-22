@@ -167,10 +167,9 @@ test('document types workspace groups the registry and opens a PDF and the match
   await entry.click();
   const workspace = page.getByRole('region', { name: 'Dokumenttypen', exact: true });
   const emptyProfile = workspace.getByRole('status', { name: /^Kein Dokumenttyp ausgewählt/ });
-  const sketch = emptyProfile.locator('svg');
-  await expect(sketch).toBeVisible();
-  await expect(sketch.locator('.outline')).toHaveCount(2);
-  await sketch.screenshot({ path: testInfo.outputPath('document-types-empty-profile.png'), animations: 'disabled' });
+  await expect(emptyProfile).toContainText('Kein Dokumenttyp ausgewählt');
+  await expect(emptyProfile.locator('.pm-empty-state__profile-row')).toHaveCount(3);
+  await emptyProfile.screenshot({ path: testInfo.outputPath('document-types-empty-profile.png'), animations: 'disabled' });
   const search = workspace.getByRole('textbox', { name: 'Dokumenttypen durchsuchen' });
   await search.fill('Unbekannter Suchbegriff');
   await expect(workspace.getByRole('status').filter({ hasText: 'Keine passenden Dokumenttypen' }))

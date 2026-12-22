@@ -99,13 +99,8 @@
             </article>
           </template>
           <div v-else class="ai-chat-empty">
-            <v-icon size="40" class="ai-chat-empty__icon">mdi-message-text-outline</v-icon>
-            <div class="ai-chat-empty__title">Stelle eine Frage zu deinen Dokumenten</div>
-            <div class="ai-chat-empty__subtitle">
-              Wähle rechts einen Beispielprompt oder tippe unten deine Frage. Antworten
-              stützen sich auf die OCR-Texte deiner Dokumente; relevante Treffer öffnen
-              sich in der Vorschau.
-            </div>
+            <PmEmptyState icon="mdi-message-text-outline" title="Stelle eine Frage zu deinen Dokumenten"
+              subtitle="Wähle rechts einen Beispielprompt oder tippe unten deine Frage. Antworten stützen sich auf die OCR-Texte deiner Dokumente; relevante Treffer öffnen sich in der Vorschau." />
           </div>
         </div>
 
@@ -135,6 +130,7 @@
 </template>
 
 <script setup>
+import PmEmptyState from './PmEmptyState.vue';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { notifyError } from '../stores/notifications';

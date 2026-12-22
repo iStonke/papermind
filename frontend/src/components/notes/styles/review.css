@@ -247,18 +247,6 @@
   height: auto;
   padding: 24px 12px;
 }
-.pm-review-panel__placeholder--error :deep(.pm-empty-state__halo) {
-  border-color: color-mix(in srgb, var(--pm-danger, #c84c4c) 28%, transparent);
-  background: color-mix(in srgb, var(--pm-danger, #c84c4c) 7%, transparent);
-}
-.pm-review-panel__placeholder--error :deep(.pm-empty-state__halo::after) {
-  border-color: color-mix(in srgb, var(--pm-danger, #c84c4c) 48%, transparent);
-}
-.pm-review-panel__placeholder--error :deep(.pm-empty-state__icon) {
-  color: var(--pm-danger, #c84c4c);
-  opacity: 0.46;
-}
-
 /* ── Leerzustand (2D) ─────────────────────────────────────────────────────── */
 
 .pm-review-panel__ghost {

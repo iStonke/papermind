@@ -324,9 +324,15 @@
       <div v-if="!selected && isProfileSwitching" class="corr-state corr-profile__loading" role="status" aria-label="Korrespondent wird geladen">
         <v-progress-circular indeterminate size="22" width="2" color="primary" />
       </div>
-      <ProfileEmptyIllustration
+      <PmEmptyState
         v-else-if="!selected"
-        label="Kein Korrespondent ausgewählt. Wähle einen Eintrag aus der Liste, um sein Profil zu öffnen."
+        class="corr-profile__empty"
+        icon="mdi-account-outline"
+        title="Kein Korrespondent ausgewählt"
+        shape="profile"
+        size="lg"
+        role="status"
+        aria-label="Kein Korrespondent ausgewählt. Wähle einen Eintrag aus der Liste, um sein Profil zu öffnen."
       />
       <template v-else>
         <header class="corr-profile__head" :inert="isProfileSwitching">
@@ -944,7 +950,6 @@ import ListActionToolbar from '../components/ListActionToolbar.vue';
 import PmEmptyState from '../components/PmEmptyState.vue';
 import PmInfoHeading from '../components/PmInfoHeading.vue';
 import PmListHeader from '../components/PmListHeader.vue';
-import ProfileEmptyIllustration from '../components/ProfileEmptyIllustration.vue';
 import UnassignedCorrespondentDocuments from '../components/UnassignedCorrespondentDocuments.vue';
 import { listDocuments } from '../api/documents.js';
 import { addCorrespondentRelation, deleteCorrespondentRelation, getCorrespondentProfile, listCollectionDocuments, listUnresolvedCorrespondents } from '../api/correspondents.js';
@@ -2403,6 +2408,7 @@ onMounted(() => {
 /* position: relative – das Vorschau-Overlay (DocumentPreviewOverlay) deckt nur diesen Bereich ab. */
 .corr-profile { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .corr-profile__loading { flex: 1; }
+.corr-profile__empty { flex: 1; min-height: 0; background: var(--pm-viewer-surface); }
 /* Kopf bleibt oben stehen; nur der Inhalt darunter scrollt. Seine Unterkante
    fluchtet mit der Linie unter Listenkopf (57 px) + Filterleiste links. */
 .corr-profile__head {

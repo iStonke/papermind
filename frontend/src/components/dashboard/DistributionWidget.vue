@@ -33,13 +33,14 @@
         </li>
       </ul>
     </div>
-    <p v-else class="dash-card__empty">
+    <PmInlineEmptyState v-else class="dash-card__empty" icon="mdi-file-document-outline">
       {{ donutMode === 'types' ? 'Noch keine Dokumenttypen vergeben.' : 'Noch keine Tags vergeben.' }}
-    </p>
+    </PmInlineEmptyState>
   </article>
 </template>
 
 <script setup>
+import PmInlineEmptyState from '../PmInlineEmptyState.vue';
 import { computed, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useDashboardStore } from '../../stores/dashboard.js';

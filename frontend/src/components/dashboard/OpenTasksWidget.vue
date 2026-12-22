@@ -59,11 +59,12 @@
         </div>
       </li>
     </TransitionGroup>
-    <p v-else class="dash-card__empty">Keine offenen Aufgaben in deinen Notizen.</p>
+    <PmInlineEmptyState v-else class="dash-card__empty" icon="mdi-check-circle-outline">Keine offenen Aufgaben in deinen Notizen.</PmInlineEmptyState>
   </article>
 </template>
 
 <script setup>
+import PmInlineEmptyState from '../PmInlineEmptyState.vue';
 import { vListReveal } from '../../directives/listReveal.js';
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';

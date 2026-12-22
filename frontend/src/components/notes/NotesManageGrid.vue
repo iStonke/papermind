@@ -88,14 +88,13 @@
             </ul>
           </section>
 
-          <div
+          <PmEmptyState
             v-if="!globalSearchLoading && !globalSearchNotebooks.length && !filteredGlobalSearchNotes.length"
             class="nmg-search-results__empty"
-          >
-            <v-icon size="28">mdi-note-search-outline</v-icon>
-            <strong>Keine passenden Notizen oder Notizbücher</strong>
-            <span>Probiere einen anderen Suchbegriff.</span>
-          </div>
+            icon="mdi-note-search-outline"
+            title="Keine passenden Notizen oder Notizbücher"
+            subtitle="Probiere einen anderen Suchbegriff."
+          />
         </section>
 
         <Vorlagenmappe
@@ -630,9 +629,8 @@
           </div>
 
           <div v-if="!tagCloudItems.length" class="nmg__tag-cloud-empty">
-            <span class="nmg__tag-cloud-empty-glyph" aria-hidden="true"><v-icon size="24">mdi-tag-outline</v-icon></span>
-            <p class="nmg__tag-cloud-empty-title">Noch keine Tags</p>
-            <p class="nmg__tag-cloud-empty-text">Weise einer Notiz ein Tag zu, dann kannst du hier danach filtern.</p>
+            <PmEmptyState icon="mdi-tag-outline" title="Noch keine Tags" size="sm"
+              subtitle="Weise einer Notiz ein Tag zu, dann kannst du hier danach filtern." />
           </div>
         </div>
 
@@ -1195,7 +1193,7 @@ const isLoading = computed(() => facet.value === 'templates' && loadingTemplates
 
 const emptyState = computed(() => {
   if (dateRange.value && !normalizedQuery.value) {
-    return { title: 'Keine Notizen in diesem Zeitraum', subtitle: 'Wähle einen anderen Zeitraum oder alle Zeiträume.' };
+    return { icon: 'mdi-calendar-range', title: 'Keine Notizen in diesem Zeitraum', subtitle: 'Wähle einen anderen Zeitraum oder alle Zeiträume.' };
   }
   if (normalizedQuery.value) {
     return { icon: 'mdi-note-search-outline', title: 'Keine Treffer', subtitle: 'Passe den Suchbegriff an oder leere die globale Suche.' };
@@ -1886,13 +1884,6 @@ function formatDate(value) {
   gap: 2px;
   padding: 24px 12px;
 }
-.nmg__tag-cloud-empty-glyph {
-  margin-bottom: 7px;
-  color: var(--pm-muted, #64748b);
-  opacity: 0.52;
-}
-.nmg__tag-cloud-empty-title { margin: 0; font-size: 0.82rem; font-weight: 620; color: var(--pm-text, #0f172a); }
-.nmg__tag-cloud-empty-text { margin: 0; max-width: 24ch; font-size: 0.74rem; line-height: 1.5; color: var(--pm-muted, #64748b); }
 
 /* Filter-Abschnitte (Notizbücher + Tags in einer Seitenleiste) */
 .nmg__filter-section {
@@ -2568,31 +2559,7 @@ function formatDate(value) {
   padding-inline: 0.08em;
 }
 
-.nmg-search-results__empty {
-  display: flex;
-  min-height: 300px;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--pm-muted, #64748b);
-  text-align: center;
-}
-
-.nmg-search-results__empty .v-icon {
-  margin-bottom: 5px;
-  color: var(--pm-accent, #006b75);
-  opacity: 0.62;
-}
-
-.nmg-search-results__empty strong {
-  color: var(--pm-text, #0f172a);
-  font-size: 0.9rem;
-}
-
-.nmg-search-results__empty span {
-  font-size: 0.76rem;
-}
+.nmg-search-results__empty { min-height: 300px; }
 
 .nmg__sort-btn {
   display: flex;

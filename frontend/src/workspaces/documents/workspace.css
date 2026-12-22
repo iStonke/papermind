@@ -518,23 +518,6 @@
   color: var(--pm-muted);
 }
 
-.ai-chat-empty__icon {
-  color: var(--pm-muted);
-  opacity: 0.78;
-}
-
-.ai-chat-empty__title {
-  font-weight: 600;
-  color: var(--pm-text);
-}
-
-.ai-chat-empty__subtitle {
-  max-width: 440px;
-  font-size: 0.84rem;
-  line-height: 1.45;
-  color: var(--pm-muted);
-}
-
 /* ── Nachrichten (Variante A: Rollen-Label, Assistenz-Avatar, Bubbles) ── */
 .ai-message {
   display: flex;

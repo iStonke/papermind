@@ -227,9 +227,8 @@
             </button>
           </div>
           <div v-else class="wiki-empty-detail wiki-home__empty">
-            <v-icon size="34">mdi-brain</v-icon>
-            <strong>Noch kein Wissen aufgebaut</strong>
-            <span>Starte über das Menü einen Abgleich, damit PaperMind Fakten aus deinen Dokumenten extrahiert.</span>
+            <PmEmptyState icon="mdi-brain" title="Noch kein Wissen aufgebaut"
+              subtitle="Starte über das Menü einen Abgleich, damit PaperMind Fakten aus deinen Dokumenten extrahiert." />
           </div>
 
           <div v-if="attentionItems.length" class="wiki-attn">
@@ -316,7 +315,7 @@
               </div>
             </div>
 
-            <div v-else class="wiki-empty-detail">Keine passenden Fakten in dieser Lens.</div>
+            <div v-else class="wiki-empty-detail"><PmEmptyState icon="mdi-brain" title="Keine passenden Fakten in dieser Lens" /></div>
             <button
               v-if="visibleClaims.length < (pageDetail.claim_total || 0)"
               type="button"
@@ -384,7 +383,9 @@
             </div>
 
             <div v-if="!filteredDetailClaims.length" class="wiki-empty-detail">
-              {{ claimStatusFilter === 'needs_review' ? 'Nichts zu prüfen – alle Fakten hier sind belegt.' : 'Hier gibt es noch keine Fakten.' }}
+              <PmEmptyState v-if="claimStatusFilter === 'needs_review'" icon="mdi-check-circle-outline"
+                title="Nichts zu prüfen" subtitle="Alle Fakten hier sind belegt." />
+              <PmEmptyState v-else icon="mdi-brain" title="Hier gibt es noch keine Fakten" />
             </div>
             <button
               v-if="visibleClaims.length < (pageDetail.claim_total || 0)"
@@ -502,6 +503,7 @@
 </template>
 
 <script setup>
+import PmEmptyState from '../components/PmEmptyState.vue';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { vListReveal } from '../directives/listReveal.js';
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';

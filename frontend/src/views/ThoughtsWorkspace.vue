@@ -64,7 +64,7 @@
           </button>
         </div>
       </div>
-      <p v-else-if="archived && !loading && !pins.length && !error" class="thoughts-board-empty"><v-icon size="44">mdi-thought-bubble-outline</v-icon><span>Noch keine archivierten Gedanken</span></p>
+      <div v-else-if="archived && !loading && !pins.length && !error" class="thoughts-board-empty"><PmEmptyState icon="mdi-thought-bubble-outline" title="Noch keine archivierten Gedanken" /></div>
       <div ref="canvas" class="thoughts-canvas" :style="canvasStyle" aria-label="Arbeitsbereich der Gedankensammlung" @pointerdown.self="startSelection" @click.self="clearCanvasSelection" @dblclick.self.prevent="createAtClick">
         <div v-if="selectionBox" class="thoughts-selection-box" :style="{ left:`${selectionBox.x}px`, top:`${selectionBox.y}px`, width:`${selectionBox.width}px`, height:`${selectionBox.height}px` }" />
         <Transition name="thought-dismiss" :css="!saving && !switchingRoom">
