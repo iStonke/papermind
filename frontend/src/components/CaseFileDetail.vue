@@ -214,21 +214,10 @@
             <v-btn variant="text" @click="kind = 'all'">Alle Einträge anzeigen</v-btn>
           </div>
         </template>
-        <div v-else-if="active === 'facts'" class="facts-tab" :class="{ 'with-sheet': factsSheet }">
-          <CaseFileBriefing :state="briefing" :facts="facts" :requesting="briefingRequesting" :sheet-open="factsSheet"
-            @generate="requestBriefing" @open="inspectFact" @toggle-sheet="factsSheet = !factsSheet" />
-          <!-- Einzelbelege: die Fakten selbst, nur auf Wunsch als Seitenleiste neben dem Briefing. -->
-          <aside v-if="factsSheet" class="facts-sheet" aria-label="Alle Einzelbelege">
-            <header>
-              <h2>Alle Einzelbelege</h2>
-              <v-btn icon="mdi-close" variant="text" size="small" aria-label="Einzelbelege schließen" @click="factsSheet = false" />
-            </header>
-            <CaseFileFacts :file-id="fileId" :data="facts" :loading="factsLoading"
-              :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy" :evaluating="factsEvaluating"
-              @open="inspectFact" @reload="loadFacts" @hide="hideFact" @show="showFact" @retract="retractFact"
-              @to-note="factsToNote" @evaluate="evaluateFacts" />
-          </aside>
-        </div>
+        <CaseFileFacts v-else-if="active === 'facts'" :file-id="fileId" :data="facts" :briefing="briefing"
+          :loading="factsLoading" :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy"
+          :requesting="briefingRequesting" @open="inspectFact" @reload="loadFacts" @hide="hideFact" @show="showFact"
+          @retract="retractFact" @to-note="factsToNote" @generate="requestBriefing" />
         <template v-else>
           <template v-if="active === 'people'">
             <CaseFilePeople :file-id="fileId" :people="people" @open="inspect" @edit-role="editRole" @unlink="unlink"
@@ -467,7 +456,7 @@ import { notePreview, useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, initials, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { factDocuments, factsNoteBody, factsStart } from '../utils/caseFileFacts.js';
-import { briefingActive, briefingStart, keyValues } from '../utils/caseFileBriefing.js';
+import { briefingActive, keyValues } from '../utils/caseFileBriefing.js';
 import { useNotifications } from '../stores/notifications.js';
 import { useUiStore } from '../stores/ui.js';
 import { vTimelineGrow } from '../directives/timelineGrow.js';
@@ -475,7 +464,6 @@ import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFileStatus from './CaseFileStatus.vue';
 import CaseFileEntryForm from './CaseFileEntryForm.vue';
-import CaseFileBriefing from './CaseFileBriefing.vue';
 import CaseFileFacts from './CaseFileFacts.vue';
 import CaseFileFactsProgress from './CaseFileFactsProgress.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
@@ -677,7 +665,7 @@ const startPage = computed(() => {
     return { title: 'Noch erfüllt kein Dokument die Regeln', actions: [
       { ...automationAction, title: 'Regeln anpassen', hint: 'Bedingungen prüfen oder erweitern' }, documentAction] };
   }
-  if (active.value === 'facts') return briefingStartPage.value || factsStartPage.value;
+  if (active.value === 'facts') return factsStartPage.value;
   return startPages[active.value];
 });
 const uiStore = useUiStore();
@@ -700,7 +688,7 @@ watch(() => file.value && active.value, async () => {
 }, { immediate: true });
 const showStart = computed(() => {
   if (active.value === 'facts') {
-    return !!facts.value && !factsFailure.value && (!facts.value.facts.length || (!!briefingStartPage.value && !factsSheet.value));
+    return !!facts.value && !factsFailure.value && !facts.value.facts.length;
   }
   return active.value === 'overview' ? empty.value : !current.value.count;
 });
@@ -803,7 +791,7 @@ watch(() => file.value ? props.revision + ':' + file.value.document_count : '', 
 }, { immediate: true });
 
 // ── Briefing ────────────────────────────────────────────────────────────────
-// Die lokale KI schreibt aus den Fakten Kernsatz und Themen – immer im Hintergrund-Worker.
+// Die lokale KI ordnet die Fakten Themen zu und schreibt die Überschrift – immer im Hintergrund-Worker.
 // „Jetzt auswerten“ fordert nur an; solange ein Durchgang wartet oder läuft, fragt die
 // Seite alle 1,5 s nach dem Stand (Zwischenstand, Stufe, Fehler).
 const BRIEFING_POLL_MS = 1500;
@@ -811,15 +799,6 @@ const briefing = ref(null);
 const briefingRequesting = ref(false);
 // Geprüfte Kernwerte des Briefings für die Karte „Stand der Dinge“.
 const briefingValues = computed(() => keyValues(briefing.value));
-const factsSheet = ref(false);
-// Fakten da, Briefing noch nicht: Startseite wie in den anderen Reitern.
-const briefingStartPage = computed(() => {
-  const page = facts.value?.facts.length ? briefingStart(briefing.value, facts.value.facts.filter(fact => !fact.hidden).length) : null;
-  if (!page) return null;
-  const run = { generate: requestBriefing, sheet: () => { factsSheet.value = true; } };
-  return { ...page, actions: page.actions.map(item => ({ ...item, busy: item.key === 'generate' && briefingRequesting.value,
-    run: run[item.key] })) };
-});
 let briefingRequest;
 let briefingPoll;
 async function loadBriefing() {
@@ -830,7 +809,7 @@ async function loadBriefing() {
     const data = await apiGet(base + '/briefing', { signal: controller.signal });
     if (!controller.signal.aborted) briefing.value = data;
   } catch {
-    // Ohne Briefing bleibt der Reiter nutzbar; die Einzelbelege laden getrennt.
+    // Ohne Auswertung bleibt der Reiter nutzbar; die Fakten laden getrennt.
   }
 }
 async function requestBriefing() {
@@ -841,7 +820,7 @@ async function requestBriefing() {
     // Offene Dokumente gehen dabei in „Fakten entnehmen“; deren Fortschritt kommt mit den Fakten.
     void loadFacts();
   } catch (e) {
-    notifyError(e, 'Das Briefing konnte nicht angefordert werden.');
+    notifyError(e, 'Die Auswertung konnte nicht angefordert werden.');
   } finally {
     briefingRequesting.value = false;
   }
@@ -1523,21 +1502,6 @@ article.row:not(.point):last-of-type, .overview-notes > .line:last-child { borde
 b { display: block; font-size: .91rem; font-weight: 580; overflow-wrap: anywhere; }
 .body p { margin-top: 6px; font-size: .87rem; }
 .line small { max-width: 48%; overflow-wrap: anywhere; }
-/* Fakten-Reiter: Briefing; die Einzelbelege öffnen als Seitenleiste daneben. */
-.facts-tab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-items: start; }
-.facts-tab.with-sheet { grid-template-columns: minmax(0, 1fr) minmax(360px, 460px); }
-.facts-sheet {
-  position: sticky; top: 12px; display: grid; gap: 12px; max-height: calc(100vh - 140px); overflow: auto;
-  padding: 14px 16px 18px; border-radius: 16px; border: 1px solid var(--line, rgba(var(--v-theme-on-surface), .08));
-  background: rgb(var(--v-theme-surface));
-}
-.facts-sheet > header { display: flex; align-items: center; justify-content: space-between; }
-.facts-sheet > header h2 { font-size: .95rem; font-weight: 650; }
-.facts-sheet :deep(.cf-facts__list) { grid-template-columns: minmax(0, 1fr); }
-@media (max-width: 1100px) {
-  .facts-tab.with-sheet { grid-template-columns: minmax(0, 1fr); }
-  .facts-sheet { position: static; max-height: none; }
-}
 /* Chronologie: eine Linie von oben bis unten, Jahre und Einträge sitzen als Knoten darauf. */
 .track { position: relative; max-width: 980px; padding: 2px 0 28px 44px; }
 .track-line {

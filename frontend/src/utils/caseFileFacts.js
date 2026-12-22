@@ -1,6 +1,6 @@
 /**
- * Gruppierung der Dossier-Fakten (GET /api/case-files/{id}/facts).
- * Die Art bestimmt das Backend per Muster; hier wird nur gefiltert und gruppiert.
+ * Anzeige und Suche der Dossier-Fakten (GET /api/case-files/{id}/facts).
+ * Die Art bestimmt das Backend per Muster; nach Themen gruppiert caseFileBriefing.js.
  */
 
 export const FACT_KINDS = [
@@ -76,12 +76,6 @@ export function filterFacts(facts, query) {
       ...fact.sources.map(source => source.title)].join(' '));
     return words.every(word => haystack.includes(word));
   });
-}
-
-/** „Nach Art“: feste Reihenfolge, leere Gruppen entfallen. */
-export function groupByKind(facts) {
-  return FACT_KINDS.map(kind => ({ ...kind, facts: facts.filter(fact => fact.kind === kind.key) }))
-    .filter(group => group.facts.length);
 }
 
 /** Zeile für die Vorschau: Dokument samt Seite des Belegs. */

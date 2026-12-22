@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  coverageLabel, factDocuments, filterFacts, groupByKind, sourceRow, factHighlight, factDisplay,
+  coverageLabel, factDocuments, filterFacts, sourceRow, factHighlight, factDisplay,
 } from '../src/utils/caseFileFacts.js';
 
 const invoice = { id: 'doc-2', title: 'Rechnung April.pdf', date: '2026-04-30', page: 1 };
@@ -11,13 +11,6 @@ const facts = [
   { key: 'b', kind: 'other', text: 'Diagnose: HWS-BWS-Syndrom', subject: 'Diagnose', sources: [report] },
   { key: 'c', kind: 'date', text: 'zahlbar bis zum 14.05.2026', subject: null, sources: [invoice, report] },
 ];
-
-test('groups by kind in fixed order and drops empty groups', () => {
-  const groups = groupByKind(facts);
-  assert.deepEqual(groups.map(group => [group.key, group.facts.map(fact => fact.key)]),
-    [['amount', ['a']], ['date', ['c']], ['other', ['b']]]);
-  assert.equal(groups[0].title, 'Beträge');
-});
 
 test('search matches quote, keyword and document title, ignoring case and accents', () => {
   assert.deepEqual(filterFacts(facts, 'diagnose').map(fact => fact.key), ['b']);

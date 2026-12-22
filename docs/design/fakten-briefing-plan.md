@@ -2,6 +2,13 @@
 
 Stand: 21.12.2026 · Vorgänger: `dossier-fakten-plan.md` (Etappen 1–3, Steckbrief, „Das Wichtigste“)
 
+> **Geändert am 22.12.2026 – Oberfläche ist jetzt ein Steckbrief.** Quellenfluss, Stufenleiste,
+> Themenabsätze und die Seitenleiste „Alle Einzelbelege“ sind entfallen; sie waren zu
+> unübersichtlich. Der Reiter zeigt Überschrift (`headline`) und alle Fakten als Bezeichnung und
+> Wert, gruppiert nach den Themen der Auswertung (`sections[].fact_keys`); der Beleg klappt unter
+> dem Wert auf, ein laufender Durchgang erscheint als eine Zeile. Backend und Kernwerte im
+> Überblick sind unverändert. Die Abschnitte zur Oberfläche unten beschreiben den alten Stand.
+
 ## 1. Ziel
 
 Der Reiter „Fakten“ wird zu einem **Briefing**: sauber formulierte KI-Texte stehen im
