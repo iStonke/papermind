@@ -202,6 +202,35 @@ Der ergänzende Browsertest verwendet einen synthetischen Scan und zwei Fenster.
 Keine freien Parameter, Schemaänderungen, echten `.env`-Änderungen, Host-Updates
 oder Pi-Neustarts.
 
+Für die animierte Vorschlags-UI im Import sind die festen Aktionen
+`archive_title_ui_release_inspect`, `archive_title_ui_release_prepare`,
+`archive_title_ui_release_apply`, `archive_title_ui_release_status` und
+`archive_title_ui_release_verify` ausdrücklich freigegeben. Sie sind an
+Ausgangsstand `c6c499de15d12cc5f16c69c30b19a42c70657ebc`, Ziel
+`c28c0d4d1d8206e16fb67b7c4c5aeff9a61da899` und Bundle-SHA-256
+`4eded71b00b39ddc81fef51e22340268dd84bbd15d82918520b21e37a85e0f10` gebunden.
+Nach dem Staging und einer frischen verifizierten verschlüsselten Sicherung
+wechselt unter Schreib- und Backup-Sperre ausschließlich das Frontend, mit
+abgesichertem Rückfall. Die Prüfung kontrolliert die ausgelieferte Import-UI
+und ihr Stylesheet. Ein synthetischer Browsertest prüft die Scanner-Übergabe,
+das animierte Auf- und Zuklappen sowie die Namensübernahme bis zum Import.
+Keine freien Parameter, Schemaänderungen, echten `.env`-Änderungen, Host-Updates
+oder Pi-Neustarts.
+
+Für die Schnellaktionen in der Seitenleiste sind die festen Aktionen
+`quick_actions_release_inspect`, `quick_actions_release_prepare`,
+`quick_actions_release_apply`, `quick_actions_release_status` und
+`quick_actions_release_verify` am 22. Dezember 2026 ausdrücklich freigegeben.
+Sie sind an Ausgangsstand `c28c0d4d1d8206e16fb67b7c4c5aeff9a61da899`, Ziel
+`3801dc9bb87e359cf19de782896299c93fd5fa4a` und Bundle-SHA-256
+`5da3c8abfe9cd8e3bdcebe240e55bc265e31bcf38d2da3a6534cb76167118de3` gebunden.
+Nach dem Staging und einer frischen verifizierten verschlüsselten Sicherung
+wechseln unter Schreib- und Backup-Sperre ausschließlich Backend und Frontend,
+mit abgesichertem Rückfall. Die Prüfung kontrolliert die ausgelieferte Leiste,
+das Einstellungsschema und den Schutz vor anonymem Zugriff. Keine freien
+Parameter, Schemaänderungen, echten `.env`-Änderungen, Host-Updates oder
+Pi-Neustarts.
+
 Die Host-Sicherheitsupdates vom 12. Oktober verwenden nach manueller Einrichtung
 den root-eigenen Helfer `/usr/local/libexec/papermind-security-20261012`.
 Sudoers pinnt dessen SHA-256; nur `update`, `plan`, `download`, `verify`,

@@ -87,6 +87,16 @@ VALID_ACTIONS = {
     "import_draft_release_apply",
     "import_draft_release_status",
     "import_draft_release_verify",
+    "archive_title_ui_release_inspect",
+    "archive_title_ui_release_prepare",
+    "archive_title_ui_release_apply",
+    "archive_title_ui_release_status",
+    "archive_title_ui_release_verify",
+    "quick_actions_release_inspect",
+    "quick_actions_release_prepare",
+    "quick_actions_release_apply",
+    "quick_actions_release_status",
+    "quick_actions_release_verify",
 }
 
 
