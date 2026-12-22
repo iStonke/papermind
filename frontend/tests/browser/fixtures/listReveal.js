@@ -1,7 +1,7 @@
 import { createApp, h, reactive, withDirectives, nextTick } from 'vue';
 import { vListReveal } from '../../../src/directives/listReveal.js';
 export function mount() {
-  const state = reactive({ key: 'initial', ready: false, hidden: false, disabled: false, items: [], height: 240, maxItems: undefined });
+  const state = reactive({ key: 'initial', ready: false, hidden: false, disabled: false, items: [], height: 240, fullSteps: undefined });
   window.listReveal = state;
   window.listRevealNextTick = nextTick;
   createApp({ render: () => h('div', { class: state.disabled ? 'pm-no-animations' : '' }, [
@@ -14,7 +14,7 @@ export function mount() {
         'data-row': item.id,
         style: 'height:52px;box-sizing:border-box;padding:12px;border:1px solid #ddd',
       }, item.title))),
-      [[vListReveal, { key: state.key, ready: state.ready, selector: '[data-row]', maxItems: state.maxItems }]],
+      [[vListReveal, { key: state.key, ready: state.ready, selector: '[data-row]', fullSteps: state.fullSteps }]],
     ),
   ]) }).mount('#app');
 }

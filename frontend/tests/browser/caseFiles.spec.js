@@ -352,8 +352,8 @@ test('the chronology removes archive suggestions after the first document is lin
   await expect(reader.getByRole('region', { name: 'Passende Dokumente', exact: true })).toContainText('Nebenkosten');
 });
 
-async function openFavorites(page) {
-  const items = Array.from({ length: 9 }, (_, index) => ({
+async function openFavorites(page, count = 9) {
+  const items = Array.from({ length: count }, (_, index) => ({
     id: `case-${index}`, title: `Dossier ${index}`, category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
     is_favorite: [1, 5, 7].includes(index), document_count: index, participant_count: 1, previews: [],
     updated_at: `2026-01-${20 - index}`,
@@ -363,7 +363,7 @@ async function openFavorites(page) {
     json: new URL(route.request().url()).pathname === '/api/case-files' ? { categories, items } : { items: [] },
   }));
   await openWorkspace(page);
-  await expect(page.locator('.record')).toHaveCount(9);
+  await expect(page.locator('.record')).toHaveCount(count);
   await expect.poll(() => page.evaluate(() => document.querySelector('.directory').getAnimations({ subtree: true }).length)).toBe(0);
   return page.getByRole('button', { name: '3', exact: true });
 }
@@ -407,4 +407,35 @@ test('the favorites switch stays still with reduced motion', async ({ page }) =>
   });
   expect(animated).toBe(0);
   await expect(page.locator('.record')).toHaveCount(3);
+});
+
+test('every visible card takes part when the view changes, also after scrolling', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await openFavorites(page, 30);
+  const change = async (label, scroll) => {
+    await page.getByRole('button', { name: /Ändern$/ }).click();
+    const option = page.locator('.v-overlay--active .v-list-item').filter({ hasText: label });
+    await expect(option).toBeVisible();
+    return option.evaluate(async (item, scroll) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const root = document.querySelector('.directory');
+      root.scrollTop = scroll;
+      await frame(); await frame();
+      item.click();
+      for (let i = 0; i < 6; i++) await frame();
+      const view = root.getBoundingClientRect();
+      const visible = [...document.querySelectorAll('.record')].filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.bottom > view.top && rect.top < view.bottom;
+      });
+      return { visible: visible.length, still: visible.filter(el => !el.getAnimations().length).length };
+    }, scroll);
+  };
+  for (const [label, scroll] of [['Kompakt', 0], ['Liste', 0], ['Karten', 0], ['Kompakt', 9999]]) {
+    const result = await change(label, scroll);
+    expect(result.visible, label).toBeGreaterThan(10);
+    expect(result.still, label).toBe(0);
+    await expect.poll(() => page.evaluate(() => document.querySelector('.directory').getAnimations({ subtree: true }).length)).toBe(0);
+  }
 });

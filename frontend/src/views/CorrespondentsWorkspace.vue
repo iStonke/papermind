@@ -10,7 +10,7 @@
     <!-- ── Übersicht ─────────────────────────────────────────────── -->
     <div
       ref="directoryRef"
-      v-list-reveal="{ selector: '.corr-section__head, .corr-row', ready: !isDirectoryLoading, maxItems: Infinity, speed: 1.25 }"
+      v-list-reveal="{ selector: '.corr-section__head, .corr-row', ready: !isDirectoryLoading, fullSteps: Infinity, speed: 1.25 }"
       class="corr-list"
     >
       <PmListHeader

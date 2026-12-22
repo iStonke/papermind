@@ -3,6 +3,9 @@ const states = new WeakMap();
 const EXCLUDED = '.is-new, .is-removing, .is-editing, .is-dragging, .pm-import-arrival, .document-row--just-arrived, .document-row--arrival-marker-pending, .document-row--removing';
 export const LIST_REVEAL_STEP = 55;
 export const LIST_REVEAL_DURATION = 500;
+/** Up to this many items use the full step; longer views share the same total
+ *  delay, so every visible item takes part without dragging the entrance out. */
+export const LIST_REVEAL_FULL_STEPS = 10;
 
 function disabled(el) {
   return Boolean(el.closest('.pm-no-animations')) || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -57,21 +60,22 @@ function reveal(el, state) {
   if (getComputedStyle(el).visibility === 'hidden') return;
   const bounds = visibleBounds(el);
   if (bounds.bottom <= bounds.top || bounds.right <= bounds.left) return;
-  const maxItems = state.options.maxItems ?? 10;
   const visible = [];
   for (const item of el.querySelectorAll(state.options.selector || ':scope > li')) {
     if (item.matches(EXCLUDED) || item.closest('[contenteditable="true"]')) continue;
     const rect = item.getBoundingClientRect();
     if (rect.width && rect.height && rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right) visible.push(item);
-    if (visible.length >= maxItems) break;
   }
   if (!visible.length) return;
   state.armed = false;
+  state.scrollTop = el.scrollTop;
   state.resize.disconnect();
   state.intersection.disconnect();
   const speed = state.options.speed ?? 1;
+  const fullSteps = state.options.fullSteps ?? LIST_REVEAL_FULL_STEPS;
+  const step = LIST_REVEAL_STEP * Math.min(1, fullSteps / visible.length) / speed;
   visible.forEach((item, index) => {
-    const delay = index * LIST_REVEAL_STEP / speed;
+    const delay = index * step;
     const fade = item.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LIST_REVEAL_DURATION / speed, delay, easing: 'ease-in-out', fill: 'backwards' });
     const move = item.animate([{ transform: 'translateY(7px)' }, { transform: 'translateY(0)' }], { duration: 360 / speed, delay, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' });
     state.animations.push(fade, move);
@@ -93,6 +97,7 @@ function queue(el, state) {
 function arm(el, state) {
   stop(state);
   state.armed = true;
+  state.scrollTop = el.scrollTop;
   state.mutations.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   state.resize.observe(el);
   state.intersection.observe(el);
@@ -114,7 +119,12 @@ export const vListReveal = {
     });
     state.resize = new ResizeObserver(() => queue(el, state));
     state.intersection = new IntersectionObserver(() => queue(el, state));
-    state.scroll = () => stop(state);
+    state.scroll = event => {
+      // A shorter view clamps the scroll position. That late event is not a user
+      // scrolling: the position still equals the one the entrance started with.
+      if (event.target === el && el.scrollTop === state.scrollTop) return;
+      stop(state);
+    };
     state.media = window.matchMedia('(prefers-reduced-motion: reduce)');
     state.motionChange = () => { if (state.media.matches) stop(state); };
     state.media.addEventListener('change', state.motionChange);

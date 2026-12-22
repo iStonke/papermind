@@ -61,7 +61,7 @@ test('waits for data, staggers visible items and does not replay on edits or scr
   await page.locator('#list').evaluate(el => { el.scrollTop = 250; });
   expect(await page.evaluate(running)).toBe(0);
 });
-test('an uncapped list staggers visible rows beyond the default ten', async ({ page }) => {
+test('long views animate every visible row and share the total delay', async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 1000 });
   await mount(page);
   await page.evaluate(items => Object.assign(window.listReveal, { items, ready: true, height: 752 }), rows);
@@ -69,9 +69,10 @@ test('an uncapped list staggers visible rows beyond the default ten', async ({ p
     el.getAnimations().map(animation => animation.effect.getTiming())
       .find(timing => timing.duration === 500)?.delay
   );
-  await expect.poll(() => delay(9)).toBe(9 * 55);
-  expect(await delay(10)).toBeUndefined();
-  await page.evaluate(() => Object.assign(window.listReveal, { maxItems: Infinity, key: 'uncapped' }));
+  // 15 sichtbare Zeilen teilen sich die Zeit von zehn vollen Schritten.
+  await expect.poll(() => delay(14)).toBeCloseTo(14 * 55 * 10 / 15, 3);
+  expect(await delay(15)).toBeUndefined();
+  await page.evaluate(() => Object.assign(window.listReveal, { fullSteps: Infinity, key: 'full-steps' }));
   await expect.poll(() => delay(14)).toBe(14 * 55);
   expect(await delay(15)).toBeUndefined();
 });

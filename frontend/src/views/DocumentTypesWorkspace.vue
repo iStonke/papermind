@@ -29,7 +29,7 @@
       </div>
       <div
         v-else
-        v-list-reveal="{ selector: '.document-types__group-title, .document-types__row', maxItems: Infinity, speed: 1.25 }"
+        v-list-reveal="{ selector: '.document-types__group-title, .document-types__row', fullSteps: Infinity, speed: 1.25 }"
         class="document-types__groups"
         :class="{ 'document-types__groups--empty': showDirectoryEmptyState }"
       >
