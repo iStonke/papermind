@@ -41,6 +41,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             {"key": "tags", "visible": True},
             {"key": "kategorien", "visible": True},
         ],
+        "sidebar_quick_actions": ["scan", "import", "note", "thought"],
         "dashboard_layout": [],
         "correspondent_prefer_short_name": True,
         "correspondent_show_parent": False,

@@ -186,6 +186,7 @@ export {
   mdiLoading,
   mdiLogout,
   mdiLogoutVariant,
+  mdiLightningBoltOutline,
   mdiMagnify,
   mdiMagnifyMinusOutline,
   mdiMagnifyPlusOutline,

@@ -14,6 +14,7 @@ import {
   normalizeDashboardLayout,
   normalizeNoteTextReplacements,
   normalizeSidebarPrimaryOrder,
+  normalizeSidebarQuickActions,
   normalizeSidebarSections,
 } from '../utils/settingsApi.js';
 
@@ -143,6 +144,7 @@ function createDefaultSettings() {
       sidebar_show_lernraum: true,
       sidebar_primary_order: 'notes_first',
       sidebar_sections: normalizeSidebarSections(null),
+      sidebar_quick_actions: normalizeSidebarQuickActions(null),
       dashboard_layout: normalizeDashboardLayout(null),
       correspondent_show_parent: false,
       correspondent_search_aliases: true,
@@ -326,6 +328,7 @@ function cloneUi(uiValue) {
   return {
     ...uiValue,
     sidebar_sections: normalizeSidebarSections(uiValue?.sidebar_sections),
+    sidebar_quick_actions: normalizeSidebarQuickActions(uiValue?.sidebar_quick_actions),
     dashboard_layout: normalizeDashboardLayout(uiValue?.dashboard_layout),
     notes_text_replacements: normalizeNoteTextReplacements(uiValue?.notes_text_replacements),
   };
@@ -361,6 +364,9 @@ function assignSettings(target, source) {
   Object.assign(target.ui, source.ui);
   if (source.ui && 'sidebar_sections' in source.ui) {
     target.ui.sidebar_sections = normalizeSidebarSections(source.ui.sidebar_sections);
+  }
+  if (source.ui && 'sidebar_quick_actions' in source.ui) {
+    target.ui.sidebar_quick_actions = normalizeSidebarQuickActions(source.ui.sidebar_quick_actions);
   }
   if (source.ui && 'dashboard_layout' in source.ui) {
     target.ui.dashboard_layout = normalizeDashboardLayout(source.ui.dashboard_layout);
@@ -474,6 +480,7 @@ export const useSettingsStore = defineStore('settings', {
         tag_drawer_remember_state: false,
         sidebar_primary_order: false,
         sidebar_sections: false,
+        sidebar_quick_actions: false,
         sidebar_max_tags: false,
         sidebar_max_categories: false,
         notes_default_view: false,
@@ -637,6 +644,7 @@ export const useSettingsStore = defineStore('settings', {
               : defaults.ui.sidebar_show_lernraum,
           sidebar_primary_order: normalizeSidebarPrimaryOrder(payload?.ui?.sidebar_primary_order),
           sidebar_sections: normalizeSidebarSections(payload?.ui?.sidebar_sections),
+          sidebar_quick_actions: normalizeSidebarQuickActions(payload?.ui?.sidebar_quick_actions),
           dashboard_layout: normalizeDashboardLayout(payload?.ui?.dashboard_layout),
           correspondent_show_parent: payload?.ui?.correspondent_show_parent ?? defaults.ui.correspondent_show_parent,
           correspondent_search_aliases: payload?.ui?.correspondent_search_aliases ?? defaults.ui.correspondent_search_aliases,

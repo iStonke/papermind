@@ -241,6 +241,7 @@
                 @click:clear="clearGlobalSearch"
               />
             </div>
+            <SidebarQuickActions :collapsed="sidebarCollapsed" :scanner-available="Boolean(importScanner?.id)" />
           </template>
 
           <template #foot>
@@ -1461,6 +1462,7 @@
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { mailNewsLabel, useMailNews } from '../composables/useMailNews.js';
 import { useDocumentTypeEditor } from '../composables/useDocumentTypeEditor.js';
+import { forgetGrowOrigins } from '../utils/growFromOrigin.js';
 import { findDocumentTypeRetentionRule, retentionTypeKey } from '../utils/retentionRules.js';
 import { assignDocumentType } from '../api/documentTypes.js';
 import { getDocumentTitle } from '../utils/documentTitles.js';
@@ -1515,6 +1517,7 @@ import PreviewSwap from '../components/PreviewSwap.vue';
 import DocumentPreviewIllustration from '../components/DocumentPreviewIllustration.vue';
 import NotificationStack from '../components/NotificationStack.vue';
 import AppSidebar from '../components/AppSidebar.vue';
+import SidebarQuickActions from '../components/SidebarQuickActions.vue';
 import SidebarAccount from '../components/SidebarAccount.vue';
 import ActivityIndicator from '../components/ActivityIndicator.vue';
 import DocumentListPanel from '../components/DocumentListPanel.vue';
@@ -8556,6 +8559,7 @@ watch(() => uiStore.viewRequestSignal, () => {
 });
 watch(() => uiStore.actionRequestSignal, () => {
   if (uiStore.pendingAction === 'import') openImport();
+  else if (uiStore.pendingAction === 'scan') startScanFromQuickAction();
 });
 watch(() => uiStore.workspaceRequestSignal, () => {
   const req = uiStore.pendingWorkspace;
@@ -8710,6 +8714,23 @@ function openImport() {
   else isUploadDialogOpen.value = true;
 }
 
+// Öffnet den Import und startet sofort eine Seite. Ein laufender Scan wird nur
+// wieder eingeblendet, damit sein Import nicht geparkt wird.
+function startScanFromQuickAction() {
+  if (!importScanner.value?.id) {
+    notify({ type: 'info', critical: true, message: 'Kein Scanner verfügbar. Richte ihn in den Einstellungen ein.' });
+    return;
+  }
+  if (isImportScannerFeedbackActive.value || scanRequestPending.value) {
+    isUploadDialogOpen.value = true;
+    return;
+  }
+  openImport();
+  const dialog = importStagingDialogRef.value;
+  if (dialog?.startScan) dialog.startScan();
+  else void onScanTrigger('page');
+}
+
 async function onImportPdfInputChange(event) {
   const selection = selectPdfFiles(event.target?.files || [], 'file');
   event.target.value = '';
@@ -8757,6 +8778,8 @@ async function onImportCommitted(payload) {
   // solange der Dialog noch offen ist – gestartet wird der Flug erst später.
   const arrivalId = String(payload.created[0]?.doc_id || '');
   const origin = importStagingDialogRef.value?.getFlightOrigin?.() || null;
+  // Das Fenster gleitet dann nicht zusätzlich in seinen Button zurück.
+  if (origin) forgetGrowOrigins();
   let finishRefresh;
   const documentsReady = new Promise(resolve => { finishRefresh = resolve; });
   const landingPromise = scheduleImportFlightAfterClose(origin, arrivalId, documentsReady);

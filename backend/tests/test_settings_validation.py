@@ -107,6 +107,15 @@ class SettingsValidationTest(unittest.TestCase):
         patch = AppSettingsPatch.model_validate(stored)
         self.assertEqual([s.key.value for s in patch.ui.sidebar_sections], ["kategorien", "tags"])
 
+    def test_sidebar_quick_actions_keep_order_and_allow_empty(self) -> None:
+        self.assertEqual(AppSettingsRead().ui.sidebar_quick_actions, ["scan", "import", "note", "thought"])
+        patch = AppSettingsPatch.model_validate({"ui": {"sidebar_quick_actions": ["note", "scan", "note"]}})
+        self.assertEqual(patch.ui.sidebar_quick_actions, ["note", "scan"])
+        empty = AppSettingsPatch.model_validate({"ui": {"sidebar_quick_actions": []}})
+        self.assertEqual(empty.ui.sidebar_quick_actions, [])
+        with self.assertRaises(ValidationError):
+            AppSettingsPatch.model_validate({"ui": {"sidebar_quick_actions": list("abcdef")}})
+
     def test_notes_preferences_accept_supported_values(self) -> None:
         payload = AppSettingsPatch.model_validate(
             {

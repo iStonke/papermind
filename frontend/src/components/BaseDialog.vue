@@ -7,7 +7,7 @@
     :scrollable="scrollable"
     :scrim="scrim"
     :content-class="[contentClass, { 'pm-side-panel': sidePanel }]"
-    :transition="sidePanel ? 'pm-slide-right' : 'pm-dialog'"
+    :transition="sidePanel ? 'pm-slide-right' : DIALOG_TRANSITION"
     @update:model-value="onModelUpdate"
   >
     <v-card :class="['pm-dialog', `pm-dialog--${variant}`, cardClass]">
@@ -88,6 +88,15 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+
+import { growFromOrigin, resetGrow, shrinkToOrigin } from '../utils/growFromOrigin.js';
+
+const DIALOG_TRANSITION = {
+  name: 'pm-dialog',
+  onEnter: (el) => growFromOrigin(el),
+  onLeave: (el) => shrinkToOrigin(el),
+  onAfterLeave: (el) => resetGrow(el),
+};
 
 let openDialogCount = 0;
 

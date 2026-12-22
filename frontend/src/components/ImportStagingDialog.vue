@@ -4252,6 +4252,7 @@ function getFlightOrigin() {
 defineExpose({
   openDialog,
   openStartScreen,
+  startScan: () => emitScan('page'),
   isSourceChoicePending: () => sourceChoicesRequested.value,
   openWithFiles,
   openWithRemoteSources,

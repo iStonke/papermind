@@ -1,6 +1,11 @@
 <template>
   <Teleport to="#pm-overlays">
-    <Transition name="pm-palette">
+    <Transition
+      name="pm-palette"
+      appear
+      @enter="(el) => growFromOrigin(el, el.firstElementChild)"
+      @leave="(el) => shrinkToOrigin(el, el.firstElementChild)"
+    >
       <div
         v-if="modelValue"
         class="pm-palette-scrim"
@@ -104,6 +109,7 @@ import { useCorrespondentStore } from '../stores/correspondents';
 import { useNotesStore } from '../stores/notes';
 import { useSettingsStore } from '../stores/settings';
 import { buildCommands } from './commandPalette/commands';
+import { growFromOrigin, shrinkToOrigin } from '../utils/growFromOrigin.js';
 import { correspondentDisplayName, correspondentSearchValues } from '../utils/correspondentHierarchy.js';
 import { escapeHtml, parsePrefix, buildGroups, reconcileSelection } from './commandPalette/matching';
 
@@ -497,7 +503,7 @@ watch(
   async (open) => {
     if (open) {
       previouslyFocused = typeof document !== 'undefined' ? document.activeElement : null;
-      query.value = '';
+      query.value = uiStore.paletteInitialQuery;
       captureState.value = 'idle';
       captureRetry = null;
       selectedIndex.value = 0;
