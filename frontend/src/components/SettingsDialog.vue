@@ -438,6 +438,14 @@
               </div>
             </fieldset>
 
+            <div class="pm-setting-row pm-setting-row--column settings-sidebar-quick">
+              <div class="pm-setting-content">
+                <div class="pm-setting-label">Schnellaktionen</div>
+                <div class="pm-setting-description">Symbole unter der Suche. Ohne Auswahl wird die Leiste ausgeblendet.</div>
+              </div>
+              <SidebarQuickActionsEditor />
+            </div>
+
             <div class="settings-sidebar-group settings-sidebar-main">
               <div class="settings-sidebar-group-head">
                 <div class="pm-setting-label">Übersicht &amp; Arbeitsbereiche</div>
@@ -2414,6 +2422,7 @@ import { useDisplay, useTheme } from 'vuetify';
 import BaseDialog from './BaseDialog.vue';
 import DestructiveDialog from './DestructiveDialog.vue';
 import SettingsInfoCard from './SettingsInfoCard.vue';
+import SidebarQuickActionsEditor from './SidebarQuickActionsEditor.vue';
 // Nur in den Admin-Tabs „Dienste"/„System" sichtbar → als eigene Chunks lazy
 // geladen, damit sie den Haupt-Chunk des Dialogs nicht aufblähen.
 const RelatedDocumentSettings = defineAsyncComponent(() => import('./RelatedDocumentSettings.vue'));

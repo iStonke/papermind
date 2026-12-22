@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -273,6 +273,12 @@ class SidebarSectionConfig(BaseModel):
     visible: bool = True
 
 
+# Schnellaktionen unter der Suche: geordnete Keys aus der Frontend-Registry.
+# Bewusst freie Strings (wie Dashboard-Widgets), das Frontend verwirft Unbekanntes.
+SidebarQuickAction = Annotated[str, Field(min_length=1, max_length=40)]
+SIDEBAR_QUICK_ACTION_DEFAULTS: tuple[str, ...] = ("scan", "import", "note", "thought")
+
+
 class NoteTextReplacement(BaseModel):
     """Persoenliches Kuerzel fuer die Textersetzung im Notizeditor."""
 
@@ -389,6 +395,10 @@ class UISettingsRead(BaseModel):
     sidebar_show_lernraum: bool = True
     sidebar_primary_order: Literal["notes_first", "documents_first"] = "notes_first"
     sidebar_sections: list[SidebarSectionConfig] = Field(default_factory=_default_sidebar_sections)
+    # Leere Liste = Leiste ausgeblendet.
+    sidebar_quick_actions: list[SidebarQuickAction] = Field(
+        default_factory=lambda: list(SIDEBAR_QUICK_ACTION_DEFAULTS), max_length=5
+    )
     # Übersicht-Board-Layout (leer = Frontend-Standard).
     dashboard_layout: list[DashboardWidgetLayout] = Field(default_factory=list)
     # Korrespondenten-Paare, die als „Kein Doppel“ markiert wurden.
@@ -672,6 +682,7 @@ class UISettingsPatch(BaseModel):
     sidebar_show_lernraum: bool | None = None
     sidebar_primary_order: Literal["notes_first", "documents_first"] | None = None
     sidebar_sections: list[SidebarSectionConfig] | None = None
+    sidebar_quick_actions: list[SidebarQuickAction] | None = Field(default=None, max_length=5)
     dashboard_layout: list[DashboardWidgetLayout] | None = None
     correspondent_prefer_short_name: bool | None = None
     correspondent_show_parent: bool | None = None
@@ -712,6 +723,11 @@ class UISettingsPatch(BaseModel):
         if value is None:
             return None
         return _normalize_sidebar_sections(value)
+
+    @field_validator("sidebar_quick_actions")
+    @classmethod
+    def dedupe_sidebar_quick_actions(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else list(dict.fromkeys(value))
 
     @field_validator("dashboard_layout")
     @classmethod

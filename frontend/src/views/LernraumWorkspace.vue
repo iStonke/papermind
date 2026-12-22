@@ -882,7 +882,7 @@
 
 
     <!-- ===== Anlege-/Bearbeiten-Dialog (klein, im Panel) ===== -->
-    <div v-if="dialog && !['queue', 'card-edit'].includes(dialog.kind)" class="lr-modal-scrim" @click.self="closeDialog" @keydown.esc="closeDialog">
+    <div v-if="dialog && !['queue', 'card-edit'].includes(dialog.kind)" class="lr-modal-scrim pm-scrim" @click.self="closeDialog" @keydown.esc="closeDialog">
       <div class="lr-modal" role="dialog" aria-modal="true">
         <div class="lr-modal-title">{{ dialogTitle }}</div>
 
@@ -3020,7 +3020,7 @@ onBeforeUnmount(() => {
 .lernraum-panel .lr-empty-inline .lr-empty-inline-hint { margin-top: 5px; font-size: 12.5px; color: var(--pm-text-muted); }
 
 /* Dialog */
-.lernraum-panel .lr-modal-scrim { position: absolute; inset: 0; z-index: 20; background: color-mix(in oklab, #000 42%, transparent); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.lernraum-panel .lr-modal-scrim { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .lernraum-panel .lr-modal { width: 100%; max-width: 480px; max-height: 100%; overflow: auto; background: var(--pm-bg); border: 1px solid var(--pm-border); border-radius: 16px; box-shadow: 0 16px 48px rgba(0,0,0,.28); padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 12px; }
 .lernraum-panel .lr-modal-title { font: 660 18px/1.25 var(--pm-font-sans); letter-spacing: -.015em; margin-bottom: 2px; }
 .lernraum-panel .lr-field-label { font: 620 11.5px/1.4 var(--pm-font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--pm-text-muted); margin-top: 4px; }

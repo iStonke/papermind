@@ -68,23 +68,18 @@ html {
   -webkit-backdrop-filter: none !important;
 }
 
-.v-overlay.v-dialog > .v-overlay__scrim {
-  transition:
-    background-color   var(--pm-duration-normal, 210ms) var(--pm-easing, cubic-bezier(0.4, 0, 0.2, 1)),
-    backdrop-filter    var(--pm-duration-normal, 210ms) var(--pm-easing, cubic-bezier(0.4, 0, 0.2, 1)),
-    -webkit-backdrop-filter var(--pm-duration-normal, 210ms) var(--pm-easing, cubic-bezier(0.4, 0, 0.2, 1));
+/* Abdunklung hinter Dialogen – eine Definition für alle: Vuetify-Dialoge bringen
+   32 % Schwarz selbst mit, eigene Fenster nutzen .pm-scrim. Dunkel tritt die App
+   zusätzlich zurück; .pm-scrim liegt innerhalb der App und bildet das in seiner
+   Fläche nach (1 − 0.64 · 0.68 = 0.565). */
+.pm-scrim {
+  background: rgba(0, 0, 0, 0.32);
 }
 
-.v-theme--dark .v-overlay.v-dialog > .v-overlay__scrim {
-  background: rgba(0, 0, 0, 0.86) !important;
-  backdrop-filter: blur(12px) brightness(0.76) saturate(0.72) !important;
-  -webkit-backdrop-filter: blur(12px) brightness(0.76) saturate(0.72) !important;
-}
-
-.v-theme--light .v-overlay.v-dialog > .v-overlay__scrim {
-  background: rgba(0, 0, 0, 0.42) !important;
-  backdrop-filter: blur(1px) !important;
-  -webkit-backdrop-filter: blur(1px) !important;
+.v-theme--dark .pm-scrim {
+  background: rgba(0, 0, 0, 0.565);
+  -webkit-backdrop-filter: saturate(0.66);
+  backdrop-filter: saturate(0.66);
 }
 
 .v-theme--dark .pm-drawer-divider {
@@ -95,7 +90,8 @@ html {
   outline: 2px solid rgba(var(--v-theme-primary), 0.25);
 }
 
-body.pm-modal-open .papermind-app.v-theme--dark {
+body.pm-modal-open .papermind-app.v-theme--dark,
+body:has(> .v-overlay-container > .v-dialog.v-overlay--active) .papermind-app.v-theme--dark {
   filter: brightness(0.64) saturate(0.66) !important;
   transition: filter var(--pm-duration-normal, 210ms) var(--pm-easing, cubic-bezier(0.4, 0, 0.2, 1));
 }
@@ -202,12 +198,6 @@ body.pm-modal-open .papermind-app.v-theme--dark {
 @media (prefers-reduced-motion: reduce) {
   .pm-header-icon-btn.v-btn {
     transition-duration: 0ms;
-  }
-}
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .v-theme--dark .v-overlay.v-dialog > .v-overlay__scrim {
-    background: rgba(0, 0, 0, 0.92) !important;
   }
 }
 

@@ -1555,7 +1555,7 @@ test('available inbox removal expires on the captured snapshot and leaves newly 
 
 test('scan failures replace pending feedback inside the import without a duplicate toast',async({page})=>{
   const state=await mockAvailableImportPages(page,0);
-  await page.getByRole('button',{name:'Importieren',exact:true}).click();
+  await page.locator('.list-header-btn').and(page.getByRole('button',{name:'Importieren',exact:true})).click();
   state.scanning=true;await refreshAvailableImportPages(page);
   await expect(page.locator('.isd-dropzone [role="status"]')).toContainText('Seite wird gescannt');
   state.scanning=false;
@@ -1694,7 +1694,7 @@ test('a fresh scan keeps preexisting background PDFs behind the available pages 
 
 test('background page availability updates while the empty import is open and stale pages disappear',async({page})=>{
   const state=await mockAvailableImportPages(page,0);
-  await page.getByRole('button',{name:'Importieren',exact:true}).click();
+  await page.locator('.list-header-btn').and(page.getByRole('button',{name:'Importieren',exact:true})).click();
   await expect(page.locator('.isd-dropzone')).toBeVisible();
   await expect(page.locator('.isd-dropzone__available-pages')).toHaveCount(0);
   state.count=1;await refreshAvailableImportPages(page);
@@ -1710,7 +1710,7 @@ test('background page availability updates while the empty import is open and st
 
 test('pages from an active scan still arrive directly in the open import',async({page})=>{
   const state=await mockAvailableImportPages(page,0);
-  await page.getByRole('button',{name:'Importieren',exact:true}).click();
+  await page.locator('.list-header-btn').and(page.getByRole('button',{name:'Importieren',exact:true})).click();
   await expect(page.locator('.isd-dropzone')).toBeVisible();
   state.scanning=true;await refreshAvailableImportPages(page);
   state.sourceType='scanner';state.count=2;state.scanning=false;await refreshAvailableImportPages(page);

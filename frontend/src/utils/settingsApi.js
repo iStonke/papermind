@@ -134,6 +134,23 @@ export function buildSidebarSectionsPatch(sections) {
   return { ui: { sidebar_sections: normalizeSidebarSections(sections) } };
 }
 
+// Schnellaktionen unter der Suche: geordnete Auswahl, höchstens fünf Einträge.
+export const SIDEBAR_QUICK_ACTION_KEYS = Object.freeze(['scan', 'import', 'note', 'thought', 'search', 'chat']);
+export const SIDEBAR_QUICK_ACTION_DEFAULTS = Object.freeze(['scan', 'import', 'note', 'thought']);
+export const SIDEBAR_QUICK_ACTION_LIMIT = 5;
+
+/** Fehlender Wert = Standard; eine leere Liste blendet die Leiste bewusst aus. */
+export function normalizeSidebarQuickActions(keys) {
+  if (!Array.isArray(keys)) return [...SIDEBAR_QUICK_ACTION_DEFAULTS];
+  return [...new Set(keys)]
+    .filter((key) => SIDEBAR_QUICK_ACTION_KEYS.includes(key))
+    .slice(0, SIDEBAR_QUICK_ACTION_LIMIT);
+}
+
+export function buildSidebarQuickActionsPatch(keys) {
+  return { ui: { sidebar_quick_actions: normalizeSidebarQuickActions(keys) } };
+}
+
 /**
  * Normalisiert das Übersicht-Board-Layout: verwirft ungültige Einträge,
  * dedupliziert nach Widget-Id (erstes Vorkommen gewinnt) und klemmt die

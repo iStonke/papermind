@@ -18,6 +18,8 @@ export const useUiStore = defineStore('ui', {
     // Tastenkürzel auf-/zuschaltbar. Zustand hier, damit jede Route ihn steuern
     // kann – analog zu settingsOpen/accountOpen.
     paletteOpen: false,
+    // Vorbelegung der Eingabe beim nächsten Öffnen (z. B. '+ ' für Gedanken).
+    paletteInitialQuery: '',
     // Globaler Tastenkürzel-Dialog: von überall auf-/zuschaltbar (Sidebar-Hilfe,
     // „?"-Taste, ⌘/ im Notiz-Editor), damit sämtliche Kürzel – inkl. der Notiz-
     // Kürzel – an einer Stelle gebündelt sind.
@@ -58,13 +60,15 @@ export const useUiStore = defineStore('ui', {
     closeAccount() {
       this.accountOpen = false;
     },
-    openPalette() {
+    openPalette(initialQuery = '') {
+      this.paletteInitialQuery = initialQuery;
       this.paletteOpen = true;
     },
     closePalette() {
       this.paletteOpen = false;
     },
     togglePalette() {
+      this.paletteInitialQuery = '';
       this.paletteOpen = !this.paletteOpen;
     },
     openShortcuts() {

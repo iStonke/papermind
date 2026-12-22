@@ -37,6 +37,14 @@ export function buildCommands({ uiStore }) {
       fill: '+ ',
     },
     {
+      id: 'action-scan',
+      group: 'action',
+      label: 'Dokument scannen',
+      icon: 'mdi-scanner',
+      keywords: ['scan', 'scannen', 'scanner', 'einscannen', 'papier'],
+      run: () => uiStore.requestAction('scan'),
+    },
+    {
       id: 'action-import',
       group: 'action',
       label: 'Dokument importieren',

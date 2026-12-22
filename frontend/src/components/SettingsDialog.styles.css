@@ -916,6 +916,7 @@
 .settings-sidebar-settings--documents-first .settings-sidebar-library { order: 2; }
 .settings-sidebar-settings--documents-first .settings-sidebar-notes { order: 3; }
 
+.settings-sidebar-quick,
 .settings-sidebar-notes,
 .settings-sidebar-library,
 .settings-sidebar-other {

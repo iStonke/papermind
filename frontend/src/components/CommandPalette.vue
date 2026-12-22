@@ -1,9 +1,14 @@
 <template>
   <Teleport to="#pm-overlays">
-    <Transition name="pm-palette">
+    <Transition
+      name="pm-palette"
+      appear
+      @enter="(el) => growFromOrigin(el, el.firstElementChild)"
+      @leave="(el) => shrinkToOrigin(el, el.firstElementChild)"
+    >
       <div
         v-if="modelValue"
-        class="pm-palette-scrim"
+        class="pm-palette-scrim pm-scrim"
         role="presentation"
         @mousedown.self="close"
       >
@@ -104,6 +109,7 @@ import { useCorrespondentStore } from '../stores/correspondents';
 import { useNotesStore } from '../stores/notes';
 import { useSettingsStore } from '../stores/settings';
 import { buildCommands } from './commandPalette/commands';
+import { growFromOrigin, shrinkToOrigin } from '../utils/growFromOrigin.js';
 import { correspondentDisplayName, correspondentSearchValues } from '../utils/correspondentHierarchy.js';
 import { escapeHtml, parsePrefix, buildGroups, reconcileSelection } from './commandPalette/matching';
 
@@ -497,7 +503,7 @@ watch(
   async (open) => {
     if (open) {
       previouslyFocused = typeof document !== 'undefined' ? document.activeElement : null;
-      query.value = '';
+      query.value = uiStore.paletteInitialQuery;
       captureState.value = 'idle';
       captureRetry = null;
       selectedIndex.value = 0;
@@ -537,10 +543,6 @@ watch(
   align-items: flex-start;
   justify-content: center;
   padding: 12vh 16px 16px;
-  /* Die Palette ist ein fokussiertes Modal, keine Drawer-Ansicht: Der
-     Drawer-Scrim ist absichtlich transparent und würde den Hintergrund hier
-     nahezu unverändert lassen. */
-  background: rgba(15, 23, 42, 0.64);
 }
 
 .pm-palette {
