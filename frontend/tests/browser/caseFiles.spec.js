@@ -135,6 +135,136 @@ test('the overview opens with the dossier summary and keeps it across tabs', asy
   }
 });
 
+for (const hasEvents of [true, false]) {
+  test(`an ${hasEvents ? 'existing' : 'empty'} dossier creates a note inline in its overview`, async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const file = {
+      id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+      default_view: 'overview', document_count: 0, links: [{ id: 'legacy-link', related_id: 'legacy-dossier' }],
+      events: hasEvents ? [{ id: 'event-1', title: 'Einzug', occurred_on: '2026-09-10' }] : [],
+    };
+    const base = `/api/case-files/${file.id}`;
+    const creations = [];
+    const assignments = [];
+    await page.route(url => url.pathname.startsWith('/api/'), route => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+      if (pathname === base) return route.fulfill({ json: file });
+      if (pathname === base + '/facts') return route.fulfill({ json: { facts: [] } });
+      if (pathname === base + '/summary') return route.fulfill({ json: { summary: null } });
+      if (pathname === '/api/notes' && request.method() === 'POST') {
+        creations.push(request.postDataJSON());
+        return route.fulfill({ json: { id: 'note-1', ...creations.at(-1) }, status: 201 });
+      }
+      if (pathname === base + '/links' && request.method() === 'POST') {
+        assignments.push(request.postDataJSON());
+        if (hasEvents && assignments.length === 1) return route.fulfill({ json: { detail: 'Vorübergehender Fehler' }, status: 503 });
+        file.links.push({ id: 'link-1', note_id: 'note-1', title: 'Schlüssel', note_text: 'Übergabe am Montag' });
+        return route.fulfill({ json: {}, status: 201 });
+      }
+      return route.fulfill({ json: { items: [] } });
+    });
+
+    await openWorkspace(page);
+    await page.getByRole('button', { name: /Wohnung öffnen/ }).click();
+    const trigger = page.getByRole('button', { name: /^Neue Notiz/ });
+    const composer = page.getByRole('form', { name: 'Neue Notiz' });
+    await expect(page.getByRole('button', { name: 'Dossier verknüpfen' })).toHaveCount(0);
+    await trigger.click();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(composer.getByRole('textbox', { name: 'Titel' })).toBeFocused();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await composer.getByRole('button', { name: 'Abbrechen' }).click();
+    await expect(composer).toBeHidden();
+    await expect(trigger).toBeFocused();
+    expect(creations).toHaveLength(0);
+
+    await trigger.click();
+    await composer.getByRole('textbox', { name: 'Titel' }).fill('Schlüssel');
+    await composer.getByRole('textbox', { name: 'Notiz', exact: true }).fill('Übergabe am Montag');
+    await composer.getByRole('button', { name: 'Speichern' }).click();
+    if (hasEvents) {
+      await expect(composer.getByRole('alert')).toHaveText('Die Notiz wurde gespeichert. Die Zuordnung ist fehlgeschlagen.');
+      await composer.getByRole('button', { name: 'Zuordnen', exact: true }).click();
+    }
+    await expect(composer).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Überblick', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Schlüssel', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /^Notizen/ }).click();
+    await expect(page.locator('.case-notes-list')).toContainText('Übergabe am Montag');
+    expect(creations).toEqual([{
+      title: 'Schlüssel',
+      body_json: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Übergabe am Montag' }] }] },
+    }]);
+    expect(assignments).toEqual(Array(hasEvents ? 2 : 1).fill({ kind: 'note', target_id: 'note-1' }));
+  });
+}
+
+for (const hasEvents of [true, false]) {
+  test(`an ${hasEvents ? 'existing' : 'empty'} dossier creates a timeline event inline in its overview`, async ({ page }) => {
+    await page.setViewportSize({ width: hasEvents ? 1400 : 490, height: 900 });
+    const file = {
+      id: 'case-1', title: 'Wohnung', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+      default_view: 'overview', document_count: 0, links: [],
+      events: hasEvents ? [{ id: 'event-1', title: 'Einzug', occurred_on: '2026-09-10' }] : [],
+    };
+    const base = `/api/case-files/${file.id}`;
+    const submissions = [];
+    await page.route(url => url.pathname.startsWith('/api/'), route => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+      if (pathname === base) return route.fulfill({ json: file });
+      if (pathname === base + '/facts') return route.fulfill({ json: { facts: [] } });
+      if (pathname === base + '/summary') return route.fulfill({ json: { summary: null } });
+      if (pathname === base + '/events' && request.method() === 'POST') {
+        submissions.push(request.postDataJSON());
+        if (hasEvents && submissions.length === 1) return route.fulfill({ json: { detail: 'Vorübergehender Fehler' }, status: 503 });
+        const event = { id: 'event-2', ...submissions.at(-1) };
+        file.events.push(event);
+        return route.fulfill({ json: event, status: 201 });
+      }
+      return route.fulfill({ json: { items: [] } });
+    });
+
+    await openWorkspace(page);
+    await page.getByRole('button', { name: /Wohnung öffnen/ }).click();
+    const trigger = page.getByRole('button', { name: /^Ereignis anlegen/ });
+    await trigger.click();
+    const composer = page.getByRole('form', { name: 'Neues Ereignis' });
+    const title = composer.getByRole('textbox', { name: 'Titel' });
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(title).toBeFocused();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    if (hasEvents) {
+      const precedingButton = await composer.evaluate(form => form.closest('.case-entry').previousElementSibling.id);
+      expect(precedingButton).toBe(await trigger.getAttribute('id'));
+    }
+
+    const save = composer.getByRole('button', { name: 'Speichern' });
+    await expect(save).toBeDisabled();
+    await title.fill('Schlüsselübergabe');
+    await composer.getByLabel('Datum', { exact: true }).fill('2026-09-18');
+    const body = hasEvents ? 'Schlüssel bei der Verwaltung abgeholt' : '';
+    if (body) await composer.getByRole('textbox', { name: 'Beschreibung' }).fill(body);
+    await save.click();
+    if (hasEvents) {
+      await expect(composer.getByRole('alert')).toBeVisible();
+      await expect(title).toHaveValue('Schlüsselübergabe');
+      await save.click();
+    }
+    await expect(composer).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Überblick', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText('Schlüsselübergabe', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /^Chronologie/ }).click();
+    const entry = page.locator('article').filter({ hasText: 'Schlüsselübergabe' });
+    await expect(entry).toContainText('18.09.2026');
+    if (body) await expect(entry).toContainText(body);
+    expect(submissions).toEqual(Array(hasEvents ? 2 : 1).fill({ title: 'Schlüsselübergabe', body, occurred_on: '2026-09-18' }));
+  });
+}
+
 test('only the docked dossier PDF preview hides the page-count badge', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

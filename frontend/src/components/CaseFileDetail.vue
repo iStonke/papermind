@@ -98,14 +98,20 @@
           <p v-if="startPage.text" class="welcome-text">{{ startPage.text }}</p>
           <CaseFileFactsProgress v-if="startPage.progress" :progress="startPage.progress" class="welcome-progress" />
           <div v-if="startPage.actions.length" class="starters" :style="{ '--columns': startPage.actions.length }">
-            <button v-for="item in startPage.actions" :key="item.title" @click="item.run()">
+            <button v-for="item in startPage.actions" :key="item.title"
+              :id="item === overviewNoteAction ? overviewNoteTriggerId : item === overviewEventAction ? overviewEventTriggerId : undefined"
+              :aria-expanded="item === overviewNoteAction ? overviewNoteOpen : item === overviewEventAction ? overviewEventForm.open : undefined"
+              @click="item.run()">
               <span class="art"><v-icon :icon="item.icon" size="32" /></span>
               <strong>{{ item.title }}</strong>
               <small>{{ item.hint }}</small>
               <v-progress-circular v-if="item.busy" indeterminate size="18" width="2" class="starter-busy" />
             </button>
           </div>
-          <button v-if="active === 'overview'" class="connect" @click="pick('related')"><v-icon size="17">mdi-link-variant-plus</v-icon> Dossier verknüpfen</button>
+          <div v-if="active === 'overview'" class="welcome-entry">
+            <CaseFileEntryForm v-model="overviewEventDraft" v-bind="overviewEventForm" event @save="saveOverviewEvent" @cancel="closeOverviewEvent" />
+            <CaseFileEntryForm v-model="overviewNoteDraft" v-bind="overviewNoteForm" @save="saveOverviewNote" @cancel="closeOverviewNote" />
+          </div>
         </section>
         <div v-else-if="active === 'overview'" v-show="!overviewLoading" class="overview">
           <div class="main">
@@ -148,18 +154,16 @@
               <span class="avatar" aria-hidden="true">{{ initials(person.title) }}</span>
               <b>{{ person.title }}</b><small>{{ person.role || (person.documents.length ? person.documents.length + ' PDF' : '') }}</small>
             </button>
-            <div v-if="related.length" class="bar"><h2>Weitere Dossiers</h2>
-              <v-btn icon="mdi-link-variant-plus" aria-label="Dossier verknüpfen" variant="text" size="small" @click="pick('related')" />
-            </div>
-            <div v-for="row in related" :key="row.id" class="row">
-              <button class="body" @click="emit('open', row.id)"><b>{{ row.title }}</b></button>
-              <v-btn v-if="row.link" icon="mdi-link-off" aria-label="Verknüpfung lösen" variant="text" size="small" @click="unlink(row.link)" />
-            </div>
             <div class="tools">
               <button v-if="!gallery.length && (history.length || notes.length)" @click="pick('document')"><v-icon>mdi-file-document-outline</v-icon>Dokument zuordnen</button>
-              <button v-if="!related.length" @click="pick('related')"><v-icon>mdi-link-variant-plus</v-icon>Dossier verknüpfen</button>
-              <button @click="editEvent()"><v-icon>mdi-calendar-outline</v-icon>Ereignis anlegen</button>
-              <button @click="newNote"><v-icon>mdi-note-plus-outline</v-icon>Neue Notiz</button>
+              <button :id="overviewEventTriggerId" type="button" :aria-expanded="overviewEventForm.open" @click="toggleOverviewEvent">
+                <v-icon>mdi-calendar-outline</v-icon>Ereignis anlegen
+              </button>
+              <CaseFileEntryForm v-model="overviewEventDraft" v-bind="overviewEventForm" event @save="saveOverviewEvent" @cancel="closeOverviewEvent" />
+              <button :id="overviewNoteTriggerId" type="button" :aria-expanded="overviewNoteOpen" @click="toggleOverviewNote">
+                <v-icon>mdi-note-plus-outline</v-icon>Neue Notiz
+              </button>
+              <CaseFileEntryForm v-model="overviewNoteDraft" v-bind="overviewNoteForm" @save="saveOverviewNote" @cancel="closeOverviewNote" />
               <button @click="emit('edit', file, { automation: true, addRule: true })"><v-icon>mdi-auto-fix</v-icon>Regel hinzufügen</button>
             </div>
           </aside>
@@ -320,13 +324,6 @@
               <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-plus"
                 @click="emit('edit', file, { automation: true, addRule: true })">Regel hinzufügen</v-btn>
             </section>
-            <section v-if="related.length" class="facts-related">
-              <h3>Verknüpfte Dossiers</h3>
-              <button v-for="row in related" :key="row.id" type="button" @click="emit('open', row.id)">
-                <v-icon size="16" aria-hidden="true">mdi-link-variant</v-icon>
-                <span>{{ row.title }}</span>
-              </button>
-            </section>
             <footer v-if="file.updated_at" class="facts-updated">
               <span><v-icon size="16" aria-hidden="true">mdi-clock-outline</v-icon> Zuletzt geändert</span>
               <time :datetime="file.updated_at">{{ new Date(file.updated_at).toLocaleDateString('de-DE') }}</time>
@@ -434,7 +431,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { useNotesStore } from '../stores/notes.js';
@@ -447,6 +444,7 @@ import { useUiStore } from '../stores/ui.js';
 import CaseFileSuggestions from './CaseFileSuggestions.vue';
 import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFileStatus from './CaseFileStatus.vue';
+import CaseFileEntryForm from './CaseFileEntryForm.vue';
 import CaseFileBriefing from './CaseFileBriefing.vue';
 import CaseFileFacts from './CaseFileFacts.vue';
 import CaseFileFactsProgress from './CaseFileFactsProgress.vue';
@@ -455,8 +453,8 @@ import CaseFilePeople from './CaseFilePeople.vue';
 import BaseDialog from './BaseDialog.vue';
 import DocumentPreviewOverlay from './DocumentPreviewOverlay.vue';
 
-const props = defineProps({ fileId: String, items: Array, categoryNames: Map, revision: Number });
-const emit = defineEmits(['edit', 'open', 'back', 'updated', 'open-note', 'open-document', 'open-correspondent', 'favorite']);
+const props = defineProps({ fileId: String, categoryNames: Map, revision: Number });
+const emit = defineEmits(['edit', 'back', 'updated', 'open-note', 'open-document', 'open-correspondent', 'favorite']);
 const route = useRoute();
 const router = useRouter();
 const noteStore = useNotesStore();
@@ -542,23 +540,21 @@ async function toggleFavorite() {
   emit('favorite', { id: file.value.id, value });
 }
 const people = computed(() => participants(file.value.links));
-// Verknüpfte Dossiers (in beide Richtungen über Verknüpfungen, keine Hierarchie).
-const related = computed(() => {
-  const links = new Map(file.value.links.filter(row => row.related_id).map(row => [row.related_id, row]));
-  return props.items.flatMap(row => links.has(row.id) ? [{ id: row.id, title: row.title, link: links.get(row.id) }] : []);
-});
 const showSuggestions = computed(() => active.value !== 'facts'
   && (active.value !== 'timeline' || (kind.value !== 'event' && documentTotal.value === 0))
   && !(active.value === 'docs' && origin.value === 'rule'));
-const empty = computed(() => !!file.value && !file.value.links.length && !file.value.events.length && !related.value.length);
+const empty = computed(() => !!file.value && !file.value.events.length
+  && !file.value.links.some(row => row.document_id || row.note_id || row.correspondent_id));
 const documentAction = { title: 'Dokument zuordnen', hint: 'Aus dem Archiv auswählen', icon: 'mdi-file-document-outline', run: () => pick('document') };
 const eventAction = { title: 'Ereignis festhalten', hint: 'Ein Datum mit Details ergänzen', icon: 'mdi-calendar-outline', run: () => editEvent() };
+const overviewEventAction = { ...eventAction, title: 'Ereignis anlegen', run: toggleOverviewEvent };
 const personAction = { title: 'Beteiligte hinzufügen', hint: 'Person oder Organisation wählen', icon: 'mdi-account-group-outline', run: () => pick('correspondent') };
 const automationAction = { title: 'Automatisch füllen', hint: 'Passende Dokumente per Regel aufnehmen',
   icon: 'mdi-auto-fix', run: () => emit('edit', file.value, { automation: true }) };
 const noteAction = { title: 'Notiz erstellen', hint: 'Gedanken und Fakten festhalten', icon: 'mdi-note-plus-outline', run: newNote };
+const overviewNoteAction = { ...noteAction, title: 'Neue Notiz', run: toggleOverviewNote };
 const startPages = {
-  overview: { title: 'Womit möchtest du beginnen?', actions: [documentAction, eventAction, personAction, noteAction] },
+  overview: { title: 'Womit möchtest du beginnen?', actions: [documentAction, overviewEventAction, personAction, overviewNoteAction] },
   timeline: { title: 'Wie beginnt deine Chronologie?', actions: [eventAction, documentAction] },
   docs: { title: 'Welche Dokumente gehören dazu?', actions: [documentAction, automationAction] },
   people: { title: 'Wer ist beteiligt?', actions: [personAction, { ...documentAction, hint: 'Korrespondenten automatisch übernehmen' }] },
@@ -921,6 +917,21 @@ const dialog = ref(false);
 const dialogTitle = ref('');
 const target = ref(null);
 const draft = ref({});
+const overviewEventTriggerId = 'case-event-trigger-' + props.fileId;
+const overviewEventDraft = ref(createEventDraft());
+const overviewEventForm = reactive({ open: false, saving: false, error: '' });
+const overviewNoteTriggerId = 'case-note-trigger-' + props.fileId;
+const overviewNoteOpen = ref(false);
+const overviewNoteDraft = ref({ title: '', body: '' });
+const overviewNoteSaving = ref(false);
+const overviewNoteError = ref('');
+const overviewNoteId = ref(null);
+const overviewNoteForm = computed(() => ({
+  open: overviewNoteOpen.value,
+  saving: overviewNoteSaving.value,
+  error: overviewNoteError.value,
+  created: !!overviewNoteId.value,
+}));
 const role = ref('');
 const saving = ref(false);
 const error = ref('');
@@ -1080,15 +1091,99 @@ const ruleSummary = computed(() => {
   const count = countRules(file.value.rules_json?.group);
   return 'Aktiv · ' + (count === 1 ? '1 Regel' : count + ' Regeln');
 });
-function editEvent(row) {
+function createEventDraft(row) {
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  draft.value = { title: row?.title || '', body: row?.body || '', occurred_on: row?.occurred_on || today };
+  return { title: row?.title || '', body: row?.body || '', occurred_on: row?.occurred_on || today };
+}
+function editEvent(row) {
+  draft.value = createEventDraft(row);
   start('event', row ? 'Ereignis bearbeiten' : 'Neues Ereignis', row);
+}
+async function saveEvent(event, id) {
+  if (id) await apiPut(base + '/events/' + id, event);
+  else await apiPost(base + '/events', event);
+  collapsed.value.delete(event.occurred_on.slice(0, 4));
+  if (kind.value === 'document') kind.value = 'all';
+}
+function toggleOverviewEvent() {
+  if (overviewEventForm.saving) return;
+  if (overviewEventForm.open) {
+    closeOverviewEvent();
+  } else {
+    overviewEventDraft.value = createEventDraft();
+    overviewEventForm.error = '';
+    overviewEventForm.open = true;
+  }
+}
+function closeOverviewEvent() {
+  if (overviewEventForm.saving) return;
+  overviewEventForm.open = false;
+  void focusOverviewTrigger(overviewEventTriggerId);
+}
+async function saveOverviewEvent() {
+  const event = overviewEventDraft.value;
+  if (overviewEventForm.saving || !event.title.trim() || !event.occurred_on) return;
+  overviewEventForm.saving = true;
+  overviewEventForm.error = '';
+  try {
+    await saveEvent(event);
+    overviewEventForm.open = false;
+    await load();
+    await focusOverviewTrigger(overviewEventTriggerId);
+  } catch (e) {
+    overviewEventForm.error = e.message || 'Das Ereignis konnte nicht gespeichert werden.';
+  } finally {
+    overviewEventForm.saving = false;
+  }
+}
+async function focusOverviewTrigger(triggerId) {
+  await nextTick();
+  detailEl.value?.querySelector('#' + CSS.escape(triggerId))?.focus({ preventScroll: true });
 }
 function newNote() {
   draft.value = { title: '', body: '' };
   start('note', 'Neue Notiz');
+}
+function createTextNote({ title, body }) {
+  const content = body.split('\n').map(text => text
+    ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' });
+  return noteStore.create({ title, body_json: { type: 'doc', content } });
+}
+function toggleOverviewNote() {
+  if (overviewNoteSaving.value) return;
+  if (overviewNoteOpen.value) closeOverviewNote();
+  else overviewNoteOpen.value = true;
+}
+async function resetOverviewNote() {
+  overviewNoteOpen.value = false;
+  overviewNoteDraft.value = { title: '', body: '' };
+  overviewNoteError.value = '';
+  overviewNoteId.value = null;
+  await focusOverviewTrigger(overviewNoteTriggerId);
+}
+function closeOverviewNote() {
+  if (!overviewNoteSaving.value) void resetOverviewNote();
+}
+async function saveOverviewNote() {
+  const { title, body } = overviewNoteDraft.value;
+  if (overviewNoteSaving.value || !title.trim() || !body.trim()) return;
+  overviewNoteSaving.value = true;
+  overviewNoteError.value = '';
+  try {
+    // Nach einer fehlgeschlagenen Zuordnung dieselbe Notiz erneut zuordnen.
+    if (!overviewNoteId.value) overviewNoteId.value = (await createTextNote({ title, body })).id;
+    await apiPost(base + '/links', { kind: 'note', target_id: overviewNoteId.value });
+    overviewNoteOpen.value = false;
+    await load();
+    await resetOverviewNote();
+  } catch (e) {
+    overviewNoteError.value = overviewNoteId.value
+      ? 'Die Notiz wurde gespeichert. Die Zuordnung ist fehlgeschlagen.'
+      : e.message || 'Die Notiz konnte nicht gespeichert werden.';
+  } finally {
+    overviewNoteSaving.value = false;
+  }
 }
 function editRole(person) {
   role.value = person.role || '';
@@ -1101,7 +1196,7 @@ function unlink(row) {
 function pick(type) {
   linkKind.value = type;
   term.value = '';
-  start('pick', tabs.value.find(tab => tab.kind === type)?.action || 'Dossier verknüpfen');
+  start('pick', tabs.value.find(tab => tab.kind === type).action);
 }
 let searchController;
 watch([dialog, term], ([open], _, cleanup) => {
@@ -1151,16 +1246,10 @@ async function submit() {
     } else if (action.value === 'remove') {
       await apiDelete(base + (row.occurred_on ? '/events/' : '/links/') + row.id);
     } else if (action.value === 'event') {
-      if (row) await apiPut(base + '/events/' + row.id, draft.value);
-      else await apiPost(base + '/events', draft.value);
-      collapsed.value.delete(draft.value.occurred_on.slice(0, 4));
-      if (kind.value === 'document') kind.value = 'all';
+      await saveEvent(draft.value, row?.id);
     } else {
       if (action.value === 'note') {
-        const content = draft.value.body.split('\n').map(text => text
-          ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' });
-        const note = await noteStore.create({ title: draft.value.title, body_json: { type: 'doc', content } });
-        target.value = note;
+        target.value = await createTextNote(draft.value);
         linkKind.value = 'note';
       }
       await apiPost(base + '/links', { kind: linkKind.value, target_id: target.value.id, role: action.value === 'role' ? role.value : undefined });
@@ -1315,20 +1404,12 @@ nav span { font-size: .76rem; margin-left: 4px; }
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
   gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px;
 }
-.facts-automation h3, .facts-related h3 { font-size: .85rem; font-weight: 620; }
+.facts-automation h3 { font-size: .85rem; font-weight: 620; }
 .facts-automation p {
   display: flex; align-items: center; gap: 7px; margin-top: 4px; color: var(--muted); font-size: .78rem;
 }
 .facts-automation p::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .facts-automation .is-enabled { color: var(--ink); }
-.facts-related { display: grid; gap: 4px; }
-.facts-related h3 { margin-bottom: 4px; }
-.facts-related button {
-  display: flex; align-items: center; gap: 8px; text-align: left; padding: 8px;
-  border-radius: 10px; font-size: .85rem; overflow-wrap: anywhere;
-}
-.facts-related button .v-icon { flex: none; color: var(--ink); }
-.facts-related button:is(:hover, :focus-visible) { background: var(--wash); }
 .overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(235px, 1fr); gap: 32px; }
 aside { border-left: 1px solid var(--line); padding-left: 24px; min-width: 0; }
 .body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
@@ -1442,9 +1523,8 @@ nav button[aria-pressed=true] span { background: var(--wash); }
 aside .line { gap: 12px; padding: 10px 6px; border: 0; border-radius: 12px; }
 aside .bar { margin-bottom: 6px; }
 .tools { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
-.tools button { display: flex; align-items: center; gap: 10px; padding: 10px; color: var(--ink); font-size: .86rem; font-weight: 550; border-radius: 10px; }
-.tools button { width: 100%; }
-.tools button:hover { background: var(--wash); }
+.tools > button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; color: var(--ink); font-size: .86rem; font-weight: 550; border-radius: 10px; }
+.tools > button:hover { background: var(--wash); }
 @container (max-width: 780px) {
   .overview .bar h2 { flex-basis: auto; }
 }
@@ -1463,7 +1543,7 @@ aside .bar { margin-bottom: 6px; }
 .starters button:nth-child(even) .art::before { transform: translate(5px,2px) rotate(13deg); }
 .starters strong { font-size: .96rem; font-weight: 620; }
 .starters button:is(:hover,:focus-visible) { border-color: var(--accent); }
-.connect { color: var(--ink); font-size: .85rem; margin-top: 16px; padding: 8px; }
+.welcome-entry { max-width: 430px; margin: 8px auto 0; }
 .welcome-text { max-width: 520px; margin: -10px auto 22px; color: var(--muted); font-size: .88rem; line-height: 1.6; }
 .starters button { position: relative; }
 .welcome-progress { margin-bottom: 22px; }

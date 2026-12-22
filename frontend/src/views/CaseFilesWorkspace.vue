@@ -1,7 +1,7 @@
 <template>
   <section class="cases" aria-label="Dossiers">
-    <CaseFileDetail v-if="fileId" :key="fileId" :file-id="fileId" :items="items"
-      :category-names="categoryNames" :revision="revision" @edit="edit" @open="openFile"
+    <CaseFileDetail v-if="fileId" :key="fileId" :file-id="fileId"
+      :category-names="categoryNames" :revision="revision" @edit="edit"
       @back="openFile(null)" @updated="syncRow" @favorite="({ id, value }) => setFavorite(id, value)"
       @open-note="emit('open-note', $event)" @open-document="emit('open-document', $event)"
       @open-correspondent="emit('open-correspondent', $event)" />

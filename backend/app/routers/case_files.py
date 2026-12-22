@@ -34,6 +34,7 @@ EXCLUSIONS = """
     ORDER BY x.created_at DESC, x.document_id
 """
 View = Literal["overview", "timeline", "docs", "people", "notes", "last"]
+LinkKind = Literal["document", "correspondent", "note"]
 
 router = APIRouter(prefix="/api/case-files", tags=["Dossiers"])
 
@@ -78,7 +79,7 @@ class EventInput(Input):
 
 
 class LinkInput(Input):
-    kind: Literal["document", "correspondent", "note", "related"]
+    kind: LinkKind
     target_id: UUID
     role: str = Field(default="", max_length=100)
 
@@ -239,27 +240,22 @@ def detail(file_id: UUID, files: Files = Depends()):
         link_id = doc.pop("link_id")
         documents.append(dict(
             doc, id=link_id if row["manual"] and link_id else f"rule:{row['document_id']}",
-            owner_id=files.owner, file_id=file_id, correspondent_id=None, note_id=None, related_id=None,
+            owner_id=files.owner, file_id=file_id, correspondent_id=None, note_id=None,
             role=doc["role"] or "", origin=origin(row["manual"], row["automatic"]),
             note_created=None, note_text=None))
     item["documents_truncated"] = item["document_count"] > len(documents)
     item["exclusions"] = [dict(row) for row in files.query(EXCLUSIONS, id=file_id)]
     item["links"] = documents + [dict(row, origin="manual") for row in files.query("""
-        SELECT l.*, coalesce(nullif(d.display_name,''), d.original_filename, nullif(n.title,''),
-               r.title, CASE WHEN l.correspondent_id IS NOT NULL THEN c.name END, 'Ohne Titel') AS title,
-               d.document_date, d.document_type, d.correspondent_id AS sender_id,
+        SELECT l.id, l.owner_id, l.file_id, l.document_id, l.correspondent_id, l.note_id, l.role,
+               coalesce(nullif(n.title,''), c.name, 'Ohne Titel') AS title,
+               NULL AS document_date, NULL AS document_type, NULL AS sender_id,
                coalesce(nullif(c.short_name,''), c.name) AS sender,
                n.created_at AS note_created, n.body_text AS note_text
         FROM case_file_links l
-        LEFT JOIN documents d ON d.id=l.document_id AND d.owner_id=:owner AND NOT d.is_deleted
         LEFT JOIN note n ON n.id=l.note_id AND n.owner_id=:owner AND NOT n.is_deleted AND NOT n.is_template
-        LEFT JOIN correspondents c ON c.id=coalesce(l.correspondent_id,d.correspondent_id) AND c.owner_id=:owner
-        LEFT JOIN case_files r ON r.id=l.related_id AND r.owner_id=:owner
-        WHERE l.file_id=:id AND l.owner_id=:owner AND l.document_id IS NULL
-          AND (l.note_id IS NULL OR n.id IS NOT NULL)
-          AND (l.correspondent_id IS NULL OR c.id IS NOT NULL)
-          AND (l.related_id IS NULL OR r.id IS NOT NULL)
-        ORDER BY d.document_date DESC NULLS LAST, n.created_at DESC NULLS LAST, title, l.id
+        LEFT JOIN correspondents c ON c.id=l.correspondent_id AND c.owner_id=:owner
+        WHERE l.file_id=:id AND l.owner_id=:owner AND (n.id IS NOT NULL OR c.id IS NOT NULL)
+        ORDER BY n.created_at DESC NULLS LAST, title, l.id
     """, id=file_id)]
     item["events"] = [dict(row) for row in files.query("""
         SELECT * FROM case_file_events WHERE file_id=:id AND owner_id=:owner ORDER BY occurred_on DESC, id
@@ -348,7 +344,7 @@ def retract_fact(file_id: UUID, body: FactInput, files: Files = Depends()):
 
 @router.get("/{file_id}/suggestions")
 def suggestions(file_id: UUID, files: Files = Depends(),
-                kind: Literal["document", "correspondent", "note"] = "document"):
+                kind: LinkKind = "document"):
     file = files.one("SELECT title, category, description FROM case_files WHERE id=:id AND owner_id=:owner",
                      id=file_id)
     sql = {"document": CANDIDATES, "correspondent": CONTACTS, "note": NOTES}[kind]
@@ -357,11 +353,11 @@ def suggestions(file_id: UUID, files: Files = Depends(),
 
 
 @router.get("/{file_id}/choices/{kind}")
-def choices(file_id: UUID, kind: Literal["document", "correspondent", "note", "related"],
+def choices(file_id: UUID, kind: LinkKind,
             q: str = Query("", max_length=160), offset: int = Query(0, ge=0), files: Files = Depends()):
     # Documents already in the file (manually or by rule) are not offered again.
     docs = files.members(file_id) if kind == "document" else []
-    # Only the four fixed projections below are interpolated. Search terms are bound as data.
+    # Only these fixed projections are interpolated. Search terms are bound as data.
     projection = {
         "document": """SELECT d.id, coalesce(nullif(d.display_name,''),d.original_filename) AS title,
             d.document_date AS day, concat_ws(' · ',c.name,d.document_type) AS subtitle
@@ -371,8 +367,6 @@ def choices(file_id: UUID, kind: Literal["document", "correspondent", "note", "r
             left(body_text,120) AS subtitle FROM note WHERE owner_id=:owner AND NOT is_deleted AND NOT is_template""",
         "correspondent": """SELECT id, name AS title, NULL::date AS day, short_name AS subtitle
             FROM correspondents WHERE owner_id=:owner""",
-        "related": """SELECT id, title, NULL::date AS day, left(description,120) AS subtitle
-            FROM case_files WHERE owner_id=:owner AND id<>:id""",
     }[kind]
     rows = files.query(f"""
         SELECT t.* FROM ({projection}) t
@@ -399,10 +393,7 @@ def remove(file_id: UUID, files: Files = Depends()):
 
 @router.post("/{file_id}/links", status_code=201)
 def link(file_id: UUID, body: LinkInput, files: Files = Depends()):
-    table = {"document": "documents", "correspondent": "correspondents",
-             "note": "note", "related": "case_files"}[body.kind]
-    if body.kind == "related" and body.target_id == file_id:
-        raise HTTPException(422, "Ein Dossier kann sich nicht selbst verknüpfen.")
+    table = {"document": "documents", "correspondent": "correspondents", "note": "note"}[body.kind]
     files.lock(file_id)
     active = " AND NOT is_deleted" if body.kind in ("document", "note") else ""
     if body.kind == "note":
@@ -415,7 +406,8 @@ def link(file_id: UUID, body: LinkInput, files: Files = Depends()):
                     file=file_id, doc=body.target_id)
     result = files.one(f"""INSERT INTO case_file_links (id,owner_id,file_id,{column},role)
         VALUES (:id,:owner,:file,:target,:role)
-        ON CONFLICT (file_id,{column}) DO UPDATE SET role=excluded.role RETURNING *
+        ON CONFLICT (file_id,{column}) DO UPDATE SET role=excluded.role
+        RETURNING id, owner_id, file_id, document_id, correspondent_id, note_id, role
     """, id=uuid4(), file=file_id, target=body.target_id, role=body.role)
     files.touch(file_id)
     return result
@@ -487,7 +479,8 @@ def remove_entry(file_id: UUID, collection: Literal["links", "events", "exclusio
     files.lock(file_id)
     table, key = {"links": ("case_file_links", "id"), "events": ("case_file_events", "id"),
                   "exclusions": ("case_file_exclusions", "document_id")}[collection]
-    files.one(f"DELETE FROM {table} WHERE owner_id=:owner AND file_id=:file AND {key}=:id RETURNING id",
+    supported_link = " AND num_nonnulls(document_id, correspondent_id, note_id) = 1" if collection == "links" else ""
+    files.one(f"DELETE FROM {table} WHERE owner_id=:owner AND file_id=:file AND {key}=:id{supported_link} RETURNING id",
               file=file_id, id=entry_id)
     files.touch(file_id)
     return Response(status_code=204)

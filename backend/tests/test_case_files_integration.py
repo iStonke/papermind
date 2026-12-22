@@ -4,13 +4,15 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 
 from app.db.session import SessionLocal
 from app.models.correspondent import Correspondent
 from app.models.document import Document
 from app.models.user import User
 from app.routers import case_files as api
+from app.schemas.notes import NoteCreateRequest
+from app.services.note_service import NoteService
 from tests.test_scanner_scan_job_lifecycle import _schema_ready
 
 
@@ -110,6 +112,32 @@ class CaseFileIntegrationTest(unittest.TestCase):
         api.remove(root, a)
         self.assertEqual(api.detail(child, a)["document_count"], 1)
         self.assertIsNotNone(self.db.get(Document, doc_id))
+
+    def test_retired_dossier_links_are_kept_out_of_the_api(self):
+        files = api.Files(self.db, self.users[0])
+        first = api.create(api.FileInput(title="Wohnung"), files)["id"]
+        second = api.create(api.FileInput(title="Internet"), files)["id"]
+        link = uuid4()
+        self.db.execute(text("""
+            INSERT INTO case_file_links (id, owner_id, file_id, related_id)
+            VALUES (:link, :owner, :source, :target)
+        """), dict(link=link, owner=files.owner, source=first, target=second))
+        self.db.commit()
+
+        with self.assertRaises(ValidationError):
+            api.LinkInput(kind="related", target_id=second)
+        self.assertEqual(api.detail(first, files)["links"], [])
+        with self.assertRaises(HTTPException) as unavailable:
+            api.remove_entry(first, "links", link, files)
+        self.assertEqual(unavailable.exception.status_code, 404)
+        self.assertEqual(self.db.execute(
+            text("SELECT related_id FROM case_file_links WHERE id=:id"), {"id": link}
+        ).scalar_one(), second)
+
+        note = NoteService(self.db, files.owner).create_note(NoteCreateRequest(title="Schlüsselübergabe"))
+        api.link(first, api.LinkInput(kind="note", target_id=note.id), files)
+        notes = api.detail(first, files)["links"]
+        self.assertEqual([(row["note_id"], row["title"]) for row in notes], [(note.id, note.title)])
 
     def test_rules_merge_with_manual_links_and_exclusions(self):
         a, b = [api.Files(self.db, user) for user in self.users]
