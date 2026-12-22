@@ -210,7 +210,7 @@
         >
           <template #head>
             <div class="sidebar-head__top">
-              <button type="button" class="sidebar-brand" @click="handleSidebarViewSelect('all')">
+              <button type="button" class="sidebar-brand" aria-label="PaperMind – Startseite öffnen" @click="openConfiguredStartPage">
                 <span class="sidebar-brand__mark"><v-icon size="18">mdi-brain</v-icon></span>
                 <span class="sidebar-brand__name">Paper<span class="sidebar-brand__accent">Mind</span></span>
               </button>
@@ -5230,6 +5230,15 @@ function handleSidebarCategoryFilter(categoryName) {
 function configuredStartSidebarSelection() {
   const value = settingsStore.settings.ui.start_view;
   return { kind: value === 'case-files' ? 'route' : 'view', value };
+}
+
+function openConfiguredStartPage() {
+  const { kind, value } = configuredStartSidebarSelection();
+  if (kind === 'route') {
+    void router.push({ name: value, params: { fileId: '' } });
+  } else {
+    handleSidebarViewSelect(value);
+  }
 }
 
 function isSidebarSectionVisible(sectionKey) {

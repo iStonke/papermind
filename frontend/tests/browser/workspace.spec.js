@@ -111,9 +111,16 @@ const startViews = [
 ];
 
 for (const { label, value, path, selector } of startViews) {
-  test(`start page setting opens ${label} after login`, async ({ page }) => {
+  test(`start page setting opens ${label} via the logo and after login`, async ({ page }) => {
     const { settings } = await mockApi(page);
     settings.ui.start_view = value === 'all' ? 'dashboard' : 'all';
+    const dossier = {
+      id: 'case-start', title: 'Prüfdossier', category: 'general',
+      icon: 'mdi-folder-outline', color: '#5B6E9A', document_count: 0,
+      default_view: 'overview', links: [], events: [],
+    };
+    await page.route('**/api/case-files', route => route.fulfill({ json: { categories: [], items: [dossier] } }));
+    await page.route('**/api/case-files/case-start', route => route.fulfill({ json: dossier }));
     await login(page);
     await page.getByRole('button', { name: 'Einstellungen', exact: true }).first().click();
     await page.getByRole('tab', { name: 'Darstellung', exact: true }).click();
@@ -128,6 +135,13 @@ for (const { label, value, path, selector } of startViews) {
     expect(await (await saved).json()).toMatchObject({ ui: { start_view: value } });
 
     await page.getByRole('button', { name: 'Dialog schließen', exact: true }).click();
+    await page.locator('.panel-left').getByText('Dossiers', { exact: true }).click();
+    await page.getByRole('button', { name: 'Prüfdossier öffnen', exact: true }).click();
+    await expect(page).toHaveURL('/dossiers/case-start');
+    await page.getByRole('button', { name: 'PaperMind – Startseite öffnen', exact: true }).click();
+    await expect(page).toHaveURL(path);
+    await expect(page.locator(selector)).toBeVisible();
+
     await page.getByRole('button', { name: 'Konto', exact: true }).click();
     await page.getByText('Abmelden', { exact: true }).click();
     await expect(page).toHaveURL('/login');
