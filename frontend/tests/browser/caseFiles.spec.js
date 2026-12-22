@@ -351,3 +351,60 @@ test('the chronology removes archive suggestions after the first document is lin
   const reader = page.getByRole('complementary', { name: 'Lese-Ansicht' });
   await expect(reader.getByRole('region', { name: 'Passende Dokumente', exact: true })).toContainText('Nebenkosten');
 });
+
+async function openFavorites(page) {
+  const items = Array.from({ length: 9 }, (_, index) => ({
+    id: `case-${index}`, title: `Dossier ${index}`, category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+    is_favorite: [1, 5, 7].includes(index), document_count: index, participant_count: 1, previews: [],
+    updated_at: `2026-01-${20 - index}`,
+  }));
+  const categories = [{ value: 'general', title: 'Allgemein', icon: 'mdi-folder-outline', color: '#5B6E9A' }];
+  await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({
+    json: new URL(route.request().url()).pathname === '/api/case-files' ? { categories, items } : { items: [] },
+  }));
+  await openWorkspace(page);
+  await expect(page.locator('.record')).toHaveCount(9);
+  await expect.poll(() => page.evaluate(() => document.querySelector('.directory').getAnimations({ subtree: true }).length)).toBe(0);
+  return page.getByRole('button', { name: '3', exact: true });
+}
+const layer = '.filter-shuffle-layer';
+
+test('switching to favorites shuffles the cards and matches the filter button color', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const toggle = await openFavorites(page);
+  // Klick und Messung im selben Seitenaufruf, damit der Zwischenstand nicht verpasst wird.
+  const during = await toggle.evaluate(async button => {
+    button.click();
+    await new Promise(requestAnimationFrame);
+    const moving = document.querySelector('[data-file-id="case-5"]').closest('.record');
+    return { ghosts: document.querySelectorAll('.filter-shuffle-layer .record').length,
+      moving: moving.getAnimations().length, inert: document.querySelector('.filter-shuffle-layer').inert };
+  });
+  expect(during).toEqual({ ghosts: 6, moving: 1, inert: true });
+  await expect(page.locator(layer)).toHaveCount(0);
+  await expect(page.locator('.record')).toHaveCount(3);
+  const filter = page.getByRole('button', { name: 'Filter und Sortierung angepasst' });
+  const background = await filter.evaluate(el => getComputedStyle(el).backgroundColor);
+  await expect(toggle).toHaveCSS('background-color', background);
+  await expect(toggle).toHaveCSS('color', await filter.evaluate(el => getComputedStyle(el).color));
+
+  // Schnelles Hin und Her lässt keine Kopien oder halbtransparenten Karten zurück.
+  for (let i = 0; i < 5; i++) await toggle.click();
+  await expect(page.locator(layer)).toHaveCount(0);
+  await expect(page.locator('.record')).toHaveCount(9);
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.record')]
+    .every(el => !el.getAnimations().length && getComputedStyle(el).opacity === '1'))).toBe(true);
+});
+
+test('the favorites switch stays still with reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const toggle = await openFavorites(page);
+  const animated = await toggle.evaluate(async button => {
+    button.click();
+    await new Promise(requestAnimationFrame);
+    return document.querySelectorAll('.filter-shuffle-layer').length
+      + [...document.querySelectorAll('.record')].flatMap(el => el.getAnimations()).length;
+  });
+  expect(animated).toBe(0);
+  await expect(page.locator('.record')).toHaveCount(3);
+});

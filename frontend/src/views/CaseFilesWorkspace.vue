@@ -11,7 +11,7 @@
       <template #actions>
         <div v-if="favoriteCount" class="case-quick" role="group" aria-label="Schnellfilter">
           <button v-if="favoriteCount" type="button" :aria-pressed="filters.favorites" title="Nur Favoriten"
-            @click="filters.favorites = !filters.favorites"><v-icon size="15">mdi-star-outline</v-icon> {{ favoriteCount }}</button>
+            @click="filters.favorites = !filters.favorites"><v-icon size="15">{{ filters.favorites ? 'mdi-star' : 'mdi-star-outline' }}</v-icon> {{ favoriteCount }}</button>
         </div>
         <v-menu v-if="items.length" location="bottom end" :offset="8" :close-on-content-click="false">
           <template #activator="{ props }">
@@ -40,9 +40,10 @@
           :suggestions="suggestions" @created="created" @closed="focusCreated" @suggest="reviewSuggestion" />
       </template>
     </PmListHeader>
-    <div ref="directory" class="directory">
+    <div ref="directory" class="directory"
+      v-list-reveal="{ selector: '.record', key: mode, ready: !loading, speed: 1.25 }">
       <div v-if="loading" class="center" role="status"><v-progress-circular indeterminate size="24" aria-label="Laden" /></div>
-      <PmEmptyState v-else-if="loadError" icon="mdi-information-outline" title="Dossiers nicht verfügbar" :subtitle="loadError">
+      <PmEmptyState v-else-if="loadError" icon="mdi-information-outline" tone="error" title="Dossiers nicht verfügbar" :subtitle="loadError">
         <v-btn variant="text" color="primary" @click="load">Erneut versuchen</v-btn>
       </PmEmptyState>
       <CaseFileWelcome v-else-if="!items.length" :categories="categories" @create="(anchor, category) => creator?.open(anchor, category)" />
@@ -214,6 +215,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
+import { vListReveal } from '../directives/listReveal.js';
+import { createFilterShuffle } from '../utils/filterShuffle.js';
 import { dateLabel, groupFiles, period } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
 import { buildQueryDefinition, createRule, hasNestedGroups, isBlankRule, rulesFromQuery } from '../utils/smartRules.js';
@@ -366,6 +369,15 @@ async function setFavorite(id, value) {
   }
 }
 const groups = computed(() => groupFiles(items.value, categories.value, filters));
+// Alle ↔ Favoriten: Karten gleiten an ihren Platz, statt hart umzuspringen.
+const shuffle = createFilterShuffle({ selector: '.record',
+  keyOf: el => el.querySelector('.open')?.dataset.fileId });
+watch(() => filters.favorites, async () => {
+  const before = shuffle.capture(directory.value);
+  await nextTick();
+  shuffle.play(directory.value, before);
+});
+onBeforeUnmount(shuffle.stop);
 function resetFilters() { Object.assign(filters, { search: '', category: null, kind: 'all', favorites: false }); }
 async function load() {
   loading.value = true;
@@ -601,7 +613,7 @@ onMounted(load);
 .case-options { display: grid; gap: 16px; padding: 14px 16px; font-size: .9rem; }
 .metrics, .metrics span, .collection h2 { display: flex; align-items: center; }
 .collection h2 span { padding-left: 5px; font-variant-numeric: tabular-nums; font-size: .77rem; opacity: .8; }
-.directory { display: block; overflow-anchor: none; overflow: auto; min-height: 0; flex: 1; padding: clamp(14px, 2.3cqw, 32px); scrollbar-width: thin; }
+.directory { position: relative; display: block; overflow-anchor: none; overflow: auto; min-height: 0; flex: 1; padding: clamp(14px, 2.3cqw, 32px); scrollbar-width: thin; }
 .directory > .pm-empty-state, .center { min-height: 100%; }
 .center, .badge { display: grid; place-items: center; }
 .collection + .collection { margin-top: 28px; }
@@ -656,10 +668,11 @@ onMounted(load);
 .case-quick button {
   display: inline-flex; align-items: center; gap: 5px; height: var(--pm-header-action-height); padding: 0 10px; border-radius: 9px;
   color: var(--muted); font-size: .8rem; font-weight: 550; font-variant-numeric: tabular-nums;
-  background: rgba(var(--v-theme-on-surface), .055);
+  background: rgba(var(--v-theme-on-surface), .055); transition: background-color var(--pm-duration-normal) ease, color var(--pm-duration-normal) ease;
 }
 .case-quick button:hover { color: rgb(var(--v-theme-on-surface)); }
-.case-quick button[aria-pressed=true] { color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .12); }
+/* Aktiv wie der Filterbutton daneben (v-btn „flat“ in Primärfarbe). */
+.case-quick button[aria-pressed=true] { color: rgb(var(--v-theme-on-primary)); background: rgb(var(--v-theme-primary)); }
 .list .record { border-radius: 12px; margin-bottom: 8px; }
 .list .open { min-height: 70px; padding: 10px 84px 10px 14px; grid-template-columns: auto minmax(0, 1fr) minmax(150px, 25%) 170px; }
 .list .identity, .list .metrics, .list .dates { grid-area: auto; }
