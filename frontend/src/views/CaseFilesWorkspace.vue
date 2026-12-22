@@ -147,59 +147,56 @@
             <v-switch v-if="editingId" v-model="auto.enabled" color="primary" density="compact" hide-details inset
               aria-label="Automatische Zuordnung" />
           </component>
+          <v-expand-transition>
           <div v-if="auto.enabled" class="automation-body">
-              <p v-if="auto.rules.length > 1" class="match">Dokumente, die
-                <v-menu location="bottom start" :offset="4">
-                  <template #activator="{ props: menuProps }">
-                    <button v-bind="menuProps" type="button">{{ auto.matchOp === 'OR' ? 'mindestens eine' : 'alle' }}<v-icon
-                      size="15">mdi-chevron-down</v-icon></button>
-                  </template>
-                  <v-list density="compact" class="pm-menu">
-                    <v-list-item v-for="option in matchChoices" :key="option.value" :title="option.title"
-                      :active="auto.matchOp === option.value" @click="setMatch(option.value)" />
-                  </v-list>
-                </v-menu>
-                {{ auto.matchOp === 'OR' ? 'Bedingung erfüllen' : 'Bedingungen erfüllen' }}</p>
+              <v-expand-transition>
+                <div v-if="auto.rules.length > 1" class="match">
+                  <span id="case-rule-match">Es müssen zutreffen</span>
+                  <div class="match-choice" :class="{ any: auto.matchOp === 'OR' }" role="group" aria-labelledby="case-rule-match">
+                    <button v-for="option in matchChoices" :key="option.value" type="button"
+                      :aria-pressed="auto.matchOp === option.value" @click="setMatch(option.value)">{{ option.title }}</button>
+                  </div>
+                </div>
+              </v-expand-transition>
               <p v-if="auto.nested && !auto.dirty" class="hint">Diese Regeln enthalten verschachtelte Gruppen. Sie bleiben
                 unverändert erhalten, solange du hier nichts änderst.</p>
               <SmartRuleEditor :model-value="auto.rules" slim :invalid-id="showRuleProblem ? ruleQuery.problemId : null"
                 :tags="tagStore.tags" :categories="categoryStore.categoryNames" :correspondents="correspondentStore.correspondents"
-                @update:model-value="setRules">
-                <template #footer>
-                  <button v-if="rulePreview.total" type="button" class="hits" :aria-expanded="auto.showMatches"
-                    @click="auto.showMatches = !auto.showMatches">
-                    <v-progress-circular v-if="rulePreview.loading" indeterminate size="12" width="2" />
-                    {{ hitLabel }}<v-icon size="16">{{ auto.showMatches ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
-                  </button>
-                  <span v-else class="hits" role="status">
-                    <v-progress-circular v-if="rulePreview.loading" indeterminate size="12" width="2" />
-                    {{ hitLabel }}
-                  </span>
-                </template>
-              </SmartRuleEditor>
+                @update:model-value="setRules" />
               <small v-if="showRuleProblem && rulesProblem" class="warning" role="alert">{{ rulesProblem }}</small>
-              <small v-if="rulePreview.error" class="warning" role="alert">{{ rulePreview.error }}</small>
-              <div v-if="auto.showMatches && rulePreview.items.length" class="matches">
-                <div v-for="doc in rulePreview.items" :key="doc.document_id" class="match-row">
-                  <v-icon size="17">mdi-file-document-outline</v-icon>
-                  <span><b>{{ formatFilename(doc.title) }}</b><small>{{ [dateLabel(doc.document_date), doc.sender, doc.manual ? 'auch manuell zugeordnet' : ''].filter(Boolean).join(' · ') }}</small></span>
-                  <v-btn v-if="editingId" icon="mdi-eye-off-outline" size="small" variant="text" :disabled="excluding"
-                    :aria-label="'„' + formatFilename(doc.title) + '“ ausschließen'" :title="'Ausschließen'" @click="exclude(doc)" />
-                </div>
-                <small v-if="rulePreview.total > rulePreview.items.length" class="more">
+              <section class="matches" aria-labelledby="case-rule-matches">
+                <header>
+                  <h3 id="case-rule-matches">Passende Dokumente</h3>
+                  <v-progress-circular v-if="rulePreview.loading" indeterminate size="12" width="2" />
+                  <span role="status">{{ hitLabel }}</span>
+                </header>
+                <small v-if="rulePreview.error" class="warning" role="alert">{{ rulePreview.error }}</small>
+                <p v-else-if="matchHint" class="hint">{{ matchHint }}</p>
+                <v-expand-transition group>
+                  <div v-for="doc in rulePreview.items" :key="doc.document_id" class="match-row">
+                    <v-icon size="18">mdi-file-document-outline</v-icon>
+                    <span><b>{{ formatFilename(doc.title) }}</b><small>{{ [dateLabel(doc.document_date), doc.sender, doc.manual ? 'auch manuell zugeordnet' : ''].filter(Boolean).join(' · ') }}</small></span>
+                    <v-btn v-if="editingId" icon="mdi-eye-off-outline" size="small" variant="text" :disabled="excluding"
+                      :aria-label="'„' + formatFilename(doc.title) + '“ ausschließen'" :title="'Ausschließen'" @click="exclude(doc)" />
+                  </div>
+                </v-expand-transition>
+                <small v-if="rulePreview.items.length && rulePreview.total > rulePreview.items.length" class="more">
                   und {{ rulePreview.total - rulePreview.items.length }} weitere
                 </small>
-              </div>
-            <div v-if="exclusions.length" class="matches">
-              <h3>Ausgeschlossene Dokumente <span>{{ exclusions.length }}</span></h3>
-              <div v-for="doc in exclusions" :key="doc.document_id" class="match-row">
-                <v-icon size="17">mdi-eye-off-outline</v-icon>
-                <span><b>{{ formatFilename(doc.title) }}</b><small>{{ [dateLabel(doc.document_date), doc.sender].filter(Boolean).join(' · ') }}</small></span>
-                <v-btn icon="mdi-undo" size="small" variant="text" :disabled="excluding"
-                  :aria-label="'„' + formatFilename(doc.title) + '“ wieder aufnehmen'" title="Wieder aufnehmen" @click="restore(doc)" />
-              </div>
-            </div>
+              </section>
+            <section v-if="exclusions.length" class="matches" aria-labelledby="case-rule-exclusions">
+              <header><h3 id="case-rule-exclusions">Ausgeschlossene Dokumente</h3><span>{{ exclusions.length }}</span></header>
+              <v-expand-transition group>
+                <div v-for="doc in exclusions" :key="doc.document_id" class="match-row">
+                  <v-icon size="18">mdi-eye-off-outline</v-icon>
+                  <span><b>{{ formatFilename(doc.title) }}</b><small>{{ [dateLabel(doc.document_date), doc.sender].filter(Boolean).join(' · ') }}</small></span>
+                  <v-btn icon="mdi-undo" size="small" variant="text" :disabled="excluding"
+                    :aria-label="'„' + formatFilename(doc.title) + '“ wieder aufnehmen'" title="Wieder aufnehmen" @click="restore(doc)" />
+                </div>
+              </v-expand-transition>
+            </section>
           </div>
+          </v-expand-transition>
         </section>
         <small v-if="error" class="warning" role="alert">{{ error }}</small>
       </div>
@@ -395,8 +392,7 @@ function edit(row, { automation = false, addRule = false } = {}) {
     default_view: default_view || 'overview' };
   const hydrated = rulesFromQuery(row.rules_json);
   Object.assign(auto, { open: automation || !!row.rules_enabled, enabled: !!row.rules_enabled, matchOp: hydrated.matchOp,
-    rules: hydrated.rules, stored: row.rules_json || null, nested: hasNestedGroups(row.rules_json), dirty: false,
-    showMatches: !row.id });
+    rules: hydrated.rules, stored: row.rules_json || null, nested: hasNestedGroups(row.rules_json), dirty: false });
   if (addRule) {
     // Ohne Regeln startet die Automatik mit ihrer leeren Startregel; sonst kommt eine weitere dazu.
     // Verschachtelte Regeln bleiben unangetastet, bis man sie hier selbst ändert.
@@ -431,9 +427,8 @@ const correspondentStore = useCorrespondentStore();
 const views = [{ value: 'overview', title: 'Überblick' }, { value: 'timeline', title: 'Chronologie' },
   { value: 'docs', title: 'Dokumente' }, { value: 'people', title: 'Beteiligte' }, { value: 'notes', title: 'Notizen' },
   { value: 'last', title: 'Zuletzt' }];
-const matchChoices = [{ value: 'AND', title: 'Alle Bedingungen' }, { value: 'OR', title: 'Mindestens eine Bedingung' }];
-const auto = reactive({ open: false, enabled: false, matchOp: 'AND', rules: [], stored: null, nested: false, dirty: false,
-  showMatches: false });
+const matchChoices = [{ value: 'AND', title: 'Alle' }, { value: 'OR', title: 'Mindestens eine' }];
+const auto = reactive({ open: false, enabled: false, matchOp: 'AND', rules: [], stored: null, nested: false, dirty: false });
 // Unvollständige Bedingungen werden erst nach einem Speicherversuch markiert.
 const showRuleProblem = ref(false);
 const rulePreview = reactive({ loading: false, total: null, excluded: 0, manual: 0, items: [], error: '' });
@@ -468,6 +463,10 @@ const hitLabel = computed(() => {
   if (rulePreview.total == null) return rulePreview.loading ? 'Treffer werden gezählt …' : '';
   const hits = rulePreview.total === 1 ? '1 Treffer' : rulePreview.total + ' Treffer';
   return rulePreview.excluded ? hits + ' · ' + rulePreview.excluded + ' ausgeschlossen' : hits;
+});
+const matchHint = computed(() => {
+  if (!ruleQuery.value.query) return 'Sobald eine Bedingung vollständig ist, erscheinen hier die passenden Dokumente.';
+  return rulePreview.total === 0 ? 'Noch passt kein Dokument. Neue Dokumente werden trotzdem laufend geprüft.' : '';
 });
 let previewTimer;
 let previewController;
@@ -756,28 +755,41 @@ fieldset button[aria-pressed=true] { box-shadow: inset 0 0 0 2px rgb(var(--v-the
 .edit-tabs button[aria-selected=true] { color: rgb(var(--v-theme-on-surface)); border-bottom-color: rgb(var(--v-theme-primary)); }
 .edit-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .automation { display: grid; gap: 0; }
-.automation-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 2px 0 14px; }
+.automation-head { display: flex; align-items: center; gap: 14px; width: 100%; padding: 2px 0 6px; }
 label.automation-head { cursor: pointer; }
-.automation.expanded .automation-head { border-bottom: 1px solid rgba(var(--v-theme-on-surface), .08); }
 .automation-head > .v-icon { color: rgba(var(--v-theme-on-surface), .7); }
 .automation-head span { display: grid; flex: 1; min-width: 0; }
 .automation-head b { font-size: .92rem; font-weight: 620; }
 .automation-head small { font-size: .78rem; color: rgba(var(--v-theme-on-surface), .62); }
 .fields .automation-head small { margin-top: 0; }
 .automation-head .v-switch { flex: none; }
-.automation-body { display: grid; gap: 10px; padding: 14px 0 4px; }
+/* Vuetifys Standardknopf ist im dunklen Thema fliederfarben. */
+.automation-head .v-switch :deep(.v-switch__thumb) { background: #fff; }
+.automation-body { display: grid; grid-template-columns: minmax(0, 1fr); padding: 18px 0 4px; }
 .fields .automation-body small { margin-top: 0; }
 .hint { font-size: .8rem; color: rgba(var(--v-theme-on-surface), .66); margin: 0; }
-.match { margin: 0; font-size: .84rem; color: rgba(var(--v-theme-on-surface), .7); }
-.match button { display: inline-flex; align-items: center; padding: 1px 4px 1px 6px; border-radius: 6px; font-weight: 650; color: rgb(var(--v-theme-primary)); }
-.match button:hover, .match button[aria-expanded=true] { background: rgba(var(--v-theme-primary), .08); }
-.hits { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 4px 6px; border-radius: 8px; font-size: .8rem; color: rgba(var(--v-theme-on-surface), .66); }
-button.hits:hover { background: rgba(var(--v-theme-on-surface), .05); color: rgb(var(--v-theme-on-surface)); }
-.matches { display: grid; gap: 2px; }
-.matches h3 { font-size: .8rem; font-weight: 600; margin-bottom: 4px; color: rgba(var(--v-theme-on-surface), .72); }
-.matches h3 span { font-weight: 500; padding-left: 4px; }
-.match-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 4px 0 4px 4px; }
-.match-row > .v-icon { color: rgba(var(--v-theme-on-surface), .5); }
+.automation-body > .hint { margin-bottom: 14px; }
+.automation-body > .warning { margin-top: 8px; }
+.match { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-bottom: 20px; font-size: .84rem; color: rgba(var(--v-theme-on-surface), .7); }
+.match-choice { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 10px; background: rgba(var(--v-theme-on-surface), .06); }
+.match-choice::before {
+  content: ''; position: absolute; inset: 3px 50% 3px 3px; border-radius: 7px; background: rgba(var(--v-theme-on-surface), .1);
+  transition: transform var(--pm-duration-normal, 210ms) ease;
+}
+.match-choice.any::before { transform: translateX(100%); }
+.match-choice button { position: relative; padding: 5px 12px; border-radius: 7px; font-size: .8rem; font-weight: 560; white-space: nowrap; color: rgba(var(--v-theme-on-surface), .66); }
+.match-choice button:hover, .match-choice button[aria-pressed=true] { color: rgb(var(--v-theme-on-surface)); }
+.matches { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 24px; padding-top: 20px; border-top: 1px solid rgba(var(--v-theme-on-surface), .1); }
+.matches header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: .8rem; color: rgba(var(--v-theme-on-surface), .66); }
+.matches h3 { flex: 1; font-size: .9rem; font-weight: 620; color: rgb(var(--v-theme-on-surface)); }
+.matches .more { padding-top: 8px; }
+.automation .expand-transition-enter-active, .automation .expand-transition-leave-active {
+  transition: height var(--pm-duration-normal, 210ms) ease, opacity var(--pm-duration-normal, 210ms) ease !important;
+}
+.automation .expand-transition-enter-from, .automation .expand-transition-leave-to { opacity: 0; }
+.match-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 7px 0; }
+.match-row > .v-icon, .match-row > .v-btn { color: rgba(var(--v-theme-on-surface), .55); }
+.match-row > .v-btn:hover, .match-row > .v-btn:focus-visible { color: rgb(var(--v-theme-on-surface)); }
 .match-row b, .match-row small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .match-row b { font-size: .86rem; font-weight: 550; }
 .match-row small, .matches .more { font-size: .75rem; color: rgba(var(--v-theme-on-surface), .6); }

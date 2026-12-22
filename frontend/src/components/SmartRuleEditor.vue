@@ -1,6 +1,7 @@
 <template>
   <div class="sf-rule-editor">
     <div class="sf-rules__list" :class="{ 'sf-rules__list--stacked': stacked, 'sf-rules__list--slim': slim }">
+      <v-expand-transition group>
       <div v-for="rule in modelValue" :key="rule.id" class="sf-rule-row"
         :class="{ 'sf-rule-row--invalid': rule.id === invalidId, 'sf-rule-row--range': rule.op === 'between' }">
         <template v-if="slim">
@@ -28,6 +29,8 @@
                 :active="option.value === rule.op" @click="setRuleOp(rule.id, option.value)" />
             </v-list>
           </v-menu>
+          <!-- Leere Bedingungen fließen nicht in die Treffer ein; das soll man sehen. -->
+          <span class="sf-rule-row__note">{{ modelValue.length > 1 && rule.id !== invalidId && isBlankRule(rule) ? 'zählt noch nicht mit' : '' }}</span>
         </template>
         <template v-else>
           <v-select
@@ -53,9 +56,9 @@
           />
         </template>
 
-        <div class="sf-rule-row__value">
+        <div v-if="!slim || !isNoValueOp(rule.op)" class="sf-rule-row__value">
           <template v-if="isNoValueOp(rule.op)">
-            <div v-if="!slim" class="sf-rule-row__empty">Kein Wert nötig</div>
+            <div class="sf-rule-row__empty">Kein Wert nötig</div>
           </template>
 
           <template v-else-if="rule.op === 'between'">
@@ -172,6 +175,7 @@
           @click="removeRule(rule.id)"
         />
       </div>
+      </v-expand-transition>
     </div>
     <div class="sf-rules__footer">
       <button v-if="slim" type="button" class="sf-add-link" :disabled="disabled" @click="addRule">
@@ -194,7 +198,7 @@ import { correspondentDisplayName } from '../utils/correspondentHierarchy.js';
 import { createCorrespondentItemFilter } from '../utils/correspondentFilter.js';
 import { useSettingsStore } from '../stores/settings.js';
 import {
-  FAVORITE_OPTIONS, FIELD_OPTIONS, OCR_STATUS_OPTIONS, createRule, isDateField, isListOp, isNoValueOp,
+  FAVORITE_OPTIONS, FIELD_OPTIONS, OCR_STATUS_OPTIONS, createRule, isBlankRule, isDateField, isListOp, isNoValueOp,
   operatorOptions, withField, withOp
 } from '../utils/smartRules.js';
 
@@ -204,7 +208,7 @@ const props = defineProps({
   categories: { type: Array, default: () => [] },
   correspondents: { type: Array, default: () => [] },
   stacked: { type: Boolean, default: false },
-  /** Schlanke Darstellung: eine Zeile je Regel, Feld/Vergleich als Textauswahl, Werte ohne Beschriftung. */
+  /** Schlanke Darstellung: Feld/Vergleich als Textauswahl, darunter der Wert in voller Breite. */
   slim: { type: Boolean, default: false },
   /** Regel, die beim Speichern unvollständig war (wird markiert). */
   invalidId: { type: String, default: null },
@@ -255,7 +259,7 @@ function labelOf(options, value) {
 // Gemeinsame Eingabe-Eigenschaften; schlank ohne Rahmen und Beschriftung, nur mit Platzhalter.
 function control(label) {
   return props.slim
-    ? { density: 'compact', variant: 'solo-filled', flat: true, hideDetails: true, placeholder: label }
+    ? { density: 'comfortable', variant: 'solo-filled', flat: true, hideDetails: true, placeholder: label }
     : { density: 'comfortable', variant: 'outlined', hideDetails: true, label };
 }
 
@@ -368,34 +372,52 @@ function setRuleRange(ruleId, key, nextValue) {
   flex-wrap: wrap;
 }
 
-/* Schlank: Feld · Vergleich · Wert · Entfernen in einer Zeile. */
-.sf-rule-editor:has(.sf-rules__list--slim) { container-type: inline-size; gap: 6px; }
-.sf-rules__list--slim { gap: 6px; }
+/* Schlank: Feld · Vergleich · Entfernen, darunter der Wert in voller Breite.
+   Abstände stecken in der Zeile, damit sie beim Ein- und Ausklappen mitgleiten. */
+.sf-rule-editor:has(.sf-rules__list--slim) { gap: 0; }
+.sf-rules__list--slim { gap: 0; }
 .sf-rules__list--slim .sf-rule-row {
   grid-template-columns: auto auto minmax(0, 1fr) auto;
-  gap: 2px;
+  gap: 4px 2px;
   align-items: center;
+  padding-bottom: 18px;
 }
-.sf-rules__list--slim .sf-rule-row__value { margin-left: 4px; }
+.sf-rules__list--slim .sf-rule-row__value { grid-column: 1 / -1; grid-row: 2; }
+.sf-rules__list--slim .expand-transition-enter-active,
+.sf-rules__list--slim .expand-transition-leave-active {
+  transition: height var(--pm-duration-normal, 210ms) ease, opacity var(--pm-duration-normal, 210ms) ease !important;
+}
+.sf-rules__list--slim .expand-transition-enter-from,
+.sf-rules__list--slim .expand-transition-leave-to { opacity: 0; }
+.sf-rule-row__note {
+  overflow: hidden;
+  padding-inline: 6px;
+  font-size: 0.75rem;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
 .sf-pick {
   display: inline-flex;
   align-items: center;
   gap: 1px;
-  height: 36px;
+  height: 32px;
   padding: 0 4px 0 8px;
   border-radius: 8px;
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   font-weight: 600;
   white-space: nowrap;
   color: rgb(var(--v-theme-on-surface));
 }
+/* Feldname bündig mit dem Wertfeld darunter. */
+.sf-pick:first-child { margin-left: -8px; }
 .sf-pick--op { font-weight: 500; color: rgba(var(--v-theme-on-surface), 0.7); }
 .sf-pick:hover:not(:disabled), .sf-pick[aria-expanded='true'] { background: rgba(var(--v-theme-on-surface), 0.06); }
 .sf-pick .v-icon { opacity: 0.55; }
 .sf-remove--hidden { visibility: hidden; }
-/* Zeitraum: zwei Datumsfelder brauchen die volle Breite. */
-.sf-rules__list--slim .sf-rule-row--range { grid-template-columns: auto minmax(0, 1fr) auto; }
-.sf-rules__list--slim .sf-rule-row--range .sf-rule-row__value { grid-column: 1 / 3; grid-row: 2; margin: 2px 0 0; }
+.sf-rules__list--slim .sf-rule-row > .v-btn { color: rgba(var(--v-theme-on-surface), 0.55); }
+.sf-rules__list--slim .sf-rule-row > .v-btn:is(:hover, :focus-visible) { color: rgb(var(--v-theme-on-surface)); }
 .sf-rule-row--invalid .sf-rule-row__value :deep(.v-field) {
   box-shadow: inset 0 0 0 1px rgb(var(--v-theme-error));
 }
@@ -404,20 +426,15 @@ function setRuleRange(ruleId, key, nextValue) {
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  margin-left: -2px;
+  margin-left: -8px;
   border-radius: 8px;
   font-size: 0.84rem;
   font-weight: 600;
   color: rgb(var(--v-theme-primary));
 }
 .sf-add-link:hover:not(:disabled) { background: rgba(var(--v-theme-primary), 0.08); }
-@container (max-width: 340px) {
-  .sf-rules__list--slim .sf-rule-row { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .sf-rules__list--slim .sf-rule-row__value { grid-column: 1 / 3; grid-row: 2; margin-left: 0; }
-}
-
 @media (max-width: 760px) {
-  .sf-rule-row {
+  .sf-rules__list:not(.sf-rules__list--slim) .sf-rule-row {
     grid-template-columns: 1fr;
     gap: 8px;
   }

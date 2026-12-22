@@ -439,3 +439,50 @@ test('every visible card takes part when the view changes, also after scrolling'
     await expect.poll(() => page.evaluate(() => document.querySelector('.directory').getAnimations({ subtree: true }).length)).toBe(0);
   }
 });
+
+test('the rules panel shows matches directly and flags blank conditions', async ({ page }) => {
+  const file = {
+    id: 'case-1', title: 'Verkehr', description: '', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A',
+    default_view: 'overview', document_count: 0, previews: [], links: [], events: [], rules_enabled: true,
+    rules_json: { version: 1, group: { op: 'AND', rules: [{ field: 'document_type', op: 'equals', value: 'Ordnungswidrigkeit' }] } },
+  };
+  const previews = [];
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+    if (path === '/api/case-files/case-1/rules/preview') {
+      const { group } = route.request().postDataJSON().rules_json;
+      previews.push(group);
+      const none = group.rules.length > 1 && group.op === 'AND';
+      return route.fulfill({ json: { total: none ? 0 : 12, excluded: 0, manual: 0, items: none ? [] : [
+        { document_id: 'd1', title: 'Anhörungsbogen', document_date: '2026-11-14', sender: 'Bußgeldstelle' },
+        { document_id: 'd2', title: 'Bußgeldbescheid', document_date: '2026-10-02', sender: 'Stadtverwaltung' },
+      ] } });
+    }
+    if (path === '/api/document-types' || path === '/api/tags') return route.fulfill({ json: [] });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await openWorkspace(page);
+  await page.getByRole('button', { name: /Verkehr öffnen/ }).click({ button: 'right' });
+  await page.getByText('Regeln bearbeiten', { exact: true }).click();
+  const editor = page.getByRole('dialog').filter({ hasText: 'Dossier bearbeiten' });
+  const matches = editor.getByRole('region', { name: 'Passende Dokumente' });
+  await expect(matches.getByText('12 Treffer', { exact: true })).toBeVisible();
+  await expect(matches.getByText('Anhörungsbogen', { exact: true })).toBeVisible();
+  await expect(matches.getByText('und 10 weitere')).toBeVisible();
+  await expect(editor.getByRole('group', { name: 'Es müssen zutreffen' })).toHaveCount(0);
+
+  await editor.getByRole('button', { name: 'Bedingung', exact: true }).click();
+  await page.locator('.pm-menu').getByText('Titel', { exact: true }).click();
+  await expect(editor.getByText('zählt noch nicht mit')).toBeVisible();
+  await expect(matches.getByText('12 Treffer', { exact: true })).toBeVisible();
+
+  await editor.getByPlaceholder('Wert', { exact: true }).fill('Parken');
+  await expect(editor.getByText('zählt noch nicht mit')).toHaveCount(0);
+  await expect(matches.getByText(/Noch passt kein Dokument/)).toBeVisible();
+  const any = editor.getByRole('button', { name: 'Mindestens eine', exact: true });
+  await any.click();
+  await expect(any).toHaveAttribute('aria-pressed', 'true');
+  await expect(matches.getByText('Bußgeldbescheid', { exact: true })).toBeVisible();
+  await expect.poll(() => previews.at(-1).op).toBe('OR');
+});
