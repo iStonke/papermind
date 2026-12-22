@@ -490,18 +490,42 @@
               :disabled="isCommitting || Boolean(stagingStore.pendingCommit)" @accept="acceptMetadataProposal(field)" @dismiss="dismissMetadataProposal(field)" />
           </template>
           <template #after-name>
-            <div v-if="archiveTitle && !archiveTitleAccepted" class="isd-archive-title" role="group"
-              aria-label="Optionaler Namensvorschlag aus dem Archiv" :title="archiveTitleSourcesText" @keydown.enter.stop>
-              <v-icon size="14" aria-hidden="true">mdi-archive-outline</v-icon>
-              <span class="isd-archive-title__name" :title="`${archiveTitle.title}\n\n${archiveTitleSourcesText}`">{{ archiveTitle.title }}<span v-if="archiveTitle.needs_year"
-                class="isd-archive-title__hint"> · Jahr ergänzen</span></span>
-              <button type="button" class="isd-archive-title__accept" :disabled="archiveTitleLocked"
-                @click="acceptArchiveTitle">Übernehmen</button>
-              <button type="button" class="isd-archive-title__dismiss" aria-label="Namensvorschlag ausblenden"
-                title="Ausblenden" @click="dismissArchiveTitle">
-                <v-icon size="14" aria-hidden="true">mdi-close</v-icon>
-              </button>
-            </div>
+            <Transition name="isd-archive-expand">
+              <div v-if="archiveTitle && !archiveTitleAccepted" class="isd-archive-expand">
+                <div class="isd-archive-title" role="group" aria-label="Optionaler Namensvorschlag aus dem Archiv" @keydown.enter.stop>
+                  <div class="isd-archive-title__proposal">
+                    <div class="isd-archive-title__name">
+                      <strong>{{ archiveTitle.title }}</strong>
+                      <span v-if="archiveTitle.needs_year" class="isd-archive-title__hint">Jahr ergänzen</span>
+                    </div>
+                    <button type="button" class="isd-archive-title__accept" :disabled="archiveTitleLocked"
+                      @click="acceptArchiveTitle">Übernehmen</button>
+                  </div>
+                  <div class="isd-archive-title__details">
+                    <button type="button" class="isd-archive-title__toggle"
+                      :aria-expanded="archiveMatchesExpanded" :aria-controls="archiveMatchesId"
+                      @click="archiveMatchesExpanded = !archiveMatchesExpanded">
+                      {{ archiveTitle.matches.length }} Archivtreffer
+                      <v-icon size="16" aria-hidden="true">{{ archiveMatchesExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+                    </button>
+                    <button type="button" class="isd-archive-title__dismiss" aria-label="Namensvorschlag ausblenden"
+                      title="Ausblenden" @click="dismissArchiveTitle">
+                      <v-icon size="14" aria-hidden="true">mdi-close</v-icon>
+                    </button>
+                  </div>
+                  <Transition name="isd-archive-expand">
+                    <div v-show="archiveMatchesExpanded" :id="archiveMatchesId" class="isd-archive-expand">
+                      <ul class="isd-archive-title__matches" role="list" aria-label="Passende Archivdokumente">
+                        <li v-for="match in archiveTitle.matches" :key="match.id">
+                          <span>{{ match.title }}</span>
+                          <time v-if="match.document_date" :datetime="match.document_date">{{ isoToGermanDate(match.document_date) }}</time>
+                        </li>
+                      </ul>
+                    </div>
+                  </Transition>
+                </div>
+              </div>
+            </Transition>
           </template>
           <template #correspondent-empty><v-list-item title="Kein Korrespondent gefunden" /></template>
           <template #correspondent-append>
@@ -894,6 +918,8 @@ const archiveTitleRequest = computed(() => {
   return JSON.stringify({ id: doc.id, revision, payload: { title: searchTitle, subject, document_date: documentDate } });
 });
 const archiveTitleResult = shallowRef(null);
+const archiveMatchesExpanded = ref(false);
+const archiveMatchesId = `import-archive-matches-${useId()}`;
 // Ausgeblendete Vorschläge bleiben für dieses Dokument verborgen; der Vorschlag ist rein optional.
 const dismissedArchiveTitles = ref(new Set());
 const archiveTitleKey = (doc, title) => `${doc?.id}\u0000${title}`;
@@ -902,19 +928,17 @@ const archiveTitle = computed(() => {
   return suggestion && !dismissedArchiveTitles.value.has(archiveTitleKey(primaryDocument.value, suggestion.title)) ? suggestion : null;
 });
 const archiveTitleLocked = computed(() => isCommitting.value || Boolean(stagingStore.pendingCommit) || correspondentDialogOpen.value);
-const archiveTitleSourcesText = computed(() => {
-  const matches = archiveTitle.value?.matches || [];
-  return matches.length ? `Wie im Archiv:\n${matches.map(match => `${match.title}${match.document_date ? ` (${isoToGermanDate(match.document_date)})` : ''}`).join('\n')}` : '';
-});
 function dismissArchiveTitle() {
   const title = archiveTitle.value?.title;
   if (!title) return;
+  archiveMatchesExpanded.value = false;
   dismissedArchiveTitles.value = new Set(dismissedArchiveTitles.value).add(archiveTitleKey(primaryDocument.value, title));
 }
 const archiveTitleAccepted = computed(() => importForm.value.aiFilled.title === 'Archiv'
   && primaryDocument.value?.title === archiveTitle.value?.title);
 watch(archiveTitleRequest, (request, _previous, onCleanup) => {
   archiveTitleResult.value = null;
+  archiveMatchesExpanded.value = false;
   if (!request) return;
   const controller = new AbortController();
   const timer = window.setTimeout(async () => {
@@ -934,12 +958,13 @@ watch(archiveTitleRequest, (request, _previous, onCleanup) => {
   });
 }, { immediate: true });
 
-function acceptArchiveTitle() {
+function acceptArchiveTitle(event) {
   const doc = primaryDocument.value;
   const proposal = archiveTitle.value;
-  if (!doc || !proposal || isCommitting.value || stagingStore.pendingCommit || correspondentDialogOpen.value) return;
+  if (!doc || !proposal || archiveTitleLocked.value || archiveTitleAccepted.value) return;
+  archiveMatchesExpanded.value = false;
   writeChosenMetadata(doc, 'title', proposal.title, 'Archiv');
-  if (proposal.needs_year) void nextTick(() => document.querySelector('.isd-props [data-field="name"] input')?.focus());
+  if (proposal.needs_year || event.detail === 0) void nextTick(() => document.querySelector('.isd-props [data-field="name"] input')?.focus());
 }
 function acceptMetadataProposal(field) {
   const doc = primaryDocument.value;
@@ -4252,6 +4277,7 @@ function getFlightOrigin() {
 defineExpose({
   openDialog,
   openStartScreen,
+  startScan: () => emitScan('page'),
   isSourceChoicePending: () => sourceChoicesRequested.value,
   openWithFiles,
   openWithRemoteSources,
@@ -4458,32 +4484,81 @@ onBeforeUnmount(() => {
 }
 .isd-mail-origin .v-icon { flex: none; color: rgb(var(--v-theme-primary)); }
 .isd-mail-origin strong { font-weight: 600; color: rgb(var(--v-theme-on-surface)); }
-.isd-archive-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.isd-archive-expand {
+  display: grid;
+  grid-template-rows: 1fr;
   min-width: 0;
-  margin-top: 4px;
+}
+.isd-archive-expand > * { min-height: 0; }
+.isd-archive-expand-enter-active,
+.isd-archive-expand-leave-active { transition: grid-template-rows 180ms ease, opacity 150ms ease; }
+.isd-archive-expand-enter-active > *,
+.isd-archive-expand-leave-active > * { overflow: hidden; }
+.isd-archive-expand-enter-from,
+.isd-archive-expand-leave-to { grid-template-rows: 0fr; opacity: 0; }
+.isd-archive-expand-leave-active { pointer-events: none; }
+:global(.pm-no-animations .isd-archive-expand-enter-active),
+:global(.pm-no-animations .isd-archive-expand-leave-active) { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .isd-archive-expand-enter-active,
+  .isd-archive-expand-leave-active { transition: none; }
+}
+
+.isd-archive-title {
   color: var(--pm-muted);
   font-size: 12px;
 }
-.isd-archive-title > .v-icon { flex: none; opacity: .7; }
-.isd-archive-title__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.isd-archive-title__hint { color: var(--pm-muted); }
+.isd-archive-title__details,
+.isd-archive-title__proposal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.isd-archive-title__proposal { padding-top: 6px; }
+.isd-archive-title__name {
+  min-width: 0;
+  color: rgb(var(--v-theme-on-surface));
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.isd-archive-title__name strong { font-weight: 600; }
+.isd-archive-title__hint { display: block; color: var(--pm-muted); font-size: 12px; }
 .isd-archive-title button {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 6px;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 6px;
 }
-.isd-archive-title__accept { padding: 1px 4px; color: rgb(var(--v-theme-primary)) !important; font-weight: 600; }
-.isd-archive-title__dismiss { display: inline-flex; padding: 2px; opacity: .6; }
-.isd-archive-title button:hover { background: rgba(var(--v-theme-on-surface), .06); opacity: 1; }
-.isd-archive-title button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
+.isd-archive-title button.isd-archive-title__accept { color: rgb(var(--v-theme-primary)); font-weight: 600; }
+.isd-archive-title button.isd-archive-title__toggle { padding-inline-start: 0; }
+.isd-archive-title button:hover:not(:disabled) { background: rgba(var(--v-theme-on-surface), .06); }
+.isd-archive-title button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 .isd-archive-title button:disabled { opacity: .4; cursor: default; }
+.isd-archive-title__matches {
+  margin: 0;
+  padding: 4px 0 0;
+  border-top: 1px solid var(--pm-divider);
+  list-style: none;
+}
+.isd-archive-title__matches li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+.isd-archive-title__matches time { font-size: 11px; }
 @media (any-pointer: coarse) {
   .isd-archive-title button { min-height: 44px; min-width: 44px; }
 }
