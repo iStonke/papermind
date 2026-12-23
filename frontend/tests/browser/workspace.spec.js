@@ -103,6 +103,38 @@ async function login(page, path = '/') {
   await expect(page.getByRole('button', { name: 'Einstellungen', exact: true }).first()).toBeVisible();
 }
 
+test('workspace header icon actions keep their compact size with lazy-loaded styles', async ({ page }) => {
+  const { settings } = await mockApi(page);
+  settings.ui.start_view = 'case-files';
+  settings.ui.notes_default_view = 'list';
+  await page.route('**/api/case-files', route => route.fulfill({ json: {
+    categories: [{ value: 'general', title: 'Allgemein', icon: 'mdi-folder-outline', color: '#5B6E9A' }],
+    items: [{ id: 'case-1', title: 'Prüfdossier', category: 'general', icon: 'mdi-folder-outline',
+      color: '#5B6E9A', is_favorite: true, document_count: 0 }],
+  } }));
+
+  await login(page, '/dossiers');
+  const dossierHeader = page.locator('.panel-dossiers .pm-list-header');
+  const actions = dossierHeader.locator('.pm-header-icon-btn');
+  await expect(actions).toHaveCount(3);
+  for (const action of await actions.all()) {
+    await expect(action).toHaveCSS('width', '36px');
+    await expect(action).toHaveCSS('height', '36px');
+  }
+  await expect(dossierHeader).toHaveCSS('height', '57px');
+
+  const sidebar = page.locator('.panel-left');
+  await sidebar.getByText('Alle Dokumente', { exact: true }).click();
+  const documentView = page.locator('.panel-middle__header .list-header-viewmode--documents');
+  await expect(documentView).toHaveCSS('width', '36px');
+  await expect(documentView).toHaveCSS('height', '36px');
+
+  await sidebar.getByText('Alle Notizen', { exact: true }).click();
+  const notesSettings = page.getByRole('button', { name: 'Notizen verwalten', exact: true });
+  await expect(notesSettings).toHaveCSS('width', '36px');
+  await expect(notesSettings).toHaveCSS('height', '36px');
+});
+
 const startViews = [
   { label: 'Übersicht', value: 'dashboard', path: '/', selector: '.workspace--dashboard' },
   { label: 'Dossiers', value: 'case-files', path: '/dossiers', selector: '.panel-dossiers' },

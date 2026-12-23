@@ -578,6 +578,61 @@ test('only the docked dossier PDF preview hides the page-count badge', async ({ 
   await expect(expanded.getByTitle('2 Seiten', { exact: true })).toBeVisible();
 });
 
+test('one dossier participant shows documents directly and keeps participant actions', async ({ page }) => {
+  const documentTitle = 'Übergabeprotokoll und zusätzliche Hinweise zur Wohnung im Dezember';
+  const role = 'Vermittlung und Verwaltung der langfristigen Finanzierung für alle Wohneinheiten';
+  const base = {
+    category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A', default_view: 'people', events: [],
+  };
+  const withDocument = {
+    ...base, id: 'case-1', title: 'Wohnung', document_count: 1,
+    links: [{
+      id: 'link-1', document_id: 'doc-1', title: documentTitle, origin: 'manual',
+      sender: 'Nordbau', sender_id: 'office', document_date: '2026-02-01',
+    }],
+  };
+  const withoutDocuments = {
+    ...base, id: 'case-2', title: 'Hausverwaltung', document_count: 0,
+    links: [{ id: 'link-2', correspondent_id: 'manager', title: 'Bank', role }],
+  };
+  const files = [withDocument, withoutDocuments];
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: files } });
+    const file = files.find(item => pathname === '/api/case-files/' + item.id);
+    if (file) return route.fulfill({ json: file });
+    if (pathname.endsWith('/file')) return route.fulfill({ contentType: 'application/pdf', body: syntheticDocumentPdf() });
+    return route.fulfill({ json: { items: [] } });
+  });
+
+  await openWorkspace(page);
+  await page.getByRole('button', { name: 'Wohnung öffnen', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Dokumente von Nordbau' });
+  const document = panel.getByRole('button', { name: documentTitle + ' groß anzeigen' });
+  await expect(document).toBeVisible();
+  const title = document.getByText(documentTitle, { exact: true });
+  await expect(title).toHaveCSS('display', 'block');
+  expect(await title.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
+  await expect(page.getByRole('list', { name: 'Beteiligte', exact: true })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Rolle hinzufügen für Nordbau' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Profil öffnen' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Zuordnung von Nordbau lösen' })).toHaveCount(0);
+  await document.click();
+  await expect(page.getByRole('region', { name: 'Vorschau: ' + documentTitle })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Dossiers', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.getByRole('button', { name: 'Hausverwaltung öffnen', exact: true }).click();
+  const emptyPanel = page.getByRole('region', { name: 'Dokumente von Bank' });
+  await expect(emptyPanel.getByText('Keine Dokumente.', { exact: true })).toBeVisible();
+  const roleLabel = emptyPanel.getByRole('button', { name: 'Rolle bearbeiten für Bank' }).getByText(role, { exact: true });
+  await expect(roleLabel).toHaveCSS('white-space', 'normal');
+  expect(await roleLabel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await expect(emptyPanel.getByRole('button', { name: 'Zuordnung von Bank lösen' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Beteiligte', exact: true })).toHaveCount(0);
+});
+
 test('participants reuse the member tiles with a document panel below the row', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

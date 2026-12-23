@@ -130,8 +130,9 @@ body:has(> .v-overlay-container > .v-dialog.v-overlay--active) .papermind-app.v-
    Standard: color="primary" + variant="tonal" + icon. Dichte Aktionsgruppen
    ergänzen pm-header-icon-btn--quiet und variant="text". In beiden Fällen
    wird ein explizites 20-px-Icon verwendet. Die verbindliche UI-Regel steht
-   in docs/design/README.md unter „Kompakte Kopfzeilenaktionen“. */
-.pm-header-icon-btn.v-btn {
+   in docs/design/README.md unter „Kompakte Kopfzeilenaktionen“.
+   :root hält die Geometrie auch bei später geladenem VBtn.css stabil. */
+:root .pm-header-icon-btn.v-btn {
   flex: none;
   width: 36px;
   min-width: 36px;

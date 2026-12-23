@@ -8,7 +8,9 @@
   am Ende nach. Das Laden der Dokumente bleibt beim Aufrufer.
 -->
 <template>
-  <div ref="rootEl" class="cdg" :class="[`cdg--${size}`, `cdg--${layout}`, { 'cdg--frameless': frameless, 'cdg--fanned': fanned, 'is-fan-waiting': fanWaiting }]">
+  <div ref="rootEl" class="cdg" :class="[`cdg--${size}`, `cdg--${layout}`, {
+    'cdg--frameless': frameless, 'cdg--wrap-titles': wrapTitles, 'cdg--fanned': fanned, 'is-fan-waiting': fanWaiting,
+  }]">
     <p v-if="failed && !documents.length" class="cdg__state" role="alert">
       Dokumente konnten nicht geladen werden.
       <button type="button" class="cdg__link" @click="emit('retry')">Erneut versuchen</button>
@@ -108,6 +110,7 @@ const props = defineProps({
   externalPreview: Boolean,
   /** Ohne Karte: das Blatt liegt direkt auf der Fläche, Titel und Datum darunter. */
   frameless: Boolean,
+  wrapTitles: Boolean,
   /** Mehrere Blätter beim Erscheinen auffächern; liefert das Element, aus dem der Stapel kommt. */
   fanFrom: { type: Function, default: null },
   previewContainer: { type: String, default: undefined },
@@ -311,6 +314,7 @@ function formatDate(iso) {
   overflow-wrap: anywhere;
 }
 .cdg--regular .cdg-doc__title { font-size: 0.84rem; }
+.cdg--wrap-titles .cdg-doc__title { display: block; height: auto; overflow: visible; }
 /* Dokumenttyp-Chip wie in den Mitglieder-Kacheln: neutral umrandet. */
 .cdg-doc__type {
   min-width: 0;
