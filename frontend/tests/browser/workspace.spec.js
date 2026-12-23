@@ -1189,7 +1189,7 @@ test('dashboard header offers colored import and note quick actions', async ({ p
     await route.fulfill({ json: { id: noteId, last_opened_at: '2026-09-24T12:00:01Z' } });
   });
   await login(page);
-  await page.getByText('Übersicht', { exact: true }).first().click();
+  await page.getByRole('button', { name: 'Übersicht', exact: true }).click();
 
   const actions = page.locator('.dash-head__actions');
   const importButton = actions.getByRole('button', { name: 'Dokument importieren', exact: true });

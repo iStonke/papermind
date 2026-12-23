@@ -441,28 +441,17 @@
             <div class="pm-setting-row pm-setting-row--column settings-sidebar-quick">
               <div class="pm-setting-content">
                 <div class="pm-setting-label">Schnellaktionen</div>
-                <div class="pm-setting-description">Symbole unter der Suche. Ohne Auswahl wird die Leiste ausgeblendet.</div>
+                <div class="pm-setting-description">Wähle die weiteren Symbole unter der Suche.</div>
               </div>
               <SidebarQuickActionsEditor />
             </div>
 
             <div class="settings-sidebar-group settings-sidebar-main">
               <div class="settings-sidebar-group-head">
-                <div class="pm-setting-label">Übersicht &amp; Arbeitsbereiche</div>
-                <div class="pm-setting-description">Die Übersicht steht ganz oben. Darunter folgen die Arbeitsbereiche für Notizen und Dokumente.</div>
+                <div class="pm-setting-label">Arbeitsbereiche</div>
+                <div class="pm-setting-description">Dossiers, Wissen und Lernraum bündeln Inhalte aus Notizen und Dokumenten.</div>
               </div>
               <div class="settings-sidebar-group-list">
-                <div class="pm-setting-row settings-sidebar-library-row">
-                  <span class="settings-sidebar-entry-icon" aria-hidden="true">
-                    <v-icon size="18">mdi-view-dashboard-outline</v-icon>
-                  </span>
-                  <div class="pm-setting-content">
-                    <div class="pm-setting-label">Übersicht</div>
-                    <div class="pm-setting-description">Startpunkt für Status, Aktivitäten und Schnellzugriffe.</div>
-                  </div>
-                  <span class="settings-sidebar-fixed">Immer sichtbar</span>
-                </div>
-
                 <div class="pm-setting-row settings-sidebar-library-row">
                   <span class="settings-sidebar-entry-icon" aria-hidden="true">
                     <v-icon size="18">mdi-folder-clock-outline</v-icon>

@@ -241,7 +241,12 @@
                 @click:clear="clearGlobalSearch"
               />
             </div>
-            <SidebarQuickActions :collapsed="sidebarCollapsed" :scanner-available="Boolean(importScanner?.id)" />
+            <SidebarQuickActions
+              :collapsed="sidebarCollapsed"
+              :overview-active="isDashboardView"
+              :scanner-available="Boolean(importScanner?.id)"
+              @open-overview="handleSidebarViewSelect('dashboard')"
+            />
           </template>
 
           <template #foot>
@@ -348,7 +353,7 @@
         <LernraumWorkspace v-if="isLernraumRoute" class="panel panel-lernraum" />
 
         <DashboardView
-          v-if="!isCaseFilesRoute && !isWikiRoute && !isLernraumRoute && activeView === 'dashboard'"
+          v-if="isDashboardView"
           class="panel panel-dashboard"
           @import-document="openImport"
           @create-note="createNoteFromCommandPalette"
@@ -2468,6 +2473,9 @@ const trashFootLabel = computed(() => {
 });
 
 const activeView = ref('all');
+const isDashboardView = computed(() =>
+  !isCaseFilesRoute.value && !isWikiRoute.value && !isLernraumRoute.value && activeView.value === 'dashboard'
+);
 const activeNoteView = ref('all');
 // Tag-Trefferseite (T3): kombinierte Ansicht Dokumente + Notizen für ein Tag.
 const tagViewTagId = ref(null);

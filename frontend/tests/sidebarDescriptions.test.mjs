@@ -16,7 +16,7 @@ test('sidebar setting sublines describe their areas instead of repeating visibil
   const descriptions = [...sidebarSection.matchAll(/class="pm-setting-description">([\s\S]*?)<\/div>/g)]
     .map((match) => plainText(match[1]));
 
-  assert.equal(descriptions.length, 19);
+  assert.equal(descriptions.length, 18);
   for (const description of descriptions) {
     assert.doesNotMatch(description, /\banzeigen\b|Eintrag in der Seitenleiste/i);
     assert.ok(description.length >= 35, `Description is too short: ${description}`);
@@ -28,7 +28,6 @@ test('sidebar setting sublines describe their areas instead of repeating visibil
 
 test('sidebar settings mirror the navigation icons beside their entries', () => {
   for (const icon of [
-    'mdi-view-dashboard-outline',
     'mdi-folder-clock-outline',
     'mdi-brain',
     'mdi-tray-arrow-down',
@@ -51,7 +50,7 @@ test('sidebar setting groups use spaced separators between the main areas', () =
 });
 
 test('sidebar settings follow the sidebar hierarchy: workspaces, notes, documents, further sections', () => {
-  const order = ['Übersicht &amp; Arbeitsbereiche', '>Notizen<', '>Dokumente<', 'Weitere Bereiche']
+  const order = ['>Arbeitsbereiche<', '>Notizen<', '>Dokumente<', 'Weitere Bereiche']
     .map((label) => sidebarSection.indexOf(label));
   assert.ok(order.every((index) => index >= 0), `missing group: ${order}`);
   assert.deepEqual([...order].sort((a, b) => a - b), order);

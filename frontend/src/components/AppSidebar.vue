@@ -5,22 +5,6 @@
     </div>
 
     <div class="sidebar-scroll" @mouseleave="scheduleFlyoutClose">
-    <!-- Übersicht: Startseite, steht allein über allen Rubriken -->
-    <v-list nav density="compact" class="views-list views-list--standalone" @mouseenter="onRailSectionEnter(null, $event)">
-      <SidebarItem
-        item-class="sidebar-item--primary sidebar-item--plain-label"
-        :active="isViewActive('dashboard')"
-        @click="emit('select-view', 'dashboard')"
-      >
-        <template #icon>
-          <v-icon size="18">mdi-view-dashboard-outline</v-icon>
-        </template>
-        Übersicht
-      </SidebarItem>
-    </v-list>
-
-    <v-divider v-if="hasWorkspaceEntries" class="sidebar-section-divider" />
-
     <!-- Arbeitsbereiche: quellenübergreifende Orte, keine Datenquellen -->
     <v-list v-if="hasWorkspaceEntries" nav density="compact" class="views-list" @mouseenter="onRailSectionEnter('arbeitsbereiche', $event)">
       <div class="sidebar-section-header sidebar-section-header--static">
@@ -65,7 +49,7 @@
 
     </v-list>
 
-    <v-divider class="sidebar-section-divider sidebar-section-divider--after-uebersicht" />
+    <v-divider v-if="hasWorkspaceEntries" class="sidebar-section-divider" />
 
     <template v-for="(section, idx) in sidebarLayout" :key="section.key">
       <v-divider v-if="idx > 0" class="sidebar-section-divider" />

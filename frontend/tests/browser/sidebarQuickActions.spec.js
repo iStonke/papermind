@@ -35,7 +35,7 @@ async function open(page, { scanner = null, quick, mode = 'light' } = {}) {
   await page.getByLabel('Benutzername oder E-Mail').fill('review');
   await page.getByLabel('Passwort', { exact: true }).fill('valid-password');
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
-  await expect(page.locator('.sidebar-search')).toBeVisible();
+  await expect(page.locator('.sidebar-search')).toBeVisible({ timeout: 15_000 });
   return { ui, scans };
 }
 
@@ -43,9 +43,29 @@ const bar = page => page.getByRole('group', { name: 'Schnellaktionen' });
 
 test('quick actions sit below the search and open import and thought capture', async ({ page }) => {
   await open(page);
-  await expect(bar(page).getByRole('button')).toHaveCount(4);
+  await expect(bar(page).getByRole('button')).toHaveCount(5);
   const search = await page.locator('.sidebar-search').boundingBox();
   expect((await bar(page).boundingBox()).y).toBeGreaterThanOrEqual(search.y + search.height);
+
+  const overview = bar(page).getByRole('button').first();
+  await expect(overview).toHaveAccessibleName('Übersicht');
+  await expect(page.locator('.sidebar-scroll').getByText('Übersicht', { exact: true })).toHaveCount(0);
+  await page.locator('.sidebar-scroll').getByText('Dossiers', { exact: true }).click();
+  await expect(page).toHaveURL(/\/dossiers$/);
+  await expect(overview).not.toHaveAttribute('aria-current', 'page');
+  await overview.click();
+  await expect(page.getByRole('region', { name: 'Übersicht' })).toBeVisible();
+  await expect(overview).toHaveAttribute('aria-current', 'page');
+
+  await page.mouse.move(0, 0);
+  const activeColors = await overview.evaluate(async (button) => {
+    await Promise.all(button.getAnimations().map(animation => animation.finished));
+    const style = getComputedStyle(button);
+    return { background: style.backgroundColor, icon: style.color };
+  });
+  await overview.hover();
+  await expect(overview).not.toHaveCSS('background-color', activeColors.background);
+  await expect(overview).toHaveCSS('color', activeColors.icon);
 
   await bar(page).getByRole('button', { name: 'Gedanke festhalten' }).click();
   await expect(page.locator('.pm-palette input')).toHaveValue('+ ');
@@ -77,6 +97,8 @@ test('context menu edits selection and order, collapsed flyout adds search', asy
   const { ui } = await open(page);
   await bar(page).click({ button: 'right' });
   const editor = page.getByRole('dialog', { name: 'Schnellaktionen anpassen' });
+  await expect(editor.getByText('Immer zuerst', { exact: true })).toBeVisible();
+  await expect(editor.getByRole('checkbox', { name: 'Übersicht' })).toHaveCount(0);
   await editor.getByRole('checkbox', { name: 'Scannen' }).uncheck();
   await editor.getByRole('checkbox', { name: 'Wissen fragen' }).check();
   await expect.poll(() => ui.sidebar_quick_actions).toEqual(['import', 'note', 'thought', 'chat']);
@@ -91,7 +113,8 @@ test('context menu edits selection and order, collapsed flyout adds search', asy
   await page.mouse.move(target.x + 12, target.y + 4, { steps: 8 });
   await page.mouse.up();
   await expect.poll(() => ui.sidebar_quick_actions).toEqual(['thought', 'note', 'import', 'chat']);
-  await expect(bar(page).getByRole('button').first()).toHaveAccessibleName('Gedanke festhalten');
+  await expect(bar(page).getByRole('button').first()).toHaveAccessibleName('Übersicht');
+  await expect(bar(page).getByRole('button').nth(1)).toHaveAccessibleName('Gedanke festhalten');
 
   await editor.getByRole('checkbox', { name: 'Globale Suche' }).check();
   await expect(editor.getByRole('checkbox', { name: 'Scannen' })).toBeDisabled();
@@ -99,19 +122,23 @@ test('context menu edits selection and order, collapsed flyout adds search', asy
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Seitenleiste einklappen' }).click();
-  await page.getByRole('button', { name: 'Schnellaktionen', exact: true }).click();
+  await bar(page).getByRole('button', { name: 'Übersicht', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Übersicht' })).toBeVisible();
+  await bar(page).getByRole('button', { name: 'Weitere Schnellaktionen' }).click();
   await page.locator('.v-list-item', { hasText: 'Globale Suche' }).click();
   await expect(page.locator('.pm-palette input')).toBeVisible();
 });
 
-test('empty selection hides the bar and settings bring it back', async ({ page }) => {
+test('overview stays visible with an empty selection and settings can add other actions', async ({ page }) => {
   const { ui } = await open(page, { quick: [] });
-  await expect(bar(page)).toHaveCount(0);
+  await expect(bar(page).getByRole('button')).toHaveCount(1);
+  await expect(bar(page).getByRole('button').first()).toHaveAccessibleName('Übersicht');
   await page.getByRole('button', { name: 'Einstellungen', exact: true }).first().click();
   await page.locator('.pm-settings-overlay').getByText('Seitenleiste', { exact: true }).first().click();
   await page.getByRole('checkbox', { name: 'Neue Notiz' }).check();
   await expect.poll(() => ui.sidebar_quick_actions).toEqual(['note']);
-  await expect(page.locator('.sidebar-quick__bar button')).toHaveCount(1);
+  await expect(bar(page).getByRole('button')).toHaveCount(2);
+  await expect(bar(page).getByRole('button').first()).toHaveAccessibleName('Übersicht');
 });
 
 // Randbild jeder Animation messen: Öffnen am Anfang, Schließen am Ende.

@@ -1,5 +1,10 @@
 <template>
   <div class="quick-editor">
+    <div class="quick-editor__row quick-editor__row--fixed">
+      <v-icon size="18">mdi-view-dashboard-outline</v-icon>
+      <span>Übersicht</span>
+      <span class="quick-editor__fixed-note">Immer zuerst</span>
+    </div>
     <ul ref="listRef" class="quick-editor__list">
       <li v-for="(key, index) in order" :key="key" class="quick-editor__row">
         <button
@@ -134,6 +139,18 @@ watch(listRef, (list, _, onCleanup) => {
   align-items: center;
   gap: 4px;
   min-height: 36px;
+}
+
+.quick-editor__row--fixed {
+  gap: 10px;
+  padding-inline-start: 28px;
+  font-size: 0.875rem;
+}
+
+.quick-editor__fixed-note {
+  margin-inline-start: auto;
+  font-size: 0.78rem;
+  color: rgba(var(--v-theme-on-surface), 0.65);
 }
 
 .quick-editor__grip {
