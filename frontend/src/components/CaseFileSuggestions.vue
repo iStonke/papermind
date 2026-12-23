@@ -3,7 +3,20 @@
     :class="{ side, 'side--empty': emptyInSidebar, 'suggestions-loaded': items.length && settingsStore.animationsEnabled }"
     :aria-label="title" aria-live="polite">
     <h2 v-if="items.length && !hideHeading">{{ title }}<span v-if="side" class="count">{{ items.length }}</span></h2>
-    <p v-if="busy">Archiv wird durchsucht …</p>
+    <template v-if="busy">
+      <span class="d-sr-only">Archiv wird durchsucht …</span>
+      <ul class="results placeholders" :class="{ 'placeholders--animated': settingsStore.animationsEnabled }" aria-hidden="true">
+        <li v-for="row in 3" :key="row">
+          <div class="preview">
+            <span class="placeholder placeholder-icon" :class="{ 'placeholder-icon--paper': kind === 'document' }" />
+            <span class="text placeholder-text">
+              <span class="placeholder placeholder-title" />
+              <span class="placeholder placeholder-detail" />
+            </span>
+          </div>
+        </li>
+      </ul>
+    </template>
     <p v-else-if="failed">Vorschläge nicht verfügbar. <button @click="retry++">Erneut versuchen</button></p>
     <PmEmptyState v-else-if="emptyInSidebar" size="sm"
       :icon="kind === 'note' ? 'mdi-note-search-outline' : 'mdi-file-search-outline'"
@@ -101,9 +114,22 @@ p, small, .detail-line { color: var(--muted); font-size: .79rem; }
 p button { text-decoration: underline; }
 .results { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 2px 24px; margin: 0 -10px; padding: 0; list-style: none; }
 li { display: flex; align-items: center; min-width: 0; padding-right: 4px; border-radius: 12px; transition: background-color var(--pm-duration-fast, 140ms) ease; }
-li:hover { background: rgba(var(--v-theme-on-surface), .045); }
+.results:not(.placeholders) li:hover { background: rgba(var(--v-theme-on-surface), .045); }
 .preview { display: flex; flex: 1; align-items: center; gap: 14px; min-width: 0; padding: 10px; border-radius: 12px; text-align: left; }
 .text { display: grid; gap: 2px; min-width: 0; }
+.placeholder { background: var(--dossier-shimmer); background-size: 200% 100%; }
+.placeholder-icon { flex: none; width: 40px; aspect-ratio: 1; border-radius: 12px; }
+.placeholder-icon--paper { width: 42px; aspect-ratio: 1 / 1.414; border-radius: 4px; }
+.placeholder-text { flex: 1; gap: 6px; }
+.placeholder-title { width: 70%; height: 14px; border-radius: 7px; }
+.placeholder-detail { width: 45%; height: 10px; border-radius: 5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .placeholders--animated .placeholder { animation: shimmer 1.6s ease-in-out infinite; }
+}
+@keyframes shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
 strong { font-size: .88rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .detail-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .badge { display: grid; place-items: center; flex: none; width: 40px; height: 40px; color: var(--ink); background: var(--wash); border-radius: 12px; font-weight: 600; }

@@ -71,6 +71,66 @@ class CaseFileIntegrationTest(unittest.TestCase):
         self.db.commit()
         self.assertEqual(api.detail(file["id"], a)["document_count"], 6)
 
+    def test_discovery_uses_recurring_titles_and_title_with_correspondent(self):
+        a, b = [api.Files(self.db, user) for user in self.users]
+        sender = Correspondent(owner_id=a.owner, name="Nordservice")
+        self.db.add(sender)
+        self.db.flush()
+        self.db.add_all([
+            Document(owner_id=a.owner, original_filename="Jahresübersicht 2023.pdf"),
+            Document(owner_id=a.owner, original_filename="scan.pdf", display_name="Jahresübersicht 2024"),
+            Document(owner_id=a.owner, original_filename="jahresübersicht 2025.pdf"),
+            Document(owner_id=a.owner, original_filename="Jahresübersicht 2022.pdf", is_deleted=True),
+            Document(owner_id=b.owner, original_filename="Jahresübersicht 2026.pdf"),
+            Document(owner_id=a.owner, original_filename="Servicebericht – Januar 2024.pdf", correspondent_id=sender.id),
+            Document(owner_id=a.owner, original_filename="Servicebericht 2024-12.pdf", correspondent_id=sender.id),
+            Document(owner_id=a.owner, original_filename="Servicebericht 13.01.2025.pdf", correspondent_id=sender.id),
+            Document(owner_id=a.owner, original_filename="Servicebericht 2026.pdf"),
+            Document(owner_id=a.owner, original_filename="Einsatznotiz.pdf", correspondent_id=sender.id),
+        ])
+        self.db.commit()
+
+        proposals = {item["title"]: item for item in api.suggest_dossiers(a)["items"]}
+        titles = proposals["Jahresübersicht"]
+        combined = proposals["Servicebericht – Nordservice"]
+        self.assertEqual(titles["document_count"], 3)
+        self.assertEqual(
+            titles["rules_json"]["group"]["rules"],
+            [{"field": "title", "op": "starts_with", "value": "Jahresübersicht"}],
+        )
+        self.assertEqual(combined["document_count"], 3)
+        self.assertEqual(combined["rules_json"]["group"]["rules"], [
+            {"field": "title", "op": "starts_with", "value": "Servicebericht"},
+            {"field": "correspondent", "op": "equals", "value": "Nordservice"},
+        ])
+        rules = combined["rules_json"]
+        self.assertEqual(api.preview_draft_rules(api.RulePreviewInput(rules_json=rules), a)["total"], 3)
+        file = api.create(api.FileInput(title="Wartung", rules_enabled=True, rules_json=rules), a)
+        self.assertEqual(file["document_count"], 3)
+        self.assertNotIn(combined["title"], [item["title"] for item in api.suggest_dossiers(a)["items"]])
+
+        self.db.add(Document(owner_id=a.owner, original_filename="Servicebericht 2027.pdf", correspondent_id=sender.id))
+        self.db.commit()
+        self.assertEqual(api.detail(file["id"], a)["document_count"], 4)
+
+    def test_discovery_keeps_a_title_suggestion_with_large_correspondent_groups(self):
+        files = api.Files(self.db, self.users[0])
+        senders = [Correspondent(owner_id=files.owner, name=f"Korrespondent {index}") for index in range(4)]
+        self.db.add_all(senders)
+        self.db.flush()
+        for sender in senders:
+            for index in range(10):
+                self.db.add(Document(owner_id=files.owner, original_filename=f"Vorgang {sender.name}-{index}.pdf",
+                                     correspondent_id=sender.id))
+        for year in range(2023, 2026):
+            self.db.add(Document(owner_id=files.owner, original_filename=f"Jahresübersicht {year}.pdf"))
+        self.db.commit()
+
+        proposals = api.suggest_dossiers(files)["items"]
+        self.assertEqual(len(proposals), 4)
+        self.assertIn("Jahresübersicht", [item["title"] for item in proposals])
+        self.assertEqual(sum(item["title"].startswith("Unterlagen zu") for item in proposals), 3)
+
     def test_scope_and_non_destructive_delete(self):
         a, b = [api.Files(self.db, user) for user in self.users]
         doc = Document(owner_id=a.owner, original_filename="test.pdf", document_date=date(2025, 1, 2),

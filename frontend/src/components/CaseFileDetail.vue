@@ -1336,12 +1336,14 @@ async function submit() {
 <style scoped src="../theme/noteListRows.css"></style>
 
 <style scoped>
-.detail {
-  --ink: color-mix(in srgb, var(--accent) 78%, rgb(var(--v-theme-on-surface)));
-  --wash: color-mix(in srgb, var(--accent) 10%, transparent);
+.detail, .note-suggestions-panel {
   --dossier-shimmer-base: color-mix(in srgb, var(--accent) 14%, transparent);
   --dossier-shimmer: linear-gradient(90deg, var(--dossier-shimmer-base) 25%,
     color-mix(in srgb, var(--accent) 30%, transparent) 50%, var(--dossier-shimmer-base) 75%);
+}
+.detail {
+  --ink: color-mix(in srgb, var(--accent) 78%, rgb(var(--v-theme-on-surface)));
+  --wash: color-mix(in srgb, var(--accent) 10%, transparent);
   position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden;
 }
 /* Vorschau: Herkunft als kleines Etikett, Aktionen als ruhige Knopfgruppe. */

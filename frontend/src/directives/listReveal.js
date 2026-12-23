@@ -1,5 +1,7 @@
 /** One entrance per list/context; no replay on typing, appending or scrolling. */
 const states = new WeakMap();
+// A stable oncePer object lets an entrance stay played when its list is remounted.
+const revealedScopes = new WeakSet();
 const EXCLUDED = '.is-new, .is-removing, .is-editing, .is-dragging, .pm-import-arrival, .document-row--just-arrived, .document-row--arrival-marker-pending, .document-row--removing';
 export const LIST_REVEAL_STEP = 55;
 export const LIST_REVEAL_DURATION = 500;
@@ -56,7 +58,8 @@ function visibleBounds(el) {
 function reveal(el, state) {
   state.frame = 0;
   if (!state.armed || state.options.ready === false) return;
-  if (disabled(el)) { stop(state); return; }
+  const { oncePer } = state.options;
+  if (disabled(el) || (oncePer && revealedScopes.has(oncePer))) { stop(state); return; }
   if (getComputedStyle(el).visibility === 'hidden') return;
   const bounds = visibleBounds(el);
   if (bounds.bottom <= bounds.top || bounds.right <= bounds.left) return;
@@ -67,6 +70,7 @@ function reveal(el, state) {
     if (rect.width && rect.height && rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right) visible.push(item);
   }
   if (!visible.length) return;
+  if (oncePer) revealedScopes.add(oncePer);
   state.armed = false;
   state.scrollTop = el.scrollTop;
   state.resize.disconnect();
@@ -96,6 +100,7 @@ function queue(el, state) {
 }
 function arm(el, state) {
   stop(state);
+  if (state.options.oncePer && revealedScopes.has(state.options.oncePer)) return;
   state.armed = true;
   state.scrollTop = el.scrollTop;
   state.mutations.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });

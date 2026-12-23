@@ -835,35 +835,36 @@ test('the favorites switch stays still with reduced motion', async ({ page }) =>
   await expect(page.locator('.record')).toHaveCount(3);
 });
 
-test('every visible card takes part when the view changes, also after scrolling', async ({ page }) => {
+test('dossiers reveal on first entry and stay visible on view changes and return from detail', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1500, height: 1000 });
+  await page.addInitScript(() => {
+    window.dossierReveals = 0;
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      if (this.matches('.directory .record') && keyframes[0]?.opacity === 0 && keyframes.at(-1)?.opacity === 1) {
+        window.dossierReveals++;
+      }
+      return animate.call(this, keyframes, options);
+    };
+  });
   await openFavorites(page, 30);
-  const change = async (label, scroll) => {
+  const revealCount = await page.evaluate(() => window.dossierReveals);
+  expect(revealCount).toBeGreaterThan(0);
+
+  for (const [label, mode] of [['Kompakt', 'compact'], ['Liste', 'list'], ['Karten', 'cards']]) {
     await page.getByRole('button', { name: /Ändern$/ }).click();
     const option = page.locator('.v-overlay--active .v-list-item').filter({ hasText: label });
-    await expect(option).toBeVisible();
-    return option.evaluate(async (item, scroll) => {
-      const frame = () => new Promise(requestAnimationFrame);
-      const root = document.querySelector('.directory');
-      root.scrollTop = scroll;
-      await frame(); await frame();
-      item.click();
-      for (let i = 0; i < 6; i++) await frame();
-      const view = root.getBoundingClientRect();
-      const visible = [...document.querySelectorAll('.record')].filter(el => {
-        const rect = el.getBoundingClientRect();
-        return rect.bottom > view.top && rect.top < view.bottom;
-      });
-      return { visible: visible.length, still: visible.filter(el => !el.getAnimations().length).length };
-    }, scroll);
-  };
-  for (const [label, scroll] of [['Kompakt', 0], ['Liste', 0], ['Karten', 0], ['Kompakt', 9999]]) {
-    const result = await change(label, scroll);
-    expect(result.visible, label).toBeGreaterThan(10);
-    expect(result.still, label).toBe(0);
-    await expect.poll(() => page.evaluate(() => document.querySelector('.directory').getAnimations({ subtree: true }).length)).toBe(0);
+    await option.click();
+    const record = page.locator('.records.' + mode + ' .record').first();
+    await expect(record).toHaveCSS('opacity', '1');
   }
+
+  await page.getByRole('button', { name: 'Dossier 1 öffnen', exact: true }).click();
+  await expect(page.locator('.directory')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Dossiers', exact: true }).click();
+  await expect(page.locator('.record').first()).toHaveCSS('opacity', '1');
+  expect(await page.evaluate(() => window.dossierReveals)).toBe(revealCount);
 });
 
 test('the rules panel shows matches directly and flags blank conditions', async ({ page }) => {

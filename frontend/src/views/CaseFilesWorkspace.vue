@@ -41,7 +41,7 @@
       </template>
     </PmListHeader>
     <div ref="directory" class="directory"
-      v-list-reveal="{ selector: '.record', key: mode, ready: !loading, speed: 1.25 }">
+      v-list-reveal="{ selector: '.record', oncePer: store, ready: !loading, speed: 1.25 }">
       <div v-if="loading" class="center" role="status"><v-progress-circular indeterminate size="24" aria-label="Laden" /></div>
       <PmEmptyState v-else-if="loadError" icon="mdi-information-outline" tone="error" title="Dossiers nicht verfügbar" :subtitle="loadError">
         <v-btn variant="text" color="primary" @click="load">Erneut versuchen</v-btn>
