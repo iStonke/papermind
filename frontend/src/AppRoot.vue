@@ -13,6 +13,7 @@ import { useRouter } from 'vue-router';
 import AppLoadingScreen from './components/AppLoadingScreen.vue';
 
 import { useAuthStore } from './stores/auth.js';
+import { leaveApp } from './utils/authTransition.js';
 
 const isDev = import.meta.env.DEV;
 const DevEnvironmentIndicator = import.meta.env.DEV
@@ -43,7 +44,7 @@ watch(
       && !isAuth
       && router.currentRoute.value.meta.requiresAuth
     ) {
-      router.push({ name: 'login' });
+      void leaveApp(() => router.push({ name: 'login' }));
     }
   }
 );

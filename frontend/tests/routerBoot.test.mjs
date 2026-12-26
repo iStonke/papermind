@@ -24,7 +24,8 @@ test('the authenticated workspace is deferred until after router boot', async ()
     'utf8',
   );
 
-  assert.match(viewSource, /defineAsyncComponent\(\(\) => import\('\.\/DocumentsWorkspace\.vue'\)\)/);
+  assert.match(viewSource, /defineAsyncComponent\(async \(\) => \{\s*const workspace = await import\('\.\/DocumentsWorkspace\.vue'\)/);
+  assert.doesNotMatch(viewSource, /^import .*DocumentsWorkspace/m);
   assert.match(viewSource, /<Suspense>/);
 });
 

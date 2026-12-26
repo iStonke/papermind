@@ -211,7 +211,7 @@
           <template #head>
             <div class="sidebar-head__top">
               <button type="button" class="sidebar-brand" aria-label="PaperMind – Startseite öffnen" @click="openConfiguredStartPage">
-                <span class="sidebar-brand__mark"><v-icon size="18">mdi-brain</v-icon></span>
+                <span class="sidebar-brand__mark"><LoginFigure small mood="pleased" /></span>
                 <span class="sidebar-brand__name">Paper<span class="sidebar-brand__accent">Mind</span></span>
               </button>
               <button
@@ -1527,6 +1527,7 @@ import { missingDocumentFields } from '../utils/documentKnowledge.js';
 import RelatedDocumentsSection from '../components/RelatedDocumentsSection.vue';
 import PreviewSwap from '../components/PreviewSwap.vue';
 import NotificationStack from '../components/NotificationStack.vue';
+import LoginFigure from '../components/LoginFigure.vue';
 import AppSidebar from '../components/AppSidebar.vue';
 import SidebarQuickActions from '../components/SidebarQuickActions.vue';
 import SidebarAccount from '../components/SidebarAccount.vue';
@@ -2692,6 +2693,9 @@ const importInboxTimingBySource = new Map();
 const isClaimingImportInbox = ref(false);
 // Unterscheidet Minimieren (Items behalten) von echtem Schließen ohne Commit (verwerfen).
 const isDocumentListSettling = ref(false);
+// Erst nach der ersten Antwort ist „leer“ eine Aussage: Direkt nach dem Anmelden
+// stehen Liste und Zähler auf 0, obwohl noch nichts geladen wurde.
+const hasLoadedDocumentList = ref(false);
 let documentListSettleTimer = null;
 let hasCompletedInitialImportInboxRefresh = false;
 let knownImportInboxItemIds = new Set();
@@ -4037,7 +4041,7 @@ const knownSectionDocumentCount = computed(() => {
 // Vorab bekannt, dass der Bereich leer ist → Platzhalter sofort zeigen, ohne den
 // Umweg über das Skelett (auf langsameren Backends wie dem Pi lief sonst der
 // Skelett-Flash, weil der Fetch länger als die Verzögerung dauert).
-const knownEmptyTarget = computed(() => knownSectionDocumentCount.value === 0);
+const knownEmptyTarget = computed(() => hasLoadedDocumentList.value && knownSectionDocumentCount.value === 0);
 
 const showDocumentListLoadingState = computed(() =>
   !isChatView.value
@@ -4049,6 +4053,7 @@ const showDocumentListLoadingState = computed(() =>
   )
 );
 const showDocumentListEmptyState = computed(() => {
+  if (!hasLoadedDocumentList.value) return false;
   // Während des Ladens ist der noch sichtbare Bestand der ALTE Bereich – daher
   // nur die Vorhersage nutzen: bei vorab bekanntem Leer-Ziel sofort Platzhalter
   // (kein Skelett), sonst übernimmt der Lade-/Skelett-Zweig.
@@ -7264,6 +7269,7 @@ async function fetchDocuments(preferredDocumentId = null, options = {}) {
     // auflösen. Sonst räumt eine zwischenzeitlich überholte Anfrage den Zustand
     // ab, während der aktuelle Fetch noch läuft → kurzes Flackern (Liste zeigt
     // leer/alt, bevor die neuen Treffer da sind) bei sehr schnellem Filterwechsel.
+    if (generation === documentListRequestGeneration) hasLoadedDocumentList.value = true;
     if (!silent && generation === documentListRequestGeneration) {
       isLoadingDocuments.value = false;
       finishDocumentListSettle();

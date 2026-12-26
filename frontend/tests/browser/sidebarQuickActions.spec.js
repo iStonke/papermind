@@ -36,6 +36,8 @@ async function open(page, { scanner = null, quick, mode = 'light' } = {}) {
   await page.getByLabel('Passwort', { exact: true }).fill('valid-password');
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
   await expect(page.locator('.sidebar-search')).toBeVisible({ timeout: 15_000 });
+  // Während des Anmelde-Übergangs nimmt die Seite noch keine Klicks an.
+  await expect(page.locator('html')).not.toHaveClass(/pm-auth-transition/);
   return { ui, scans };
 }
 

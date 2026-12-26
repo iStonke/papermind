@@ -99,8 +99,11 @@ async function login(page, path = '/') {
   await page.getByLabel('Benutzername oder E-Mail').fill('review');
   await page.getByLabel('Passwort', { exact: true }).fill('valid-password');
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
-  await expect(page).toHaveURL(path);
+  // Die Anmeldung wartet, bis die Arbeitsfläche geladen ist; unter Last dauert das.
+  await expect(page).toHaveURL(path, { timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Einstellungen', exact: true }).first()).toBeVisible();
+  // Während des Übergangs nimmt die Seite noch keine Klicks an.
+  await expect(page.locator('html')).not.toHaveClass(/pm-auth-transition/);
 }
 
 test('workspace header icon actions keep their compact size with lazy-loaded styles', async ({ page }) => {
@@ -828,7 +831,8 @@ test('trash treats Cmd and Ctrl clicks as single selection', async ({ page }) =>
 test('failed login stays usable, successful login opens workspace', async ({ page }) => {
   await mockApi(page);
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  // pdf.js meldet aus seinem eigenen Worker, wenn die Vorschau mitten im Laden verlassen wird.
+  page.on('pageerror', (error) => { if (error.message !== 'Worker was terminated') errors.push(error.message); });
   await page.goto('/login');
   await page.getByLabel('Benutzername oder E-Mail').fill('review');
   await page.getByLabel('Passwort', { exact: true }).fill('wrong-password');
@@ -1334,8 +1338,9 @@ test('global tag and document type results lead to their filtered lists', async 
   await expect(page.getByRole('heading', { name: 'Suchergebnisse' })).toBeVisible();
   await page.locator('.global-results__chip', { has: page.locator('.global-results__chip-label', { hasText: /^Rechnungstyp$/ }) }).click();
   await page.getByPlaceholder('Überall suchen …').fill('');
-  await expect(page.getByLabel('Dokumenttypenliste durchsuchen')).toHaveValue('Rechnungstyp');
-  await expect(page.locator('.tag-row').filter({ hasText: 'Rechnungstyp' })).toBeVisible();
+  const types = page.getByRole('region', { name: 'Dokumenttypen', exact: true });
+  await expect(types.getByRole('button', { name: 'Rechnungstyp 1 Dokument' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(types.getByRole('heading', { name: 'Rechnungstyp', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Suchergebnisse' })).toHaveCount(0);
 });
 

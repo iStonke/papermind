@@ -1,0 +1,26 @@
+/* Übergang Anmeldung ↔ App, siehe utils/authTransition.js (dort auch die Flugbahn).
+   Alles hängt an der Klasse, damit andere Seitenübergänge unberührt bleiben. */
+.pm-auth-transition::view-transition-group(pm-auth-mark),
+.pm-auth-transition::view-transition-group(pm-auth-name) {
+  z-index: 1;
+  animation-duration: 600ms;
+}
+/* Unterwegs voll sichtbar, erst kurz vor der Landung ins Gegenstück übergehen. */
+.pm-auth-transition::view-transition-old(pm-auth-mark),
+.pm-auth-transition::view-transition-old(pm-auth-name) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: pm-auth-land 600ms linear both;
+}
+/* Kleine Unterschiede in der Laufweite gleicht die Streckung aus. */
+.pm-auth-transition::view-transition-old(pm-auth-name) { object-fit: fill; }
+.pm-auth-transition::view-transition-old(root),
+.pm-auth-transition::view-transition-new(root) {
+  animation-duration: 460ms;
+  animation-timing-function: ease;
+}
+@keyframes pm-auth-land {
+  0%, 92% { opacity: 1; }
+  100% { opacity: 0; }
+}

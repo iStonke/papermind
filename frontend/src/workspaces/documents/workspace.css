@@ -106,15 +106,13 @@
   letter-spacing: 0.01em;
 }
 
+/* Gleiches Seitenverhältnis wie in der Anmeldung (4:5), damit das Blatt beim
+   Übergang deckungsgleich landet. Der Rand verhindert, dass die Zeile wächst. */
 .sidebar-brand__mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--pm-accent);
-  color: var(--pm-accent-contrast);
+  flex: none;
+  width: 28px;
+  height: 35px;
+  margin: -5px -1px;
 }
 
 .sidebar-brand__name {

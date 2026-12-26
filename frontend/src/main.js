@@ -14,6 +14,7 @@ import '@fontsource-variable/source-serif-4/wght.css';
 import '@fontsource-variable/source-serif-4/wght-italic.css';
 import './style.css';
 import './theme/theme.css';
+import './theme/authTransition.css';
 import './theme/searchbar.css';
 import './theme/lists.css';
 import './theme/listHeader.css';

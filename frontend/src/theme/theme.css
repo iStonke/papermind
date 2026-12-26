@@ -97,6 +97,15 @@
   --pm-rev-add:        #8d5406;
   --pm-rev-add-soft:   #f8f0e0;
 
+  /* Gesicht auf dem Anmeldebildschirm (LoginFigure.vue) */
+  --pm-figure-paper: #e3f1f3;
+  --pm-figure-fold:  #ffffff;
+  --pm-figure-ink:   #083344;
+  --pm-figure-rule:  #bfd6db;
+  --pm-figure-text:  #006b75;
+  --pm-login-field:  #eef3f4;
+  --pm-login-error:  #a8322a;
+
   /* Flächen – weißer Inhalt, leicht getönter Leser, dunkle Tinten-Seitenleiste */
   --pm-app-surface:          #ffffff;
   --pm-content-surface:      #ffffff;
@@ -217,6 +226,15 @@
   --pm-rev-format-soft:rgba(157, 182, 230, 0.16);
   --pm-rev-add:        #dfae6b;
   --pm-rev-add-soft:   rgba(223, 174, 107, 0.16);
+
+  /* Gesicht auf dem Anmeldebildschirm (LoginFigure.vue) */
+  --pm-figure-paper: #dfecee;
+  --pm-figure-fold:  #9fc0c7;
+  --pm-figure-ink:   #0b2a33;
+  --pm-figure-rule:  #b3cbd1;
+  --pm-figure-text:  #00757f;
+  --pm-login-field:  #2d383d;
+  --pm-login-error:  #ffb4ab;
 
   /* Flächen – vier klar gestufte Ebenen (Seitenleiste am tiefsten → Liste →
      Karten am hellsten; Leser bewusst zurückgesetzt) */
@@ -434,15 +452,6 @@
 }
 .papermind-app.v-theme--light.pm-light-sidebar .sidebar-search__field input::placeholder {
   color: var(--pm-sidebar-muted);
-  opacity: 1;
-}
-.papermind-app.v-theme--light.pm-light-sidebar .sidebar-brand__mark {
-  background: var(--pm-sidebar-accent);
-  color: #ffffff;
-}
-.papermind-app.v-theme--light.pm-light-sidebar .sidebar-brand__mark .v-icon {
-  font-size: 22px !important;
-  color: inherit;
   opacity: 1;
 }
 /* Zweifarbige Wortmarke auf heller Leiste: „Paper" als tiefes Türkis statt hartem

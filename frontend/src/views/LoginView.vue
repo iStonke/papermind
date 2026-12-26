@@ -1,150 +1,118 @@
 <template>
-  <v-app theme="dark">
-    <v-main class="login-main">
-      <div class="login-glow login-glow--one" aria-hidden="true" />
-      <div class="login-glow login-glow--two" aria-hidden="true" />
-      <div class="login-glow login-glow--three" aria-hidden="true" />
-      <div class="login-glow login-glow--four" aria-hidden="true" />
-      <div class="login-glow login-glow--five" aria-hidden="true" />
+  <v-app class="papermind-app login" :class="{ 'pm-no-animations': still, 'is-register': isRegisterMode, 'is-done': done }" :theme="themeName">
+    <main class="login__stage" @pointermove="followPointer">
+      <div class="login__content">
+        <div ref="figureEl" class="login__figure">
+          <LoginFigure :mood="mood" :look-x="look.x" :look-y="look.y" :progress="username.length / 12" />
+        </div>
+        <h1 class="login__title"><span class="login__name">Paper<span class="login__accent">Mind</span></span></h1>
+        <p class="login__greeting" aria-live="polite">
+          <Transition name="login-swap" mode="out-in"><span :key="greeting">{{ greeting }}</span></Transition>
+        </p>
 
-      <div class="login-wrapper">
-        <v-card class="login-card" rounded="xl">
-          <div class="login-logo login-rise login-rise--1" aria-hidden="true">
-            <v-icon icon="mdi-brain" size="34" />
-          </div>
-          <div class="login-brand login-rise login-rise--2">PaperMind</div>
-          <div class="login-subtitle login-rise login-rise--3">
-            {{ isRegisterMode ? 'Konto erstellen' : 'Bitte anmelden' }}
+        <form class="login__form" novalidate :inert="done" @submit.prevent="submit">
+          <div class="login__field">
+            <label for="login-username">{{ isRegisterMode ? 'Benutzername' : 'Benutzername oder E-Mail' }}</label>
+            <input
+              id="login-username" ref="usernameField" v-model="username" name="username" type="text"
+              autocomplete="username" autocapitalize="none" spellcheck="false" autofocus :readonly="busy"
+              @focus="enterField('username', $event)" @blur="leaveField" @input="followCaret" @keyup="followCaret" @click="followCaret"
+            >
           </div>
 
-          <v-form @submit.prevent="submit">
-            <v-text-field
-              v-model="username"
-              label="Benutzername oder E-Mail"
-              prepend-inner-icon="mdi-account-outline"
-              variant="outlined"
-              density="compact"
-              autocomplete="username"
-              autofocus
-              :disabled="loading"
-              hide-details="auto"
-              class="mb-3 login-field login-rise login-rise--4"
-            />
-            <v-expand-transition>
-              <div v-if="isRegisterMode">
-                <v-text-field
-                  v-model="displayName"
-                  label="Anzeigename"
-                  prepend-inner-icon="mdi-card-account-details-outline"
-                  variant="outlined"
-                  density="compact"
-                  autocomplete="name"
-                  :disabled="loading"
-                  hide-details="auto"
-                  class="mb-3 login-field login-rise login-rise--4"
-                />
-                <v-text-field
-                  v-model="email"
-                  label="E-Mail (optional)"
-                  prepend-inner-icon="mdi-email-outline"
-                  variant="outlined"
-                  density="compact"
-                  autocomplete="email"
-                  :disabled="loading"
-                  hide-details="auto"
-                  class="mb-3 login-field login-rise login-rise--4"
-                />
+          <v-expand-transition>
+            <div v-if="isRegisterMode" class="login__extra">
+              <div class="login__field">
+                <label for="login-display-name">Anzeigename</label>
+                <input
+                  id="login-display-name" v-model="displayName" name="name" type="text" autocomplete="name" :readonly="busy"
+                  @focus="enterField('displayName', $event)" @blur="leaveField" @input="followCaret" @keyup="followCaret" @click="followCaret"
+                >
               </div>
-            </v-expand-transition>
-            <v-text-field
-              ref="passwordField"
-              v-model="password"
-              label="Passwort"
-              prepend-inner-icon="mdi-lock-outline"
-              :type="showPassword ? 'text' : 'password'"
-              :append-inner-icon="showPassword ? 'mdi-eye-off' : 'mdi-eye'"
-              variant="outlined"
-              density="compact"
-              :autocomplete="isRegisterMode ? 'new-password' : 'current-password'"
-              :disabled="loading"
-              hide-details="auto"
-              :class="isRegisterMode ? 'mb-3 login-field login-rise login-rise--5' : 'mb-2 login-field login-rise login-rise--5'"
-              @click:append-inner="showPassword = !showPassword"
-            />
-            <v-expand-transition>
-              <v-text-field
-                v-if="isRegisterMode"
-                v-model="passwordConfirm"
-                label="Passwort wiederholen"
-                prepend-inner-icon="mdi-lock-check-outline"
-                :type="showPassword ? 'text' : 'password'"
-                variant="outlined"
-                density="compact"
-                autocomplete="new-password"
-                :disabled="loading"
-                hide-details="auto"
-                class="mb-2 login-field login-rise login-rise--5"
-              />
-            </v-expand-transition>
+              <div class="login__field">
+                <label for="login-email">E-Mail (optional)</label>
+                <input
+                  id="login-email" v-model="email" name="email" type="email" autocomplete="email" :readonly="busy"
+                  @focus="enterField('email', $event)" @blur="leaveField" @input="followCaret"
+                >
+              </div>
+            </div>
+          </v-expand-transition>
 
-            <v-expand-transition>
-              <div
-                v-if="error"
-                class="mb-3 login-alert"
-                role="alert"
-                aria-live="assertive"
+          <div class="login__field">
+            <label for="login-password">Passwort</label>
+            <div class="login__secret">
+              <input
+                id="login-password" ref="passwordField" v-model="password" name="password"
+                :type="showPassword ? 'text' : 'password'" autocapitalize="none" spellcheck="false"
+                :autocomplete="isRegisterMode ? 'new-password' : 'current-password'" :readonly="busy"
+                @focus="enterField('password', $event)" @blur="leaveField" @input="followCaret" @keydown="checkCapsLock" @keyup="checkCapsLock"
               >
-                <v-icon
-                  icon="mdi-alert-circle-outline"
-                  size="19"
-                  class="login-alert__icon"
-                  aria-hidden="true"
-                />
-                <div class="login-alert__content">
-                  <div class="login-alert__title">{{ error.title }}</div>
-                  <div class="login-alert__text">{{ error.text }}</div>
-                </div>
+              <!-- mousedown.prevent: Der Fokus bleibt im Feld, das Blatt linst weiter. -->
+              <button type="button" class="login__reveal" :aria-label="showPassword ? 'Passwort verbergen' : 'Passwort anzeigen'" @mousedown.prevent @click="showPassword = !showPassword">
+                {{ showPassword ? 'Verbergen' : 'Anzeigen' }}
+              </button>
+            </div>
+          </div>
+
+          <v-expand-transition>
+            <div v-if="isRegisterMode" class="login__extra">
+              <div class="login__field">
+                <label for="login-password-confirm">Passwort wiederholen</label>
+                <input
+                  id="login-password-confirm" ref="passwordConfirmField" v-model="passwordConfirm" name="password-confirm"
+                  :type="showPassword ? 'text' : 'password'" autocapitalize="none" spellcheck="false" autocomplete="new-password" :readonly="busy"
+                  @focus="enterField('passwordConfirm', $event)" @blur="leaveField" @input="followCaret" @keydown="checkCapsLock" @keyup="checkCapsLock"
+                >
+              </div>
+            </div>
+          </v-expand-transition>
+
+          <div class="login__message">
+            <v-expand-transition>
+              <div v-if="error" class="login-alert" role="alert" aria-live="assertive">
+                <strong class="login-alert__title">{{ error.title }}</strong>
+                <span class="login-alert__text">{{ error.text }}</span>
               </div>
             </v-expand-transition>
+            <Transition name="login-swap">
+              <div v-if="hint && !error" class="login__hint" role="status">{{ hint }}</div>
+            </Transition>
+          </div>
 
-            <v-btn
-              type="submit"
-              color="primary"
-              block
-              size="large"
-              class="login-rise login-rise--6"
-              :loading="loading"
-              :disabled="!canSubmit"
-            >
-              {{ isRegisterMode ? 'Registrieren' : 'Anmelden' }}
-            </v-btn>
+          <button type="submit" class="login__submit" :aria-disabled="busy">
+            <Transition name="login-swap" mode="out-in"><span :key="submitLabel">{{ submitLabel }}</span></Transition>
+          </button>
 
-            <v-btn
-              type="button"
-              variant="text"
-              color="primary"
-              block
-              class="mt-2 login-rise login-rise--6"
-              :disabled="loading"
-              @click="toggleMode"
-            >
-              {{ isRegisterMode ? 'Schon ein Konto? Anmelden' : 'Neues Konto erstellen' }}
-            </v-btn>
-          </v-form>
-        </v-card>
+          <div class="login__links">
+            <button type="button" class="login__link" :disabled="busy" @click="toggleMode">
+              <Transition name="login-swap" mode="out-in"><span :key="String(isRegisterMode)">{{ isRegisterMode ? 'Schon ein Konto? Anmelden' : 'Konto erstellen' }}</span></Transition>
+            </button>
+          </div>
+        </form>
       </div>
-    </v-main>
+    </main>
   </v-app>
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useTheme } from 'vuetify';
 
+import { getBaseUrl } from '../api/client.js';
+import LoginFigure from '../components/LoginFigure.vue';
 import { useAuthStore } from '../stores/auth.js';
+import { useSettingsStore } from '../stores/settings.js';
+import { enterApp } from '../utils/authTransition.js';
+import { readBootTheme, rememberBootTheme } from '../utils/bootTheme.js';
+import { motionOff } from '../utils/expandPanel.js';
+import { figureMood, lookAtText, lookTowards } from '../utils/loginFigure.js';
 import { markSidebarStartAfterLogin } from '../utils/sidebarSelection.js';
 
 const authStore = useAuthStore();
+const settingsStore = useSettingsStore();
+const theme = useTheme();
 const router = useRouter();
 const route = useRoute();
 
@@ -158,11 +126,88 @@ const loading = ref(false);
 const isRegisterMode = ref(false);
 /** Fehler als { title, text } oder null. */
 const error = ref(null);
+const usernameField = ref(null);
 const passwordField = ref(null);
-const canSubmit = computed(() => {
-  if (!username.value.trim() || !password.value) return false;
-  if (!isRegisterMode.value) return true;
-  return password.value.length >= 8 && passwordConfirm.value.length >= 8;
+const passwordConfirmField = ref(null);
+const busy = loading;
+/** Angemeldet: Das Blatt freut sich, während die Startseite im Hintergrund lädt. */
+const done = ref(false);
+
+// ── Das Blatt ───────────────────────────────────────────────────────────────
+const MIN_PASSWORD_LENGTH = 8;
+const still = !settingsStore.animationsEnabled || motionOff();
+const figureEl = ref(null);
+const activeField = ref('');
+const capsLock = ref(false);
+const look = reactive({ x: 0, y: 0 });
+const inSecret = computed(() => ['password', 'passwordConfirm'].includes(activeField.value));
+const mood = computed(() => figureMood({
+  done: done.value,
+  busy: busy.value,
+  error: Boolean(error.value),
+  matching: isRegisterMode.value && password.value.length >= MIN_PASSWORD_LENGTH && password.value === passwordConfirm.value,
+  secret: inSecret.value,
+  revealed: showPassword.value,
+}));
+const greeting = computed(() => {
+  if (done.value) return isRegisterMode.value ? 'Schön, dass du da bist.' : 'Schön, dich zu sehen.';
+  return isRegisterMode.value ? 'Hallo, wer bist du?' : 'Hallo, wer ist da?';
+});
+const hint = computed(() => {
+  if (!inSecret.value || busy.value) return '';
+  if (capsLock.value) return 'Feststelltaste ist aktiv.';
+  return isRegisterMode.value && password.value.length < MIN_PASSWORD_LENGTH ? `Mindestens ${MIN_PASSWORD_LENGTH} Zeichen` : '';
+});
+const submitLabel = computed(() => {
+  if (loading.value || done.value) return 'Einen Moment …';
+  return isRegisterMode.value ? 'Konto erstellen' : 'Anmelden';
+});
+
+let ruler = null;
+function followCaret({ target }) {
+  ruler ||= document.createElement('canvas').getContext('2d');
+  const style = getComputedStyle(target);
+  ruler.font = `${style.fontSize} ${style.fontFamily}`;
+  // E-Mail-Felder kennen keine Schreibmarke (selectionStart ist dort null).
+  const caret = target.selectionStart ?? target.value.length;
+  Object.assign(look, lookAtText(ruler.measureText(target.value.slice(0, caret)).width, target.clientWidth - 28));
+}
+
+function enterField(name, event) {
+  activeField.value = name;
+  followCaret(event);
+}
+
+function leaveField() {
+  activeField.value = '';
+  capsLock.value = false;
+  Object.assign(look, { x: 0, y: 0 });
+}
+
+function checkCapsLock(event) {
+  capsLock.value = Boolean(event.getModifierState?.('CapsLock'));
+}
+
+/** Solange nichts getippt wird, folgt der Blick ruhig dem Mauszeiger. */
+function followPointer(event) {
+  if (event.pointerType === 'touch' || still || mood.value !== 'open' || !figureEl.value) return;
+  if (activeField.value && document.activeElement?.value) return;
+  Object.assign(look, lookTowards(figureEl.value.getBoundingClientRect(), event.clientX, event.clientY));
+}
+
+// ── Farbschema ──────────────────────────────────────────────────────────────
+// Zuletzt genutztes Schema dieses Geräts, sonst das des Systems.
+const themeName = ref(readBootTheme());
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+const syncTheme = () => { themeName.value = readBootTheme(); };
+watch(themeName, (name) => { document.documentElement.dataset.theme = name; }, { immediate: true });
+onMounted(() => {
+  document.documentElement.classList.add('pm-login-active');
+  systemTheme.addEventListener('change', syncTheme);
+});
+onBeforeUnmount(() => {
+  document.documentElement.classList.remove('pm-login-active');
+  systemTheme.removeEventListener('change', syncTheme);
 });
 
 // Fehler verschwindet, sobald der Nutzer die Eingabe korrigiert.
@@ -259,21 +304,72 @@ function toggleMode() {
   isRegisterMode.value = !isRegisterMode.value;
   password.value = '';
   passwordConfirm.value = '';
+  showPassword.value = false;
   error.value = null;
 }
 
+const pause = (ms) => new Promise((resolve) => { window.setTimeout(resolve, ms); });
+
+/** Startseite und Einstellungen vorab holen, damit kein Ladebildschirm und kein Farbwechsel dazwischenblitzt. */
+async function prepareApp() {
+  const settings = settingsStore.fetchSettings(getBaseUrl(), { silent: true })
+    .then(() => rememberBootTheme(settingsStore.settings.ui.theme_mode));
+  // Ohne Arbeitsfläche geht es nicht weiter, daher wartet das Blatt auf sie; die
+  // Einstellungen sind verzichtbar. Scheitert oder dauert etwas zu lange, lädt
+  // die App es beim Öffnen auf dem üblichen Weg.
+  await Promise.allSettled([
+    Promise.race([settings, pause(3000)]),
+    Promise.race([import('./DocumentsWorkspace.vue'), pause(12_000)]),
+  ]);
+}
+
+async function openApp() {
+  done.value = true;
+  await Promise.all([
+    pause(still ? 0 : 750),
+    prepareApp(),
+  ]);
+  const name = readBootTheme();
+  theme.global.name.value = name;
+  document.documentElement.dataset.theme = name;
+  markSidebarStartAfterLogin();
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/';
+  await enterApp(() => router.push(redirect));
+}
+
+/** Manche Passwortmanager füllen Felder, ohne ein Ereignis auszulösen. */
+function adoptAutofill() {
+  username.value ||= usernameField.value?.value || '';
+  password.value ||= passwordField.value?.value || '';
+  if (isRegisterMode.value) passwordConfirm.value ||= passwordConfirmField.value?.value || '';
+}
+
+/** Setzt den Cursor ins erste Feld, dem noch etwas fehlt. */
+function focusMissingField() {
+  let field = null;
+  if (!username.value.trim()) field = usernameField;
+  else if (!password.value) field = passwordField;
+  else if (isRegisterMode.value && password.value.length < MIN_PASSWORD_LENGTH) field = passwordField;
+  else if (isRegisterMode.value && !passwordConfirm.value) field = passwordConfirmField;
+  field?.value?.focus();
+  return Boolean(field);
+}
+
 async function submit() {
-  if (!canSubmit.value || loading.value) return;
+  if (busy.value || done.value) return;
+  adoptAutofill();
+  if (focusMissingField()) return;
   if (isRegisterMode.value && password.value !== passwordConfirm.value) {
     error.value = {
       title: 'Passwörter stimmen nicht überein',
       text: 'Bitte gib zweimal dasselbe Passwort ein.',
     };
     await nextTick();
-    passwordField.value?.focus?.();
+    passwordConfirmField.value?.focus();
     return;
   }
   loading.value = true;
+  showPassword.value = false;
   error.value = null;
   try {
     if (isRegisterMode.value) {
@@ -292,14 +388,10 @@ async function submit() {
     } else {
       await authStore.login(username.value.trim(), password.value);
     }
-    markSidebarStartAfterLogin();
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/';
-    router.push(redirect);
+    void openApp();
   } catch (err) {
     const mapped = isRegisterMode.value ? mapRegisterError(err) : mapLoginError(err);
     error.value = { title: mapped.title, text: mapped.text };
-    // Erst die Sperre lösen, dann fokussieren – ein disabled-Feld nimmt keinen
-    // Fokus an.
     loading.value = false;
     if (mapped.focusPassword) {
       await nextTick();
@@ -312,368 +404,150 @@ async function submit() {
 </script>
 
 <style scoped>
-.login-main {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  background: linear-gradient(135deg, #06131a 0%, #071824 45%, #08101b 100%);
+.login {
+  --login-bg: var(--pm-app-surface);
+  --glide: cubic-bezier(.22, 1, .36, 1);
+  background: var(--login-bg);
+  color: var(--pm-text);
 }
-
-.login-main::before,
-.login-main::after {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.login-main::before {
-  inset: -30%;
-  background:
-    radial-gradient(circle at 18% 22%, rgba(34, 211, 238, 0.34) 0 12%, transparent 36%),
-    radial-gradient(circle at 72% 34%, rgba(8, 145, 178, 0.30) 0 10%, transparent 33%),
-    radial-gradient(circle at 40% 78%, rgba(13, 148, 136, 0.30) 0 11%, transparent 35%),
-    radial-gradient(circle at 86% 76%, rgba(59, 130, 246, 0.22) 0 9%, transparent 30%);
-  opacity: 0.95;
-  animation: login-aurora-drift 14s ease-in-out infinite;
-  will-change: transform;
-}
-
-.login-main::after {
-  inset: -18%;
-  background:
-    radial-gradient(ellipse at 30% 20%, rgba(255, 255, 255, 0.06), transparent 34%),
-    radial-gradient(ellipse at 72% 82%, rgba(34, 211, 238, 0.14), transparent 42%);
-  opacity: 0.72;
-  animation: login-sheen-drift 18s ease-in-out infinite alternate;
-  will-change: transform;
-}
-
-/* Weiche Farb-Auren ohne Blur-Kacheln: Radials laufen gross ueber den Viewport,
-   damit keine rechteckigen Compositing-Artefakte sichtbar werden. */
-.login-glow {
-  position: absolute;
-  inset: -42%;
-  border-radius: 0;
-  opacity: 0.5;
-  z-index: 0;
-  pointer-events: none;
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
-  will-change: transform, opacity;
-}
-
-.login-glow--one {
-  background: radial-gradient(circle at 12% 18%, rgba(8, 145, 178, 0.5) 0%, transparent 44%);
-  animation: drift-one 11s ease-in-out infinite alternate;
-}
-
-.login-glow--two {
-  background: radial-gradient(circle at 88% 86%, rgba(34, 211, 238, 0.44) 0%, transparent 42%);
-  animation: drift-two 13s ease-in-out infinite alternate;
-}
-
-.login-glow--three {
-  opacity: 0.44;
-  background: radial-gradient(circle at 46% 56%, rgba(13, 148, 136, 0.42) 0%, transparent 40%);
-  animation: drift-three 16s ease-in-out infinite alternate;
-}
-
-.login-glow--four {
-  opacity: 0.4;
-  background: radial-gradient(circle at 78% 16%, rgba(59, 130, 246, 0.36) 0%, transparent 40%);
-  animation: drift-four 12s ease-in-out infinite alternate;
-}
-
-.login-glow--five {
-  opacity: 0.36;
-  background: radial-gradient(circle at 22% 88%, rgba(45, 212, 191, 0.36) 0%, transparent 42%);
-  animation: drift-five 14s ease-in-out infinite alternate;
-}
-
-/* Hintergrund-Auren bewegen sich jetzt frei (kein Cursor-Einfluss mehr) ueber
-   einen geschlossenen Pfad, mit kraeftigeren Wegen und mehr Rotation. */
-@keyframes login-aurora-drift {
-  0% {
-    transform: translate3d(-7%, -5%, 0) rotate(0deg) scale(1.06);
-  }
-  33% {
-    transform: translate3d(9%, 7%, 0) rotate(14deg) scale(1.22);
-  }
-  66% {
-    transform: translate3d(-5%, 10%, 0) rotate(-10deg) scale(1.14);
-  }
-  100% {
-    transform: translate3d(-7%, -5%, 0) rotate(0deg) scale(1.06);
-  }
-}
-
-@keyframes login-sheen-drift {
-  0% {
-    transform: translate3d(7%, -7%, 0) rotate(-12deg) scale(1.04);
-  }
-  100% {
-    transform: translate3d(-9%, 9%, 0) rotate(12deg) scale(1.16);
-  }
-}
-
-@keyframes drift-one {
-  0% {
-    transform: translate3d(-10vw, -8vh, 0) scale(1) rotate(0deg);
-  }
-  100% {
-    transform: translate3d(26vw, 18vh, 0) scale(1.4) rotate(14deg);
-  }
-}
-
-@keyframes drift-two {
-  0% {
-    transform: translate3d(11vw, 9vh, 0) scale(1.06) rotate(0deg);
-  }
-  100% {
-    transform: translate3d(-24vw, -22vh, 0) scale(1.46) rotate(-15deg);
-  }
-}
-
-@keyframes drift-three {
-  0% {
-    transform: translate3d(-12vw, 8vh, 0) scale(1) rotate(0deg);
-    opacity: 0.3;
-  }
-  100% {
-    transform: translate3d(20vw, -18vh, 0) scale(1.42) rotate(12deg);
-    opacity: 0.55;
-  }
-}
-
-@keyframes drift-four {
-  0% {
-    transform: translate3d(12vw, -9vh, 0) scale(1.02) rotate(0deg);
-    opacity: 0.26;
-  }
-  100% {
-    transform: translate3d(-22vw, 20vh, 0) scale(1.38) rotate(-13deg);
-    opacity: 0.5;
-  }
-}
-
-@keyframes drift-five {
-  0% {
-    transform: translate3d(-11vw, -11vh, 0) scale(1) rotate(0deg);
-    opacity: 0.22;
-  }
-  100% {
-    transform: translate3d(24vw, 16vh, 0) scale(1.36) rotate(14deg);
-    opacity: 0.5;
-  }
-}
-
-.login-wrapper {
-  position: relative;
-  z-index: 1;
-  min-height: 100vh;
+.login__stage {
+  min-height: 100dvh;
+  box-sizing: border-box;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 24px;
 }
+/* margin auto statt align-items: Auf niedrigen Bildschirmen bleibt der Anfang erreichbar. */
+.login__content { width: 100%; max-width: 340px; margin: auto; }
 
-.login-card {
+/* ── Marke ── */
+.login__figure {
+  width: 120px;
+  height: 150px;
+  margin: 0 auto 14px;
+  transition: width .5s var(--glide), height .5s var(--glide);
+}
+.is-register .login__figure { width: 80px; height: 100px; }
+.login__title {
+  margin: 0;
+  text-align: center;
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 660;
+  letter-spacing: -.025em;
+}
+/* Box so knapp wie in der Seitenleiste, damit sich beide beim Übergang decken. */
+.login__name { display: inline-block; line-height: 1; }
+.login__accent { color: var(--pm-accent); }
+.login__greeting {
+  margin: 4px 0 10px;
+  text-align: center;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--pm-muted);
+}
+.login__greeting span { display: inline-block; }
+
+/* ── Felder ── */
+.login__form { transition: opacity .35s ease; }
+.is-done .login__form { opacity: 0; }
+.login__field { padding-top: 14px; }
+.login__field label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--pm-muted);
+}
+.login__field input {
   width: 100%;
-  max-width: 420px;
-  padding: 36px 32px 32px;
-  /* Glassmorphism — staerkerer Blur + hoehere Saettigung fuer kraeftigeres Glas. */
-  background: rgba(14, 20, 32, 0.5) !important;
-  backdrop-filter: blur(40px) saturate(180%);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow:
-    0 24px 60px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.04);
-  animation: card-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  height: 46px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 7px;
+  outline: none;
+  background: var(--pm-login-field);
+  color: var(--pm-text);
+  caret-color: var(--pm-accent);
+  font: inherit;
+  font-size: 16px; /* darunter zoomt iOS beim Antippen */
+  transition: box-shadow .2s ease;
+}
+.login__field input:focus { box-shadow: 0 0 0 2px var(--pm-accent); }
+/* Ruhiges Autofill statt der gelben Browser-Flächen. */
+.login__field input:-webkit-autofill {
+  -webkit-text-fill-color: var(--pm-text);
+  box-shadow: inset 0 0 0 100px var(--pm-login-field);
+}
+.login__field input:-webkit-autofill:focus {
+  box-shadow: 0 0 0 2px var(--pm-accent), inset 0 0 0 100px var(--pm-login-field);
+}
+.login__secret { position: relative; }
+.login__secret input { padding-right: 92px; }
+.login__reveal {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+  color: var(--pm-muted);
 }
 
-@keyframes card-in {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+/* Zusatzfelder: Die Höhe gleitet, der Inhalt blendet mit. */
+.login__extra.expand-transition-enter-active,
+.login__extra.expand-transition-leave-active {
+  transition: height .5s var(--glide), opacity .3s ease !important;
 }
+.login__extra.expand-transition-enter-from,
+.login__extra.expand-transition-leave-to { opacity: 0; }
 
-/* Gestaffelter Auftritt: Logo → Titel → Felder → Button erscheinen nacheinander. */
-.login-rise {
-  animation: login-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.login-rise--1 { animation-delay: 0.10s; }
-.login-rise--2 { animation-delay: 0.17s; }
-.login-rise--3 { animation-delay: 0.23s; }
-.login-rise--4 { animation-delay: 0.31s; }
-.login-rise--5 { animation-delay: 0.39s; }
-.login-rise--6 { animation-delay: 0.48s; }
+/* ── Meldungen ── */
+.login__message { position: relative; min-height: 26px; padding-top: 4px; font-size: 14px; line-height: 20px; }
+.login__hint { position: absolute; top: 4px; left: 0; color: var(--pm-muted); }
+.login-alert__title { display: block; font-weight: 620; color: var(--pm-login-error); }
+.login-alert__text { display: block; padding-bottom: 10px; color: var(--pm-muted); }
 
-@keyframes login-rise {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.login-logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 64px;
-  height: 64px;
-  margin: 0 auto 16px;
-  border-radius: 18px;
-  color: #fff;
-  background: linear-gradient(135deg, #0891b2, #22d3ee);
-  box-shadow: 0 8px 24px rgba(34, 211, 238, 0.4);
-}
-
-/* Atmendes Logo: sanftes Heben + Glow-Puls, startet nach dem Auftritt. */
-.login-logo.login-rise {
-  animation:
-    login-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both,
-    logo-breathe 4.5s ease-in-out 1s infinite;
-}
-
-@keyframes logo-breathe {
-  0%, 100% {
-    transform: translateY(0);
-    box-shadow: 0 8px 24px rgba(34, 211, 238, 0.32);
-  }
-  50% {
-    transform: translateY(-3px);
-    box-shadow: 0 14px 32px rgba(34, 211, 238, 0.55);
-  }
-}
-
-.login-brand {
-  font-size: 1.8rem;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  text-align: center;
-  color: #ffffff;
-}
-
-.login-subtitle {
-  text-align: center;
-  color: rgba(231, 237, 246, 0.6);
-  margin-bottom: 26px;
-}
-
-/* Kompakte Felder und ein ruhiges Autofill statt der gelben Browser-Flächen. */
-.login-field {
-  --login-field-fill: #082a36;
-}
-
-.login-field :deep(.v-field) {
-  background: var(--login-field-fill);
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.login-field :deep(.v-field__input) {
-  min-height: 40px;
-  padding-top: 7px;
-  padding-bottom: 7px;
-  font-size: 0.94rem;
-}
-
-.login-field :deep(.v-field__prepend-inner),
-.login-field :deep(.v-field__append-inner) {
-  min-height: 40px;
-  padding-top: 8px;
-}
-
-.login-field :deep(input:-webkit-autofill),
-.login-field :deep(input:-webkit-autofill:hover),
-.login-field :deep(input:-webkit-autofill:focus),
-.login-field :deep(input:autofill) {
-  -webkit-text-fill-color: rgba(245, 248, 252, 0.94) !important;
-  caret-color: rgba(245, 248, 252, 0.94);
-  box-shadow: inset 0 0 0 1000px var(--login-field-fill) !important;
-  -webkit-box-shadow: inset 0 0 0 1000px var(--login-field-fill) !important;
-  border-radius: 0;
-}
-
-/* Passwortmanager setzen Werte teils ohne Input-Event. Das Label trotzdem wie
-   bei einem regulär gefüllten Vuetify-Feld an die Outline heben. */
-.login-field :deep(.v-field:has(input:-webkit-autofill) .v-field-label:not(.v-field-label--floating)),
-.login-field :deep(.v-field:has(input:autofill) .v-field-label:not(.v-field-label--floating)) {
-  visibility: hidden;
-}
-
-.login-field :deep(.v-field:has(input:-webkit-autofill) .v-field-label--floating),
-.login-field :deep(.v-field:has(input:autofill) .v-field-label--floating) {
-  visibility: visible;
-  opacity: 1;
-}
-
-/* Fehler bleiben eindeutig, ordnen sich dem Anmeldeformular aber visuell unter. */
-.login-alert {
-  display: grid;
-  grid-template-columns: 19px minmax(0, 1fr);
-  align-items: start;
-  gap: 9px;
-  padding: 9px 11px;
-  color: rgba(254, 205, 211, 0.9);
-  background: rgba(225, 29, 72, 0.075);
-  border: 1px solid rgba(251, 113, 133, 0.2);
-  border-radius: 10px;
-}
-
-.login-alert__icon {
-  margin-top: 1px;
-  color: rgba(251, 113, 133, 0.82);
-}
-
-.login-alert__content {
-  min-width: 0;
-}
-
-.login-alert__title {
-  font-size: 0.84rem;
+/* ── Aktionen ── */
+.login button { border: 0; background: none; font-family: inherit; cursor: pointer; }
+.login button:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; border-radius: 5px; }
+.login button:disabled { cursor: default; }
+.login .login__submit {
+  width: 100%;
+  height: 48px;
+  border-radius: 7px;
+  background: var(--pm-accent);
+  color: var(--pm-accent-contrast);
+  font-size: 16px;
   font-weight: 620;
-  line-height: 1.35;
+  transition: background-color .2s ease;
 }
-
-.login-alert__text {
-  margin-top: 2px;
-  font-size: 0.78rem;
-  line-height: 1.45;
-  color: rgba(231, 237, 246, 0.68);
+.login .login__submit:hover { background: var(--pm-accent-strong); }
+.login .login__submit:focus-visible { border-radius: 7px; }
+.login__submit span, .login__link span { display: inline-block; }
+.login__links {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
 }
+.login__link { min-height: 44px; padding: 0 4px; font-size: 14px; white-space: nowrap; color: var(--pm-muted); }
+.login .login__link:focus-visible { outline-offset: -2px; }
+.login__link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 
-/* Bewegungsempfindliche Nutzer/Systeme: alle Dauer-Animationen still, Inhalte
-   sofort sichtbar. */
+/* Textwechsel: kurz aus-, weich wieder einblenden. */
+.login-swap-enter-active { transition: opacity .26s ease, transform .36s var(--glide); }
+.login-swap-leave-active { transition: opacity .12s ease; }
+.login-swap-enter-from { opacity: 0; transform: translateY(4px); }
+.login-swap-leave-to { opacity: 0; }
+
+.login.pm-no-animations :deep(*) { transition: none !important; animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .login-main::before,
-  .login-main::after,
-  .login-glow,
-  .login-logo.login-rise {
-    animation: none;
-  }
-  .login-card,
-  .login-rise {
-    animation: none;
-    opacity: 1;
-    transform: none;
-  }
-  .login-glow,
-  .login-wrapper {
-    transform: none;
-  }
+  .login :deep(*) { transition: none !important; animation: none !important; }
 }
+</style>
+
+<style>
+/* Safari färbt den Bereich oberhalb der Seite nach der Wurzelfläche. */
+:root.pm-login-active[data-theme] { --pm-browser-chrome-bg: #ffffff; }
+:root.pm-login-active[data-theme="dark"] { --pm-browser-chrome-bg: #20292d; }
 </style>
