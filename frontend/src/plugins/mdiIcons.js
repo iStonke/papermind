@@ -174,6 +174,7 @@ export {
   mdiInboxArrowDownOutline,
   mdiInboxOutline,
   mdiInformationOutline,
+  mdiFingerprint,
   mdiKeyboardOutline,
   mdiLanConnect,
   mdiLayersOutline,

@@ -17,6 +17,7 @@ async function mockApi(page, { loginStatus = 200, theme = 'light', delay = 0 } =
       return route.fulfill({ json: tokens });
     }
     if (path === '/api/auth/logout') { state.loggedIn = false; return route.fulfill({ json: {} }); }
+    if (path === '/api/auth/passkeys/config') return route.fulfill({ json: { origin: null, in_use: false } });
     if (!state.loggedIn) return route.fulfill({ status: 401, json: {} });
     if (path === '/api/auth/refresh') return route.fulfill({ json: tokens });
     if (path === '/api/auth/me') return route.fulfill({ json: user });

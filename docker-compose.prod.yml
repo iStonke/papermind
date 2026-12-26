@@ -128,6 +128,9 @@ services:
       AUTH_REFRESH_TOKEN_TTL_SECONDS: ${AUTH_REFRESH_TOKEN_TTL_SECONDS:-2592000}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
       AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-lax}
+      # Passkeys gelten nur unter genau dieser Adresse. Ein späterer Wechsel macht
+      # alle angelegten Passkeys ungültig.
+      PASSKEY_ORIGIN: ${PASSKEY_ORIGIN:-https://papermind.fritz.box}
       # Backup-Schlüssel und Alarmziel bleiben außerhalb der Datenbank. Das
       # Deploy-Script erzeugt die Schlüsseldatei einmalig mit Modus 0600.
       BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}

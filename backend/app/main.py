@@ -46,6 +46,7 @@ from app.routers import (
 )
 from app.routers.case_files import router as case_files_router
 from app.routers.note_pins import router as note_pins_router
+from app.routers.passkeys import router as passkeys_router
 from app.services.users import UserService
 from app.services.settings import SettingsService
 from app.core.write_barrier import WriteBarrierMiddleware
@@ -171,6 +172,7 @@ app.add_middleware(WriteBarrierMiddleware)
 install_exception_handlers(app)
 app.include_router(health_router)
 app.include_router(auth_router)
+app.include_router(passkeys_router)
 app.include_router(users_router)
 # Direkt-Upload (iOS-Shortcut, API-Key) ist mit der Pro-Benutzer-Datentrennung
 # vorübergehend deaktiviert, da kein Benutzerkontext zugeordnet werden kann.

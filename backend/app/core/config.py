@@ -140,6 +140,10 @@ class Settings(BaseSettings):
     auth_login_rate_window_seconds: int = Field(default=300, ge=10, le=86400)
     # Only these immediate peers may supply a forwarded client address.
     auth_trusted_proxy_cidrs: str = Field(default="")
+    # The one address passkeys (Face ID, Touch ID) are bound to, for example
+    # https://papermind.fritz.box. Empty = off. Changing it later invalidates
+    # every stored passkey; the password always keeps working.
+    passkey_origin: str = Field(default="")
     slow_query_threshold_ms: int = Field(default=500, ge=0, le=60000)
     # Bootstrap admin: created on startup only if the users table is empty.
     initial_admin_username: str = Field(default="admin")

@@ -28,6 +28,7 @@ from app.models.tag import Tag
 from app.models.user import User
 from app.models.user_setting import UserSetting
 from app.models.auth_session import AuthRateLimit, AuthSession
+from app.models.passkey import Passkey, PasskeyChallenge
 from app.models.chat import ChatMessage, ChatSession
 from app.models.wiki import (
     WikiBackfillRun,
@@ -83,6 +84,8 @@ __all__ = [
     "User",
     "UserSetting",
     "AuthSession",
+    "Passkey",
+    "PasskeyChallenge",
     "AuthRateLimit",
     "ChatSession",
     "ChatMessage",

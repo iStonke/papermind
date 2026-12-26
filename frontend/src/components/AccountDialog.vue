@@ -101,14 +101,19 @@
           <div class="pm-settings-content pm-account-content">
             <div class="pm-account-sectionhead">
               <div class="pm-account-sectionhead__text">
-                <div class="pm-account-sectionhead__title">Passwort ändern</div>
+                <div class="pm-account-sectionhead__title">Anmeldung</div>
                 <div class="pm-account-sectionhead__sub">
-                  Aktuelles Passwort bestätigen und ein neues vergeben.
+                  Mit Face ID, Touch ID oder Passwort anmelden.
                 </div>
               </div>
             </div>
             <v-divider class="pm-account-head-sep" />
 
+            <div class="pm-account-subhead">Passkeys</div>
+            <PasskeysView v-if="modelValue" />
+
+            <v-divider class="pm-account-divider" />
+            <div class="pm-account-subhead">Passwort ändern</div>
             <PasswordChangeView v-if="modelValue" />
           </div>
         </section>
@@ -217,6 +222,7 @@ import AccountDataView from './account/AccountDataView.vue';
 import AccountDeleteView from './account/AccountDeleteView.vue';
 import ActiveSessionsView from './account/ActiveSessionsView.vue';
 import AvatarEditorView from './account/AvatarEditorView.vue';
+import PasskeysView from './account/PasskeysView.vue';
 import PasswordChangeView from './account/PasswordChangeView.vue';
 import ProfileEditView from './account/ProfileEditView.vue';
 import SessionSecurityView from './account/SessionSecurityView.vue';
@@ -240,7 +246,7 @@ const usersRef = ref(null);
 
 const accountCategories = [
   { value: 'profile', label: 'Profil', icon: 'mdi-card-account-details-outline' },
-  { value: 'password', label: 'Passwort', icon: 'mdi-lock-outline' },
+  { value: 'password', label: 'Anmeldung', icon: 'mdi-lock-outline' },
   { value: 'session', label: 'Sitzung', icon: 'mdi-shield-lock-outline' },
   { value: 'data', label: 'Daten', icon: 'mdi-database-outline' },
   { value: 'users', label: 'Benutzer', icon: 'mdi-account-group-outline', adminOnly: true },

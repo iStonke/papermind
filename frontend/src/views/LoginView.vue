@@ -84,7 +84,15 @@
             <Transition name="login-swap" mode="out-in"><span :key="submitLabel">{{ submitLabel }}</span></Transition>
           </button>
 
-          <div class="login__links">
+          <!-- Zwei Spalten: Die Passkey-Spalte gleitet auf und zu, der andere Link rückt mit. -->
+          <div class="login__links" :class="{ 'has-passkey': passkeyReady && !isRegisterMode }">
+            <div class="login__passkey">
+              <Transition name="login-swap">
+                <button v-if="passkeyReady && !isRegisterMode" type="button" class="login__link login__link--accent" :disabled="busy" @click="submitPasskey">
+                  Mit Passkey anmelden
+                </button>
+              </Transition>
+            </div>
             <button type="button" class="login__link" :disabled="busy" @click="toggleMode">
               <Transition name="login-swap" mode="out-in"><span :key="String(isRegisterMode)">{{ isRegisterMode ? 'Schon ein Konto? Anmelden' : 'Konto erstellen' }}</span></Transition>
             </button>
@@ -101,6 +109,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useTheme } from 'vuetify';
 
 import { getBaseUrl } from '../api/client.js';
+import { fetchPasskeyConfig } from '../api/passkeys.js';
 import LoginFigure from '../components/LoginFigure.vue';
 import { useAuthStore } from '../stores/auth.js';
 import { useSettingsStore } from '../stores/settings.js';
@@ -108,6 +117,7 @@ import { enterApp } from '../utils/authTransition.js';
 import { readBootTheme, rememberBootTheme } from '../utils/bootTheme.js';
 import { motionOff } from '../utils/expandPanel.js';
 import { figureMood, lookAtText, lookTowards } from '../utils/loginFigure.js';
+import { isPasskeyCancelled, passkeyAvailability } from '../utils/passkeys.js';
 import { markSidebarStartAfterLogin } from '../utils/sidebarSelection.js';
 
 const authStore = useAuthStore();
@@ -129,7 +139,9 @@ const error = ref(null);
 const usernameField = ref(null);
 const passwordField = ref(null);
 const passwordConfirmField = ref(null);
-const busy = loading;
+const passkeyReady = ref(false);
+const passkeyLoading = ref(false);
+const busy = computed(() => loading.value || passkeyLoading.value);
 /** Angemeldet: Das Blatt freut sich, während die Startseite im Hintergrund lädt. */
 const done = ref(false);
 
@@ -269,6 +281,22 @@ function mapLoginError(err) {
   };
 }
 
+function mapPasskeyError(err) {
+  if (err?.code === 'PASSKEY_UNKNOWN') {
+    return {
+      title: 'Passkey nicht bekannt',
+      text: 'Dieser Passkey wurde in PaperMind entfernt. Melde dich mit deinem Passwort an.',
+    };
+  }
+  if (err?.status === 401 || err?.name === 'SecurityError') {
+    return {
+      title: 'Passkey nicht akzeptiert',
+      text: 'Versuche es erneut oder melde dich mit deinem Passwort an.',
+    };
+  }
+  return mapLoginError(err);
+}
+
 function mapRegisterError(err) {
   const status = err?.status;
   const raw = String(err?.message || '').toLowerCase();
@@ -353,6 +381,32 @@ function focusMissingField() {
   else if (isRegisterMode.value && !passwordConfirm.value) field = passwordConfirmField;
   field?.value?.focus();
   return Boolean(field);
+}
+
+// Der Knopf erscheint nur, wenn er auch zum Ziel führt: richtige Adresse,
+// passender Browser und mindestens ein angelegter Passkey.
+onMounted(async () => {
+  try {
+    const config = await fetchPasskeyConfig();
+    passkeyReady.value = config.in_use && passkeyAvailability(config) === 'ready';
+  } catch {
+    /* Das Passwort-Login bleibt unberührt. */
+  }
+});
+
+async function submitPasskey() {
+  if (busy.value || done.value) return;
+  passkeyLoading.value = true;
+  error.value = null;
+  try {
+    await authStore.loginWithPasskey();
+    void openApp();
+  } catch (err) {
+    // Abbrechen ist eine Entscheidung, kein Fehler.
+    if (!isPasskeyCancelled(err)) error.value = mapPasskeyError(err);
+  } finally {
+    passkeyLoading.value = false;
+  }
 }
 
 async function submit() {
@@ -526,12 +580,16 @@ async function submit() {
 .login .login__submit:focus-visible { border-radius: 7px; }
 .login__submit span, .login__link span { display: inline-block; }
 .login__links {
-  display: flex;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: 0fr 1fr;
   margin-top: 6px;
+  transition: grid-template-columns .5s var(--glide);
 }
+.login__links.has-passkey { grid-template-columns: 1fr 1fr; }
+.login__passkey { min-width: 0; overflow: hidden; text-align: center; }
 .login__link { min-height: 44px; padding: 0 4px; font-size: 14px; white-space: nowrap; color: var(--pm-muted); }
 .login .login__link:focus-visible { outline-offset: -2px; }
+.login__link--accent { color: var(--pm-accent-text); }
 .login__link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 
 /* Textwechsel: kurz aus-, weich wieder einblenden. */

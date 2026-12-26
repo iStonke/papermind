@@ -17,8 +17,10 @@ import {
   setToken,
   setUnauthorizedHandler,
 } from '../api/client.js';
+import { finishPasskeyLogin, startPasskeyLogin } from '../api/passkeys.js';
 import { setFetchUnauthorizedHandler } from '../api/fetchInterceptor.js';
 import { apiSessionOwner, resetApiSession } from '../api/session.js';
+import { requestPasskey } from '../utils/passkeys.js';
 import { resetSessionStores } from './sessionStores.js';
 
 // Timer-Handle für die Datei-Token-Erneuerung (kein reaktiver State).
@@ -133,6 +135,17 @@ export const useAuthStore = defineStore('auth', {
     async login(username, password) {
       sessionEpoch += 1;
       const result = await loginRequest(username, password);
+      this.applyTokenResponse(result);
+      return result.user;
+    },
+
+    /** Anmeldung per Face ID/Touch ID; der Server erkennt das Konto am Passkey. */
+    async loginWithPasskey() {
+      sessionEpoch += 1;
+      const { challenge_id: challengeId, public_key: options } = await startPasskeyLogin();
+      const credential = await requestPasskey(options);
+      sessionEpoch += 1;
+      const result = await finishPasskeyLogin(challengeId, credential);
       this.applyTokenResponse(result);
       return result.user;
     },

@@ -54,6 +54,7 @@
 
     <p class="pw__hint">
       Nach dem Ändern werden alle Sitzungen beendet. Anschließend meldest du dich erneut an.
+      Passkeys bleiben gültig.
     </p>
 
     <div class="pw__actions">
