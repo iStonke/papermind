@@ -1,4 +1,5 @@
 import { createApp, h } from 'vue';
+import { createPinia } from 'pinia';
 import { Editor, EditorContent } from '@tiptap/vue-3';
 import StarterKit from '@tiptap/starter-kit';
 import { createVuetify } from 'vuetify';
@@ -10,5 +11,5 @@ export function mountQuoteSelection() {
     { type: 'paragraph' },
   ] } });
   window.quoteTestEditor = editor;
-  createApp({ render: () => h(EditorContent, { editor }) }).use(createVuetify()).mount('#app');
+  createApp({ render: () => h(EditorContent, { editor }) }).use(createPinia()).use(createVuetify()).mount('#app');
 }

@@ -4920,8 +4920,9 @@
   min-height: 84px !important;
 }
 
+/* Vuetify lässt Textfelder (auto-grow) über --v-input-control-height wachsen. */
 .pm-drawer-body .v-textarea .v-field__input {
-  min-height: 84px !important;
+  min-height: max(84px, var(--v-input-control-height, 84px)) !important;
   padding: 8px 10px !important;
   align-items: flex-start;
 }

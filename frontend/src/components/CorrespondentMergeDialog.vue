@@ -31,11 +31,14 @@
         :disabled="busy"
       >
         <template #item="{ props: itemProps, item }">
-          <v-list-item v-bind="itemProps" :subtitle="optionMeta(item.raw)">
+          <v-list-item v-bind="itemProps" :title="correspondentDisplayName(item.raw)" :subtitle="optionMeta(item.raw)">
             <template #prepend>
               <v-icon size="18" aria-hidden="true">{{ kindIcon(item.raw.kind) }}</v-icon>
             </template>
           </v-list-item>
+        </template>
+        <template #selection="{ item }">
+          <span class="corr-merge__selection" :title="item.raw.name">{{ correspondentDisplayName(item.raw) }}</span>
         </template>
       </v-autocomplete>
 
@@ -133,7 +136,9 @@ function kindIcon(kind) {
   return correspondentKindIcon(kind) || 'mdi-help-circle-outline';
 }
 function optionMeta(entry) {
-  return [entry.kind ? correspondentKindLabel(entry.kind) : 'Ohne Typ', documentsLabel(entry)].join(' · ');
+  // Bei angezeigtem Kurznamen macht der volle Name den Eintrag eindeutig.
+  const fullName = correspondentDisplayName(entry) === entry.name ? '' : entry.name;
+  return [fullName, entry.kind ? correspondentKindLabel(entry.kind) : 'Ohne Typ', documentsLabel(entry)].filter(Boolean).join(' · ');
 }
 
 const summary = computed(() => {
@@ -179,6 +184,7 @@ async function submit() {
 
 <style scoped>
 .corr-merge { display: flex; flex-direction: column; gap: 16px; }
+.corr-merge__selection { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .corr-merge__keep { display: flex; flex-direction: column; gap: 6px; }
 .corr-merge__label { color: rgb(var(--v-theme-on-surface-variant)); font-size: 12px; }
 .corr-merge__segment {

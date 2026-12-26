@@ -138,7 +138,10 @@ async function prepareWorkspace(page, { failUtilityOnce = false, themeMode = 'li
   await page.getByLabel('Benutzername oder E-Mail').fill('review');
   await page.getByLabel('Passwort', { exact: true }).fill('password');
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
-  await expect(page).toHaveURL(/\/$/);
+  // Die Anmeldung wartet, bis die Arbeitsfläche geladen ist; während des
+  // Übergangs nimmt die Seite noch keine Klicks an.
+  await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
+  await expect(page.locator('html')).not.toHaveClass(/pm-auth-transition/);
   await page.getByRole('button', { name: 'Darstellung: Liste. Ändern', exact: true }).click();
   await expect(page.getByRole('menuitemradio', { name: 'Korrespondenten', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitemradio', { name: 'Kalender', exact: true })).toHaveCount(0);
@@ -1872,8 +1875,15 @@ test('alias and note placeholders expand to solid borders, and saved notes keep 
   await noteHeading.click();
   const savedNote = workspace.getByRole('button', { name: 'Zählerstand im Dezember melden.', exact: true });
   await expect(savedNote).toHaveCSS('border-top-style', 'solid');
-  const aliasBackground = await workspace.locator('.pm-recog__chip').evaluate(chip => getComputedStyle(chip).backgroundColor);
-  await expect(savedNote).toHaveCSS('background-color', aliasBackground);
+  // Eine gespeicherte Notiz ist getönt wie ein Alias, nur zurückhaltender (5 statt 9 % Akzent).
+  const noteTint = await savedNote.evaluate(note => {
+    const probe = note.parentElement.appendChild(document.createElement('span'));
+    probe.style.background = 'color-mix(in srgb, var(--pm-accent) 5%, var(--pm-app-surface))';
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  await expect(savedNote).toHaveCSS('background-color', noteTint);
   await savedNote.evaluate(note => Promise.all(note.getAnimations().map(animation => animation.finished)));
   expect((await savedNote.boundingBox()).width).toBeLessThan(availableWidth);
 
@@ -2817,7 +2827,11 @@ test('correspondent pickers find entries by their short name', async ({ page }) 
   await workspace.getByRole('button', { name: 'Zusammenführen …', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: 'Zusammenführen mit' }).fill('aok');
-  await expect(page.getByRole('option').filter({ hasText: 'AOK' })).toBeVisible();
+  const aokOption = page.getByRole('option').filter({ hasText: 'AOK' });
+  await expect(aokOption).toContainText('Allgemeine Ortskrankenkasse Nordwest');
+  await aokOption.click();
+  await expect(dialog.locator('.corr-merge__selection')).toHaveText('AOK');
+  await expect(dialog.getByRole('radio', { name: /AOK/ })).toBeVisible();
 });
 
 test('a collection uses the same short name in the tree, share band and member tile', async ({ page }) => {
@@ -2848,7 +2862,11 @@ test('a collection uses the same short name in the tree, share band and member t
     await expect(section.getByText('Kieser Training', { exact: true })).toBeVisible();
     await expect(section.getByText(club.name, { exact: true })).toHaveCount(0);
   }
+  // Das Mitglied klappt an Ort und Stelle auf, von dort geht es ins Profil.
   await legend.getByRole('button', { name: /KMTV/ }).click();
+  const memberDocuments = workspace.getByRole('region', { name: 'Dokumente von KMTV' });
+  await expect(memberDocuments).toBeVisible();
+  await memberDocuments.getByRole('button', { name: 'Profil öffnen' }).click();
   await expect(workspace.getByRole('heading', { name: club.name, exact: true })).toBeVisible();
   await expect(workspace.getByRole('button', { name: 'Kurzname bearbeiten: KMTV' })).toHaveText('KMTV');
 });

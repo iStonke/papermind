@@ -254,7 +254,7 @@ test('tabs support keyboard navigation, async height changes and overflow', asyn
   await expect.poll(() => page.locator('.preview-layout__viewer').evaluate(el => el.clientHeight)).toBeGreaterThanOrEqual(178);
   await page.getByRole('tab', { name: 'Notizen', exact: true }).press('End');
   await expect(page.getByRole('tabpanel', { name: 'Aufbewahrung', exact: true })).toBeVisible();
-  await expect(page.getByText('Aufbewahrungsdauer', { exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Aufbewahrungsdauer', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Aufbewahrung', exact: true }).press('Home');
   await expect(firstTab).toBeFocused();
   await expect(firstTab).toHaveAttribute('aria-selected', 'true');

@@ -102,7 +102,7 @@ test('selecting a voice immediately reads a standard text with the saved setting
   await expect(page.locator('audio')).not.toBeVisible();
   await page.getByRole('button', { name: 'Stoppen', exact: true }).click();
   await expect(page.locator('audio')).not.toHaveAttribute('src', /blob:/);
-  await page.getByRole('tab', { name: 'Allgemein', exact: true }).click();
+  await page.locator('.pm-settings-nav__group', { hasText: 'Sprachausgabe' }).getByRole('tab', { name: 'Allgemein', exact: true }).click();
   await page.getByRole('tab', { name: 'Sprachausgabe', exact: true }).click();
   await expect(page.locator('#speech-speed')).toHaveValue('1.15');
   await page.getByText('Eigenes Aussprachewörterbuch').click();
