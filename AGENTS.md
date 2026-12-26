@@ -231,6 +231,19 @@ das Einstellungsschema und den Schutz vor anonymem Zugriff. Keine freien
 Parameter, Schemaänderungen, echten `.env`-Änderungen, Host-Updates oder
 Pi-Neustarts.
 
+Für die feste Übersicht-Schnellaktion mit korrigiertem Hover sind die Aktionen
+`overview_quick_action_release_inspect`, `overview_quick_action_release_prepare`,
+`overview_quick_action_release_apply`, `overview_quick_action_release_status` und
+`overview_quick_action_release_verify` ausdrücklich freigegeben. Sie sind an
+Ausgangsstand `c4710f268258de3b9b6deca21629691c86c0c327`, Ziel
+`0dc2541c9ea4915f05ef68ae45c96b578b527ee4` und Bundle-SHA-256
+`73ff07ea820e05ffae9dc128ced2279a4b2800026ec1d959d93a90b3b80cff7d` gebunden.
+Nach dem Staging und einer frischen verifizierten verschlüsselten Sicherung
+wechselt unter Schreib- und Backup-Sperre ausschließlich das Frontend, mit
+abgesichertem Rückfall. Die Prüfung kontrolliert die ausgelieferte Schnellaktion,
+die Hover-Regeln und den Schutz vor anonymem Einstellungszugriff. Keine freien
+Parameter, Schemaänderungen, echten `.env`-Änderungen, Host-Updates oder Pi-Neustarts.
+
 Die Host-Sicherheitsupdates vom 12. Oktober verwenden nach manueller Einrichtung
 den root-eigenen Helfer `/usr/local/libexec/papermind-security-20261012`.
 Sudoers pinnt dessen SHA-256; nur `update`, `plan`, `download`, `verify`,

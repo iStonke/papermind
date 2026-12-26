@@ -97,6 +97,11 @@ VALID_ACTIONS = {
     "quick_actions_release_apply",
     "quick_actions_release_status",
     "quick_actions_release_verify",
+    "overview_quick_action_release_inspect",
+    "overview_quick_action_release_prepare",
+    "overview_quick_action_release_apply",
+    "overview_quick_action_release_status",
+    "overview_quick_action_release_verify",
 }
 
 
