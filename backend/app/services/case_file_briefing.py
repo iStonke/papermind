@@ -426,7 +426,7 @@ class CaseFileBriefingService:
 
     @staticmethod
     def _view(content, visible, keep_empty=False):
-        """Gespeichertes Briefing → Anzeige: nur Sätze mit sichtbarem Beleg, Anker nur auf Sichtbares.
+        """Gespeichertes Briefing → Anzeige: nur Sätze mit sichtbarem Beleg und ohne ausgeblendete Werte.
 
         ``keep_empty``: Zwischenstand eines Laufs – noch ungeschriebene Themen bleiben als Gerüst stehen.
         """
@@ -438,8 +438,11 @@ class CaseFileBriefingService:
             for sentence in section.get("sentences", []):
                 if not any(key in visible for key in sentence.get("fact_keys", [])):
                     continue
+                # Ein ausgeblendeter oder gemeldeter Wert darf nicht im Satz stehen bleiben.
+                if any(anchor["fact_key"] not in visible for anchor in sentence.get("anchors", [])):
+                    continue
                 sentences.append({"text": sentence["text"], "fact_keys": sentence["fact_keys"],
-                                  "anchors": [a for a in sentence.get("anchors", []) if a["fact_key"] in visible]})
+                                  "anchors": sentence.get("anchors", [])})
             if sentences or keep_empty:
                 # Fakten des Themas (für den Quellenfluss); ältere Briefings kennen nur die zitierten.
                 keys = section.get("fact_keys") or [k for s in sentences for k in s["fact_keys"]]

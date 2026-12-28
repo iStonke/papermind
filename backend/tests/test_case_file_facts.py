@@ -49,6 +49,14 @@ class KindTest(unittest.TestCase):
         self.assertFalse(facts.is_noise("3x 48,- €", 1.0))
         self.assertFalse(facts.is_noise("Diagnose: HWS-BWS-Syndrom", None))
 
+    def test_letter_phrases_are_noise_unless_they_carry_a_value(self):
+        for phrase in ("Wir bedanken uns sehr für Ihr Vertrauen.", "Details zu Ihrer Rechnung stehen auf den Folgeseiten.",
+                       "Sehr geehrter Herr Muster,herzlichen Glückwunsch!", "Mit freundlichen Grüßen Ihre Versicherung"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(facts.is_noise(phrase, 1.0))
+        self.assertFalse(facts.is_noise("Vielen Dank für Ihre Zahlung von 48,28 €", 1.0))
+        self.assertFalse(facts.is_noise("Die Kündigungsfrist beträgt einen Monat.", 1.0))
+
 
 class CollectTest(unittest.TestCase):
     def test_newest_documents_first_then_page_and_position(self):
@@ -74,7 +82,8 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(result[0]["keys"], ["doc-1:a", "doc-2:b"])
         self.assertEqual(len(result[0]["claim_ids"]), 2)
         self.assertEqual([source["id"] for source in result[0]["sources"]], ["doc-1", "doc-2"])
-        self.assertEqual(result[0]["sources"][0], {"id": "doc-1", "title": "Brief.pdf", "date": "2026-01-01", "page": 1})
+        self.assertEqual(result[0]["sources"][0], {"id": "doc-1", "title": "Brief.pdf", "date": "2026-01-01", "page": 1,
+                                                    "quotes": [result[0]["quotes"][0]]})
 
     def test_missing_evidence_gets_a_stable_text_key(self):
         first = facts.collect([row("Kundennummer: 4711", quote_hash=None)])[0]["key"]
@@ -193,7 +202,8 @@ class CaseFileFactsIntegrationTest(unittest.TestCase):
         self.assertEqual([(fact["text"], fact["kind"]) for fact in result["facts"]],
                          [("Gesamtbetrag 150,00 EUR", "amount"), ("Diagnose: HWS-BWS-Syndrom", "other")])
         self.assertEqual(result["facts"][0]["sources"],
-                         [{"id": str(member), "title": "rechnung.pdf", "date": "2026-04-30", "page": 2}])
+                         [{"id": str(member), "title": "rechnung.pdf", "date": "2026-04-30", "page": 2,
+                           "quotes": ["Gesamtbetrag 150,00 EUR"]}])
         # Ohne Text gibt es nichts zu entnehmen; das zählt nicht als offen.
         self.assertEqual(result["coverage"], {"documents": 2, "evaluated": 1, "failed": 0, "no_text": 1,
                                               "pending": 0, "requested": 0, "last_error": None})

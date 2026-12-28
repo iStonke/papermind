@@ -132,6 +132,11 @@ def kind_of(value):
 ZERO = re.compile(r"^0+(?:[,.]0+)?\s*(?:€|EUR)?$", re.IGNORECASE)
 
 
+# Briefformeln und Verweise auf das Blatt selbst – nur ohne Betrag, Datum oder Kennung.
+PHRASE = re.compile(
+    r"\bsehr geehrte|\bherzlichen? (?:glückwunsch|dank)|\bvielen dank\b|\b(?:bedanken|freuen) (?:wir )?uns\b|"
+    r"\bmit (?:freundlichen|besten) grüßen|\bauf (?:den|der) (?:folge|rück|nächsten )seiten?\b|"
+    r"\bhaben sie (?:noch )?fragen\b|\b(?:gerne?|jederzeit) für sie da\b", re.IGNORECASE)
 MONEY = re.compile(r"(?<![\d.,])\d{1,3}(?:\.\d{3})*,\d{2}(?!\d)")
 
 
@@ -146,7 +151,7 @@ def is_noise(value, confidence, kind=None, core=None):
         return True
     if len(value.split()) < MIN_WORDS:
         return True
-    return len(value) < MIN_CHARS and (kind or kind_of(value)) == "other"
+    return (len(value) < MIN_CHARS or bool(PHRASE.search(value))) and (kind or kind_of(value)) == "other"
 
 
 def normalized(value):
@@ -178,7 +183,7 @@ def collect(rows):
             continue
         source = {"id": str(row["document_id"]), "title": row["title"] or "Ohne Titel",
                   "date": row["document_date"].isoformat() if row["document_date"] else None,
-                  "page": row["page_from"]}
+                  "page": row["page_from"], "quotes": []}
         key = f"{row['document_id']}:{row['quote_hash'] or hashlib.sha256(normalized(quote).encode()).hexdigest()}"
         group = f"label:{normalized(label)}|{normalized(value)}" if label and value else f"quote:{normalized(quote)}"
         fact = facts.get(group)
@@ -203,8 +208,13 @@ def collect(rows):
         if key not in fact["keys"]:
             fact["keys"].append(key)
         fact["claim_ids"].append(str(row["id"]))
-        if source["id"] not in {item["id"] for item in fact["sources"]}:
+        known = next((item for item in fact["sources"] if item["id"] == source["id"]), None)
+        if known is None:
             fact["sources"].append(source)
+            known = source
+        # Zitate je Dokument: Die Karteikarte eines Dokuments zeigt nur seine eigenen.
+        if quote not in known["quotes"]:
+            known["quotes"].append(quote)
     return list(facts.values())
 
 

@@ -1050,97 +1050,133 @@ test('the reading column centers its content on every tab', async ({ page }) => 
   }
 });
 
-test('the facts tab is one calm profile: values by topic, evidence on click', async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 900 });
-  const file = {
-    id: 'case-1', title: 'Auto', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A', created_at: '2026-01-02',
-    default_view: 'facts', document_count: 2, events: [],
-    links: [{ id: 'link-1', document_id: 'doc-1', title: 'Rechnung', document_date: '2026-04-30', origin: 'manual' }],
-  };
-  const fact = (key, kind, label, value, more = {}) => ({ key, keys: [key], kind, label, value, hidden: false, claim_ids: [],
-    text: `${label}: ${value} laut Rechnung`, quotes: [], sources: [{ id: 'doc-1', title: 'Rechnung.pdf', date: '2026-04-30', page: 2 }], ...more });
-  const facts = {
-    coverage: { documents: 2, evaluated: 2, pending: 0, requested: 0, no_text: 0 }, extraction: { available: true, schedule: 'night' },
-    facts: [
-      ...Array.from({ length: 9 }, (_, index) => fact('cost-' + index, 'amount', 'Posten ' + (index + 1), `${index + 1}0,00 €`)),
-      fact('date', 'date', 'Rechnungsdatum', '12.02.2026'), fact('period', 'other', 'Kündigungsfrist', 'innerhalb eines Monats'),
-      fact('number', 'reference', 'Kundennummer', '1942'), fact('phone', 'other', 'Hotline', 'kostenlos'),
-    ],
-  };
-  const briefing = {
-    status: 'idle', stale: false, can_generate: true, model: 'lokal:7b', created_at: '2026-12-21T09:00:00Z', evidence: {},
-    briefing: { headline: 'Werkstatt und Versicherung im Überblick', rejected: [{ topic: 'costs', text: 'Falsch 7.', reason: 'kein Beleg' }],
-      sections: [{ key: 'costs', title: 'Laufende Kosten', sentences: [], fact_keys: ['cost-0', 'cost-1'] }] },
-  };
-  let state = briefing;
-  const posts = [];
-  await page.route(url => url.pathname.startsWith('/api/'), route => {
-    const request = route.request();
-    const { pathname } = new URL(request.url());
-    if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
-    if (pathname === '/api/case-files/case-1') return route.fulfill({ json: file });
-    if (request.method() === 'POST') {
-      posts.push([pathname.split('/').slice(4).join('/'), request.postDataJSON()]);
-      if (pathname.endsWith('/briefing')) {
-        state = { ...briefing, status: 'running', stage: 'write', progress: { section: 1, sections: 2 },
-          draft: { sections: [{ key: 'costs', title: 'Laufende Kosten', sentences: [], fact_keys: [] }], rejected: [] } };
-        return route.fulfill({ json: state });
+for (const width of [1400, 800]) {
+  test(`the facts tab is a card deck next to its summary at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const file = {
+      id: 'case-1', title: 'Auto', category: 'general', icon: 'mdi-folder-outline', color: '#5B6E9A', created_at: '2026-01-02',
+      default_view: 'facts', document_count: 7, events: [],
+      links: [{ id: 'link-1', document_id: 'doc-2026', title: 'Rechnung', document_date: '2026-04-30', origin: 'manual' }],
+    };
+    const fact = (year, name, kind, label, value) => {
+      const key = `doc-${year}:${name}`;
+      return { key, keys: [key], kind, label, value, hidden: false, claim_ids: [], text: `${label} ${value}`, quotes: [`${label} ${value}`],
+        sources: [{ id: 'doc-' + year, title: `Rechnung ${year}.pdf`, date: year + '-04-30', page: 2, quotes: [`${label}: ${value} laut ${year}`] }] };
+    };
+    const facts = {
+      coverage: { documents: 7, evaluated: 7, pending: 0, requested: 0, no_text: 0 }, extraction: { available: true, schedule: 'night' },
+      facts: [2026, 2025, 2024, 2023, 2022, 2021, 2020].flatMap(year => [
+        fact(year, 'cover', 'amount', 'Versicherungssumme', '100 Mio. €'), fact(year, 'sum', 'amount', 'Jahresbeitrag', `${year - 1900},00 €`),
+        fact(year, 'date', 'date', 'Fällig am', '15.05.' + year)]),
+    };
+    const text = 'Der Beitrag betrug 124,00 € und zuletzt 126,00 €.';
+    const anchor = (value, year) => ({ start: text.indexOf(value), end: text.indexOf(value) + value.length, fact_key: `doc-${year}:sum` });
+    const briefing = {
+      status: 'idle', stale: false, can_generate: true, model: 'lokal:7b', created_at: '2026-12-21T09:00:00Z', evidence: {},
+      briefing: { headline: 'KFZ-Dossier im Überblick', rejected: [], sections: [{ key: 'costs', title: 'Laufende Kosten', fact_keys: [],
+        sentences: [{ text, fact_keys: ['doc-2024:sum'], anchors: [anchor('124,00 €', 2024), anchor('126,00 €', 2026)] }] }] },
+    };
+    let state = briefing;
+    const posts = [];
+    await page.route(url => url.pathname.startsWith('/api/'), route => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (pathname === '/api/case-files') return route.fulfill({ json: { categories: [], items: [file] } });
+      if (pathname === '/api/case-files/case-1') return route.fulfill({ json: file });
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        posts.push([pathname.split('/').slice(4).join('/'), body]);
+        if (pathname.endsWith('/briefing')) {
+          state = { ...briefing, status: 'running', stage: 'assign' };
+          return route.fulfill({ json: state });
+        }
+        facts.facts.find(item => item.key === body.key).hidden = true;
       }
-      facts.facts.find(item => item.key === 'phone').hidden = true;
+      if (pathname.includes('/facts')) return route.fulfill({ json: facts });
+      if (pathname.endsWith('/briefing')) return route.fulfill({ json: state });
+      if (pathname.endsWith('/summary')) return route.fulfill({ json: { summary: null } });
+      return route.fulfill({ json: { items: [] } });
+    });
+    await openWorkspace(page);
+    await page.getByRole('button', { name: /Auto öffnen/ }).click();
+    await page.locator('nav').getByRole('button', { name: /^Fakten/ }).click();
+    const deck = page.getByRole('region', { name: 'Fakten', exact: true });
+    const front = deck.locator('.card[data-pose="0"]');
+    // Geschlossene Menüs bleiben ausgeblendet im DOM.
+    const menu = page.locator('.pm-menu:visible');
+    const summary = page.getByRole('region', { name: 'Zusammenfassung' });
+
+    // Hauptwert ist der Beitrag, nicht die Versicherungssumme.
+    await expect(front.locator('.main')).toHaveText(/126,00 €\s*Jahresbeitrag/);
+    await expect(deck.locator('.pager output')).toHaveText('1 von 7');
+    // Breit in der Seitenleiste des Dossiers, schmal unter den Karten; Kernsätze über das Dossier selbst fehlen.
+    await expect(page.locator('.reader').getByRole('region', { name: 'Zusammenfassung' })).toHaveCount(width >= 1400 ? 1 : 0);
+    await expect(summary).toHaveCount(1);
+    await expect(summary.getByText('KFZ-Dossier')).toHaveCount(0);
+    await expect(summary.getByRole('status')).toHaveText('Aus allen 7 Dokumenten · ausgewertet am 21.12.2026');
+    await expect(summary.locator('.is-current')).toHaveText('126,00 €');
+
+    // Register, Pfeiltasten und „Älter“.
+    await deck.getByRole('button', { name: '2025', exact: true }).click();
+    await expect(front.locator('.main')).toContainText('125,00 €');
+    await page.keyboard.press('ArrowLeft');
+    await expect(deck.locator('.pager output')).toHaveText('1 von 7');
+    await deck.getByRole('button', { name: 'Ältere Jahre' }).click();
+    await menu.getByText('2021', { exact: true }).click();
+    await expect(front.locator('.main')).toContainText('121,00 €');
+    await expect(deck.getByRole('button', { name: 'Ältere Jahre, gewählt 2021' })).toBeVisible();
+
+    // Ein Wert der Zusammenfassung holt seine Karte samt Beleg nach vorn.
+    await summary.getByRole('button', { name: '124,00 €' }).click();
+    await expect(front.locator('.main')).toHaveAttribute('aria-expanded', 'true');
+    await expect(front.getByText('„Jahresbeitrag: 124,00 € laut 2024“')).toBeVisible();
+    await expect(summary.locator('.is-current')).toHaveText('124,00 €');
+
+    // Die Vorschau öffnet in der Seitenleiste und blättert mit den Karten mit.
+    if (width >= 1400) {
+      await front.getByRole('button', { name: /Dokument öffnen/ }).click();
+      const preview = page.locator('.reader .doc-overlay');
+      await expect(preview).toHaveAttribute('aria-label', /Rechnung 2024/);
+      await deck.getByRole('button', { name: 'Nächste Karte' }).click();
+      await expect(preview).toHaveAttribute('aria-label', /Rechnung 2023/);
+      await page.keyboard.press('ArrowLeft');
+      await expect(front.locator('.main')).toContainText('124,00 €');
+      await expect(preview).toHaveAttribute('aria-label', /Rechnung 2024/);
+      await preview.press('Escape');
+      await expect(preview).toHaveCount(0);
+      await expect(summary).toBeVisible();
     }
-    if (pathname.includes('/facts')) return route.fulfill({ json: facts });
-    if (pathname.endsWith('/briefing')) return route.fulfill({ json: state });
-    if (pathname.endsWith('/summary')) return route.fulfill({ json: { summary: null } });
-    return route.fulfill({ json: { items: [] } });
+
+    await deck.getByRole('searchbox').fill('15.05.2022');
+    await expect(front.locator('.main')).toContainText('122,00 €');
+    await expect(deck.locator('.pager')).toHaveCount(0);
+    await deck.getByRole('searchbox').press('Escape');
+
+    // Ohne Auswahl gilt das Menü der ganzen Karte, melden lässt sich nur ein einzelner Wert.
+    await front.getByRole('button', { name: 'Weitere Aktionen' }).click();
+    await expect(menu.locator('.danger')).toHaveClass(/v-list-item--disabled/);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await front.getByRole('button', { name: /Fällig am/ }).click();
+    await front.getByRole('button', { name: 'Weitere Aktionen' }).click();
+    await menu.getByText('Ausblenden', { exact: true }).click();
+    await expect(front.getByRole('button', { name: /Fällig am/ })).toHaveCount(0);
+    expect(posts).toEqual([['facts/hidden', { key: 'doc-2026:date' }]]);
+    await expect(menu).toHaveCount(0);
+    await front.getByRole('button', { name: 'Weitere Aktionen' }).click();
+    await menu.getByText('Ausblenden', { exact: true }).click();
+    await expect(deck.locator('.pager output')).toHaveText('1 von 6');
+    await expect(menu).toHaveCount(0);
+
+    await front.getByRole('button', { name: 'Weitere Aktionen' }).click();
+    await menu.getByText('Ausgeblendete anzeigen').click();
+    await expect(deck.getByRole('region', { name: 'Ausgeblendete Fakten' }).getByRole('listitem')).toHaveCount(3);
+    await expect(menu).toHaveCount(0);
+    await front.getByRole('button', { name: 'Weitere Aktionen' }).click();
+    await menu.getByText('Neu auswerten').click();
+    await expect(summary.getByRole('status')).toHaveText('Die Fakten werden Themen zugeordnet …');
+    state = { ...briefing, stale: true };
+    await expect(summary.getByRole('button', { name: 'Aktualisieren' })).toBeVisible();
   });
-  await openWorkspace(page);
-  await page.getByRole('button', { name: /Auto öffnen/ }).click();
-  await page.locator('nav').getByRole('button', { name: /^Fakten/ }).click();
-  const profile = page.getByRole('region', { name: 'Fakten', exact: true });
-  await expect(profile.getByRole('heading', { level: 2 })).toHaveText('Werkstatt und Versicherung im Überblick');
-  await expect(profile.getByRole('status')).toHaveText('Aus allen 2 Dokumenten · ausgewertet am 21.12.2026');
-  const topics = ['Laufende Kosten', 'Fristen und Termine', 'Nummern und Kennungen', 'Weitere Angaben'];
-  await expect(profile.getByRole('heading', { level: 3 })).toHaveCount(topics.length);
-  for (const topic of topics) {
-    await expect(profile.getByRole('heading', { level: 3, name: topic, exact: true })).toBeVisible();
-  }
-  await expect(profile.getByRole('region', { name: 'Fristen und Termine' }).getByRole('button')).toHaveText(
-    [/Rechnungsdatum\s*12\.02\.2026/, /Kündigungsfrist\s*innerhalb eines Monats/]);
-  // Kein Ablauf, keine Grafik, keine verworfenen Sätze mehr.
-  await expect(profile.locator('ol, figure')).toHaveCount(0);
-  await expect(profile.getByText(/verworfen|Einzelbelege|Briefing/)).toHaveCount(0);
-
-  await profile.getByRole('button', { name: 'Fakten durchsuchen' }).click();
-  await profile.getByRole('searchbox').fill('frist');
-  await expect(profile.getByRole('listitem')).toHaveCount(1);
-  await profile.getByRole('searchbox').press('Escape');
-
-  const costs = profile.getByRole('region', { name: 'Laufende Kosten' });
-  await expect(costs.getByRole('listitem')).toHaveCount(6);
-  await costs.getByRole('button', { name: '3 weitere' }).click();
-  await expect(costs.getByRole('listitem')).toHaveCount(9);
-
-  // Der Beleg klappt unter seinem Wert auf; es ist immer nur einer offen.
-  await costs.getByRole('button', { name: /Posten 2/ }).click();
-  await expect(costs.getByText('„Posten 2: 20,00 € laut Rechnung“')).toBeVisible();
-  await expect(costs.getByRole('button', { name: /Rechnung.*S\. 2/ })).toBeVisible();
-  await profile.getByRole('button', { name: /Hotline/ }).click();
-  await expect(costs.getByText('„Posten 2: 20,00 € laut Rechnung“')).toHaveCount(0);
-  await profile.getByRole('button', { name: 'Aktionen für Fakt: Hotline' }).click();
-  await page.getByText('Ausblenden', { exact: true }).click();
-  await expect(profile.getByRole('region', { name: 'Weitere Angaben' })).toHaveCount(0);
-  expect(posts).toEqual([['facts/hidden', { key: 'phone' }]]);
-
-  await profile.getByRole('button', { name: 'Weitere Aktionen' }).click();
-  await page.getByText('Ausgeblendete anzeigen').click();
-  await expect(profile.getByRole('region', { name: 'Ausgeblendete Fakten' })).toContainText('Hotline: kostenlos');
-
-  // Erst wieder öffnen, wenn das Menü ganz ausgeblendet ist.
-  await expect(page.getByText('Neu auswerten')).toHaveCount(0);
-  await profile.getByRole('button', { name: 'Weitere Aktionen' }).click();
-  await page.getByText('Neu auswerten').click();
-  await expect(profile.getByRole('status')).toHaveText('Thema 1 von 2 wird ausgewertet: Laufende Kosten …');
-  await expect(costs.getByRole('listitem')).toHaveCount(9);
-  state = { ...briefing, stale: true };
-  await expect(profile.getByRole('button', { name: 'Aktualisieren' })).toBeVisible();
-});
+}

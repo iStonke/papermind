@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  GROUP_LIMIT, briefingActive, briefingStatus, keyValues, profileColumns, profileEntry, profileGroups,
+  briefingActive, briefingStatus, factSummary, keyValues, profileEntry, sentenceParts,
 } from '../src/utils/caseFileBriefing.js';
 
 test('briefingStatus beschreibt Anforderung, Schritte und Fehler', () => {
@@ -34,31 +34,24 @@ test('profileEntry trennt kurze Werte, lange Werte und wiederholte Bezeichnungen
   assert.equal(profileEntry(fact('e', 'reference', 'Konto', 'IBAN: DE12 BIC: ABC')).value, 'IBAN: DE12 BIC: ABC', 'getrennte Angaben bleiben');
 });
 
-test('profileGroups folgt den Themen der Auswertung und verliert keinen Fakt', () => {
-  const facts = [
-    fact('long', 'amount', 'Hinweis', 'Der Betrag gilt nur bei Zahlung im Voraus'),
-    fact('a', 'amount', 'Beitrag', '419,10 €'),
-    fact('b', 'other', 'Fahrzeug', 'Kombi', { keys: ['b', 'b-doppelt'] }),
-    fact('c', 'date', 'Rechnungsdatum', '12.02.2026'),
-    fact('d', 'other', 'Kündigungsfrist', 'innerhalb eines Monats'),
-    fact('e', 'other', 'Hotline', 'kostenlos'),
-  ];
-  const briefing = { sections: [
-    { key: 'subject', title: 'Fahrzeug', fact_keys: ['b-doppelt'] }, { key: 'costs', title: 'Beiträge', fact_keys: ['a', 'weg'] }] };
-  const shape = groups => groups.map(group => [group.title, group.entries.map(entry => entry.key)]);
-  assert.deepEqual(shape(profileGroups(facts, briefing)), [
-    ['Fahrzeug', ['b']], ['Beiträge', ['a', 'long']], ['Fristen und Termine', ['c', 'd']], ['Weitere Angaben', ['e']]]);
-  assert.deepEqual(shape(profileGroups(facts, null)), [
-    ['Kosten und Zahlungen', ['a', 'long']], ['Fristen und Termine', ['c', 'd']], ['Weitere Angaben', ['b', 'e']]]);
-  assert.deepEqual(profileGroups([], briefing), []);
+test('sentenceParts macht aus Ankern anklickbare Stücke, auch hinter Emojis', () => {
+  assert.deepEqual(sentenceParts({ text: 'Der Beitrag ist 10 €.', anchors: [{ start: 16, end: 20, fact_key: 'a' }] }),
+    [{ text: 'Der Beitrag ist ' }, { text: '10 €', key: 'a' }, { text: '.' }]);
+  assert.deepEqual(sentenceParts({ text: '😀 10', anchors: [{ start: 2, end: 4, fact_key: 'a' }] }), [{ text: '😀 ' }, { text: '10', key: 'a' }]);
+  assert.deepEqual(sentenceParts({ text: 'Ohne' }), [{ text: 'Ohne' }]);
 });
 
-test('profileColumns verteilt Themen gleichmäßig und merkt sich die Lesereihenfolge', () => {
-  const group = (key, count) => ({ key, title: key, entries: Array.from({ length: count }, () => ({ stacked: false })) });
-  const columns = profileColumns([group('a', GROUP_LIMIT + 20), group('b', 2), group('c', 2), group('d', 1)]);
-  assert.deepEqual(columns.map(column => column.map(item => [item.key, item.order])), [[['a', 0], ['d', 3]], [['b', 1], ['c', 2]]]);
-  assert.equal(profileColumns([group('a', 3)]).length, 1);
-  assert.deepEqual(profileColumns([]), []);
+test('factSummary kürzt je Thema und verwirft Kernsätze über das Dossier selbst', () => {
+  const sentence = text => ({ text, anchors: [] });
+  const briefing = headline => ({ headline, sections: [
+    { key: 'costs', title: 'Kosten', sentences: ['A', 'B', 'C'].map(sentence) }, { key: 'ids', title: 'Nummern', sentences: [] }] });
+  const result = factSummary(briefing('Der Beitrag steigt 2026.'));
+  assert.equal(result.headline, 'Der Beitrag steigt 2026.');
+  assert.deepEqual(result.sections.map(section => [section.title, section.sentences.length]), [['Kosten', 2]]);
+  assert.equal(factSummary(briefing('KFZ-Dossier: Kosten, Fristen und Nummern im Überblick')).headline, '');
+  assert.equal(factSummary(briefing('Wort '.repeat(20).trim())).headline, '');
+  assert.equal(factSummary({ headline: 'X', sections: [] }), null);
+  assert.equal(factSummary(null), null);
 });
 
 test('keyValues nimmt reihum je Thema geprüfte Werte mit Bezeichnung', () => {

@@ -214,10 +214,15 @@
             <v-btn variant="text" @click="kind = 'all'">Alle Einträge anzeigen</v-btn>
           </div>
         </template>
-        <CaseFileFacts v-else-if="active === 'facts'" :file-id="fileId" :data="facts" :briefing="briefing"
-          :loading="factsLoading" :failure="factsFailure" :busy="factBusy" :note-busy="factNoteBusy"
-          :requesting="briefingRequesting" @open="inspectFact" @reload="loadFacts" @hide="hideFact" @show="showFact"
-          @retract="retractFact" @to-note="factsToNote" @generate="requestBriefing" />
+        <div v-else-if="active === 'facts'" class="fact-view">
+          <CaseFileFacts ref="factCardsEl" :file-id="fileId" :data="facts" :loading="factsLoading" :failure="factsFailure"
+            :busy="factBusy" :note-busy="factNoteBusy" :previewed="previewId" :can-generate="!!briefing?.can_generate"
+            :generating="briefingRequesting || briefingActive(briefing)" @card="showFactCard" @open="inspectFact" @reload="loadFacts"
+            @hide="hideFacts" @show="fact => showFacts([fact])" @retract="retractFact" @to-note="factsToNote" @generate="requestBriefing" />
+          <!-- Schmal steht die Zusammenfassung unter den Karten, sonst in der Seitenleiste. -->
+          <CaseFileFactsSummary v-if="!docked" :state="briefing" :facts="facts" :current-keys="factCard?.keys"
+            :requesting="briefingRequesting" @select="factCardsEl?.reveal($event)" @generate="requestBriefing" />
+        </div>
         <template v-else>
           <template v-if="active === 'people'">
             <CaseFilePeople :file-id="fileId" :people="people" @open="inspect" @edit-role="editRole" @unlink="unlink"
@@ -292,7 +297,9 @@
       </div>
       <aside v-if="docked" ref="readerEl" class="reader" :class="{ 'reader--note-editor': noteEditorOpen }" aria-label="Lese-Ansicht">
         <div v-show="!noteEditorOpen" class="facts" :class="{ 'facts--suggestions': hasSuggestionSidebar }">
-          <template v-if="!hasSuggestionSidebar">
+          <CaseFileFactsSummary v-if="active === 'facts' && !showStart" :state="briefing" :facts="facts" :current-keys="factCard?.keys"
+            :requesting="briefingRequesting" @select="factCardsEl?.reveal($event)" @generate="requestBriefing" />
+          <template v-else-if="!hasSuggestionSidebar">
             <h2 class="facts-title">Auf einen Blick</h2>
             <dl class="facts-metrics">
               <div>
@@ -455,7 +462,8 @@ import { apiGet, apiPost, apiPut, apiDelete } from '../api/client.js';
 import { notePreview, useNotesStore } from '../stores/notes.js';
 import { dateLabel, filterByOrigin, initials, participants, period, timeline } from '../utils/caseFiles.js';
 import { useDocumentTitles } from '../composables/useDocumentTitles.js';
-import { factDocuments, factsNoteBody, factsStart } from '../utils/caseFileFacts.js';
+import { factsNoteBody, factsStart } from '../utils/caseFileFacts.js';
+import { cardRow, factCards } from '../utils/caseFileCards.js';
 import { briefingActive, keyValues } from '../utils/caseFileBriefing.js';
 import { useNotifications } from '../stores/notifications.js';
 import { useUiStore } from '../stores/ui.js';
@@ -465,6 +473,7 @@ import CaseFileShowcase from './CaseFileShowcase.vue';
 import CaseFileStatus from './CaseFileStatus.vue';
 import CaseFileEntryForm from './CaseFileEntryForm.vue';
 import CaseFileFacts from './CaseFileFacts.vue';
+import CaseFileFactsSummary from './CaseFileFactsSummary.vue';
 import CaseFileFactsProgress from './CaseFileFactsProgress.vue';
 import CaseFilePaper from './CaseFilePaper.vue';
 import CaseFilePeople from './CaseFilePeople.vue';
@@ -863,15 +872,23 @@ async function factAction(fact, run, fallback) {
     factBusy.value = '';
   }
 }
-async function hideFact(fact) {
-  const done = await factAction(fact, () => apiPost(base + '/facts/hidden', { key: fact.key }), 'Der Fakt konnte nicht ausgeblendet werden.');
-  if (done) {
-    notify({ type: 'info', critical: true, message: 'Fakt in diesem Dossier ausgeblendet.', timeoutMs: 6000,
-      action: { label: 'Rückgängig', onClick: () => showFact(fact) } });
-  }
+/** Nacheinander, damit die letzte Antwort den vollständigen Stand enthält. */
+async function eachFact(list, run) {
+  let result;
+  for (const fact of list) result = await run(fact);
+  return result;
 }
-function showFact(fact) {
-  return factAction(fact, () => apiDelete(base + '/facts/hidden/' + encodeURIComponent(fact.key)),
+async function hideFacts(list) {
+  const done = await factAction(list[0], () => eachFact(list, fact => apiPost(base + '/facts/hidden', { key: fact.key })),
+    list.length === 1 ? 'Der Fakt konnte nicht ausgeblendet werden.' : 'Die Karte konnte nicht ganz ausgeblendet werden.');
+  // Bei einem Abbruch mittendrin den tatsächlichen Stand zeigen.
+  if (!done) return void (list.length > 1 && loadFacts());
+  notify({ type: 'info', critical: true, timeoutMs: 6000,
+    message: list.length === 1 ? 'Fakt in diesem Dossier ausgeblendet.' : list.length + ' Fakten in diesem Dossier ausgeblendet.',
+    action: { label: 'Rückgängig', onClick: () => showFacts(list) } });
+}
+function showFacts(list) {
+  return factAction(list[0], () => eachFact(list, fact => apiDelete(base + '/facts/hidden/' + encodeURIComponent(fact.key))),
     'Der Fakt konnte nicht wieder eingeblendet werden.');
 }
 async function retractFact(fact, done) {
@@ -927,7 +944,15 @@ function pollFacts() {
     if (facts.value?.coverage?.requested) factsPoll = setTimeout(pollFacts, FACTS_POLL_MS);
   });
 }
-const factRows = computed(() => factDocuments(facts.value?.facts || [])
+// Die vordere Karte: Ihre Werte sind in der Zusammenfassung markiert, eine offene Vorschau blättert mit.
+const factCardsEl = ref(null);
+const factCard = ref(null);
+function showFactCard(card) {
+  factCard.value = card;
+  if (!card || active.value !== 'facts' || !previewId.value || previewId.value === card.id) return;
+  if (previewSource.value?.tab === 'facts') previewId.value = card.id;
+}
+const factRows = computed(() => factCards(facts.value?.facts).map(card => cardRow(card))
   .map(row => row.document_id === factFocus.value?.document_id ? { ...row, page: factFocus.value.page } : row));
 
 const action = ref('');
@@ -1075,21 +1100,28 @@ function isPreviewed(row) {
 // ── Lese-Spalte ─────────────────────────────────────────────────────────────
 // Ab dieser Breite des Dossierbereichs steht die Vorschau fest rechts neben der Liste.
 const DOCKED_MIN_WIDTH = 1240;
+// Die Karteikarten sind schmaler als die Listen: Dort passt die Seitenleiste schon früher daneben.
+const CARDS_DOCKED_MIN_WIDTH = 1040;
 const detailEl = ref(null);
 const readerEl = ref(null);
 const wide = ref(false);
+const wideForCards = ref(false);
 let resizeObserver = null;
 onMounted(() => {
   window.addEventListener('papermind:note-content-saved', syncSavedNote);
-  resizeObserver = new ResizeObserver(([entry]) => { wide.value = entry.contentRect.width >= DOCKED_MIN_WIDTH; });
+  resizeObserver = new ResizeObserver(([{ contentRect: { width } }]) => {
+    wide.value = width >= DOCKED_MIN_WIDTH;
+    wideForCards.value = width >= CARDS_DOCKED_MIN_WIDTH;
+  });
   if (detailEl.value) resizeObserver.observe(detailEl.value);
 });
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   window.removeEventListener('papermind:note-content-saved', syncSavedNote);
 });
-// Überblick, Fakten und Beteiligte nutzen die ganze Breite; die Vorschau öffnet dort als Fläche darüber.
-const docked = computed(() => wide.value && !!file.value && !['overview', 'facts', 'people'].includes(active.value));
+// Überblick und Beteiligte nutzen die ganze Breite; die Vorschau öffnet dort als Fläche darüber.
+const docked = computed(() => (active.value === 'facts' ? wideForCards.value : wide.value) && !!file.value
+  && !['overview', 'people'].includes(active.value));
 const noteEditorOpen = computed(() => active.value === 'notes' && previewId.value?.startsWith('note:'));
 const hasSuggestionSidebar = computed(() => active.value === 'docs' || active.value === 'notes');
 const showNoteSuggestionsPanel = computed(() => !!file.value && active.value === 'notes' && !docked.value);
@@ -1408,6 +1440,8 @@ nav span { font-size: .76rem; margin-left: 4px; }
 .scroll { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; padding: 16px clamp(16px, 3cqw, 40px) 42px; }
 .content { display: flex; flex: 1; min-height: 0; }
 .content > .scroll { min-width: 0; }
+.fact-view { display: grid; gap: 28px; }
+.fact-view > .summary { width: 100%; max-width: 620px; margin-inline: auto; }
 /* Listeneinträge werden auf breiten Flächen nicht endlos gestreckt. */
 .row, .filter-empty, .truncated { max-width: 980px; }
 .row.previewed { background: var(--wash); box-shadow: inset 3px 0 0 var(--accent); }

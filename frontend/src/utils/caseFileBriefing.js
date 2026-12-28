@@ -1,5 +1,5 @@
-// Steckbrief im Reiter „Fakten“ und Kernwerte im Überblick: reine Hilfsfunktionen.
-// Die Auswertung („Briefing“ im Backend) liefert Überschrift und Themen, die Werte kommen aus den Fakten.
+// Zusammenfassung im Reiter „Fakten“ und Kernwerte im Überblick: reine Hilfsfunktionen.
+// Die Auswertung („Briefing“ im Backend) liefert Kernsatz und geprüfte Sätze, die Werte kommen aus den Fakten.
 import { factDisplay, progressSummary, sourceRow } from './caseFileFacts.js';
 
 /** Ein Lauf ist angefordert oder läuft: Die Oberfläche fragt dann regelmäßig nach. */
@@ -32,29 +32,16 @@ export function briefingStatus(state, facts) {
   return null;
 }
 
-// ── Steckbrief ────────────────────────────────────────────────────────────────
-
-/** Themen für Fakten, die die Auswertung keinem Thema zugeordnet hat (wie im Backend: KIND_TOPIC). */
-const KIND_TOPIC = { amount: 'costs', date: 'deadlines', reference: 'ids' };
-const DEFAULT_GROUPS = [
-  { key: 'costs', title: 'Kosten und Zahlungen' },
-  { key: 'deadlines', title: 'Fristen und Termine' },
-  { key: 'ids', title: 'Nummern und Kennungen' },
-];
-const OTHER_GROUP = { key: 'other', title: 'Weitere Angaben' };
-/** Fristen ohne Datum („innerhalb eines Monats“) erkennt nur ihre Bezeichnung. */
-const DEADLINE_LABEL = /frist|fällig|laufzeit|termin/i;
+// ── Zeile einer Karteikarte ──────────────────────────────────────────────────
 /** Längere Werte stehen unter ihrer Bezeichnung statt daneben. */
 const BESIDE_CHARS = 30;
-/** Zeilen je Thema, bevor „weitere“ aufklappt. */
-export const GROUP_LIMIT = 6;
 
 /** Zusammengeklebte Angaben aus der Texterkennung trennen: „…4465Fax: 0431“ → „…4465 Fax: 0431“. */
 function spaced(value) {
   return value.replace(/(?<=[^\s(/])(?=(?:IBAN|BIC|Fax|Tel|Telefon|E-Mail|km-Stand)\s?:)/g, ' ');
 }
 
-/** Zeile im Steckbrief: Bezeichnung und Wert; ``stacked``: Der Wert braucht eine eigene Zeile. */
+/** Zeile einer Karte: Bezeichnung und Wert; ``stacked``: Der Wert braucht eine eigene Zeile. */
 export function profileEntry(fact) {
   const { label, value, long } = factDisplay(fact);
   const repeated = label.trim().toLowerCase() === value.trim().toLowerCase();
@@ -62,35 +49,37 @@ export function profileEntry(fact) {
   return { key: fact.key, fact, label: repeated ? '' : label, value: text, stacked: long || repeated || text.length > BESIDE_CHARS };
 }
 
-/**
- * Fakten nach den Themen der Auswertung; ohne Thema entscheiden Art und Bezeichnung, der Rest
- * steht zuletzt unter „Weitere Angaben“. Je Thema kommen kurze Werte vor langen.
- */
-export function profileGroups(facts, briefing) {
-  const sections = briefing?.sections || [];
-  const groups = new Map();
-  for (const { key, title } of [...sections, ...DEFAULT_GROUPS, OTHER_GROUP]) {
-    if (!groups.has(key)) groups.set(key, { key, title, entries: [] });
+// ── Zusammenfassung ───────────────────────────────────────────────────────────
+/** Mehr Sätze je Thema machen die Spalte unübersichtlich. */
+export const SUMMARY_SENTENCES = 2;
+const HEADLINE_WORDS = 16;
+/** Kleine Modelle schreiben statt eines Kernsatzes gern über das Dossier selbst. */
+const HEADLINE_META = /dossier|überblick|papermind|relevan|zusammenfass|\bfakten\b|\bbelege?\b/i;
+
+/** Satz → Stücke; Stücke mit ``key`` verweisen auf einen Fakt. */
+export function sentenceParts({ text, anchors = [] }) {
+  const parts = [];
+  let at = 0;
+  // Python zählt Zeichen, JavaScript UTF-16-Einheiten.
+  const chars = [...text];
+  for (const { start, end, fact_key: key } of anchors) {
+    if (start < at) continue;
+    if (start > at) parts.push({ text: chars.slice(at, start).join('') });
+    parts.push({ text: chars.slice(start, end).join(''), key });
+    at = end;
   }
-  const topics = new Map(sections.flatMap(section => (section.fact_keys || []).map(key => [key, section.key])));
-  for (const fact of facts) {
-    const topic = (fact.keys || [fact.key]).map(key => topics.get(key)).find(Boolean);
-    const fallback = KIND_TOPIC[fact.kind] || (DEADLINE_LABEL.test(fact.label || '') ? 'deadlines' : OTHER_GROUP.key);
-    groups.get(topic || fallback).entries.push(profileEntry(fact));
-  }
-  return [...groups.values()].filter(group => group.entries.length)
-    .map(group => ({ ...group, entries: [...group.entries].sort((a, b) => a.stacked - b.stacked) }));
+  if (at < chars.length) parts.push({ text: chars.slice(at).join('') });
+  return parts;
 }
 
-/** Themen in Lesereihenfolge auf zwei etwa gleich hohe Spalten verteilen; ``order`` gilt einspaltig. */
-export function profileColumns(groups) {
-  const columns = [{ height: 0, groups: [] }, { height: 0, groups: [] }];
-  groups.forEach((group, order) => {
-    const column = columns[1].height < columns[0].height ? columns[1] : columns[0];
-    column.groups.push({ ...group, order });
-    column.height += 2 + group.entries.slice(0, GROUP_LIMIT).reduce((sum, entry) => sum + (entry.stacked ? 2 : 1), 0);
-  });
-  return columns.map(column => column.groups).filter(column => column.length);
+/** Zusammenfassung für die Seitenleiste oder null; ``headline`` ist leer, wenn sie nichts aussagt. */
+export function factSummary(briefing) {
+  const sections = (briefing?.sections || []).map(({ key, title, sentences }) => (
+    { key, title, sentences: sentences.slice(0, SUMMARY_SENTENCES).map(sentenceParts) })).filter(section => section.sentences.length);
+  if (!sections.length) return null;
+  const headline = briefing.headline || '';
+  const useful = headline.split(/\s+/).length <= HEADLINE_WORDS && !HEADLINE_META.test(headline);
+  return { headline: useful ? headline : '', sections };
 }
 
 // ── Kernwerte für den „Stand der Dinge“ ───────────────────────────────────────

@@ -1,6 +1,6 @@
 /**
  * Anzeige und Suche der Dossier-Fakten (GET /api/case-files/{id}/facts).
- * Die Art bestimmt das Backend per Muster; nach Themen gruppiert caseFileBriefing.js.
+ * Die Art bestimmt das Backend per Muster; auf Karten verteilt caseFileCards.js.
  */
 
 export const FACT_KINDS = [
@@ -81,12 +81,6 @@ export function filterFacts(facts, query) {
 /** Zeile für die Vorschau: Dokument samt Seite des Belegs. */
 export function sourceRow(source) {
   return { document_id: source.id, title: source.title, document_date: source.date, page: source.page || null };
-}
-
-/** Dokumente in Faktenreihenfolge (je Dokument einmal) – zum Blättern in der Vorschau. */
-export function factDocuments(facts) {
-  const seen = new Set();
-  return facts.flatMap(fact => fact.sources).filter(source => !seen.has(source.id) && seen.add(source.id)).map(sourceRow);
 }
 
 export function coverageLabel(coverage) {
