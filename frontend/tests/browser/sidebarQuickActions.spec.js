@@ -243,3 +243,24 @@ for (const mode of ['light', 'dark']) {
     }
   });
 }
+
+for (const height of [800, 600]) {
+  test(`the collapsed sidebar keeps account and settings on screen at ${height}px`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height });
+    await open(page);
+    await page.getByRole('button', { name: 'Seitenleiste einklappen' }).click();
+    await expect(page.locator('.workspace--rail:not(.workspace--sidebar-transitioning)')).toBeVisible();
+    await expect(page.locator('.sidebar-account')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.sidebar-foot__rail-settings')).toBeInViewport({ ratio: 1 });
+    expect((await page.locator('.panel-left').boundingBox()).height).toBe(height);
+    // Der mittlere Teil bleibt durch Scrollen vollständig erreichbar.
+    const last = page.locator('.sidebar-scroll .v-list-item').last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    const scroll = await page.locator('.sidebar-scroll').evaluate((element) => ({ top: element.scrollTop, wide: element.scrollWidth - element.clientWidth }));
+    expect(scroll.top).toBeGreaterThan(0);
+    expect(scroll.wide).toBeLessThanOrEqual(0);
+    await page.locator('.sidebar-account').click();
+    await expect(page.getByText('Abmelden', { exact: true })).toBeInViewport();
+  });
+}

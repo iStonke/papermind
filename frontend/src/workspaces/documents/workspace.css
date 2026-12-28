@@ -2447,9 +2447,12 @@
   border-right: 0;
 }
 
-/* Rail: das Hover-Flyout (6b) darf aus der 64px-Spalte herausragen. */
+/* Rail: das Hover-Flyout (6b) darf aus der 64px-Spalte herausragen. Ohne
+   min-height wüchse die Leiste dabei über das Fenster hinaus, und Konto und
+   Einstellungen lägen unter dem Rand; so scrollt der mittlere Teil. */
 .workspace--rail:not(.workspace--sidebar-transitioning) .panel-left {
   overflow: visible;
+  min-height: 0;
   z-index: 30;
 }
 
