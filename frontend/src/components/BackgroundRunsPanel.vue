@@ -3,7 +3,7 @@
     <SettingsInfoCard icon="mdi-progress-clock" title="Hintergrund">
       <template #subtitle>
         {{ summaryLabel }}
-        <template v-if="nightWindow"> · Nachtfenster {{ nightWindow }}</template>
+        <template v-if="nightWindow"> · Nachtfenster {{ nightWindow }}{{ night.skipped ? ' (ausgesetzt)' : '' }}</template>
         <template v-if="updatedLabel"> · aktualisiert {{ updatedLabel }}</template>
       </template>
       <template #actions>
@@ -30,6 +30,12 @@
         <div class="night-window__title">Nachtfenster</div>
         <div class="night-window__description">
           Schwere KI- und OCR-Arbeit, die auf „Nachts“ steht, läuft nur in diesem Zeitraum.
+        </div>
+        <div class="night-window__skip">
+          <span v-if="nightSkipText" role="status">{{ nightSkipText }}</span>
+          <button type="button" class="night-window__skip-btn" :disabled="skipSaving" @click="toggleNightSkip">
+            {{ night.skipped ? 'Rückgängig' : night.open ? 'Für heute beenden' : 'Nächste Nacht aussetzen' }}
+          </button>
         </div>
       </div>
       <div class="night-window__controls">
@@ -218,10 +224,10 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import SettingsInfoCard from './SettingsInfoCard.vue';
 import { getBaseUrl } from '../api/client';
 import { runBackupNow } from '../api/backup';
-import { getBackgroundHistory, getBackgroundOverview, runBackgroundLane } from '../api/system';
+import { getBackgroundHistory, getBackgroundOverview, runBackgroundLane, setNightSkip } from '../api/system';
 import { useSettingsStore } from '../stores/settings';
 import {
-  durationText, formatWhen, hourOptions, lastLine, nextLine, overviewLabel, runResult, stateLabel, stateTone as tone
+  durationText, formatWhen, hourOptions, lastLine, nextLine, nightSkipLine, overviewLabel, runResult, stateLabel, stateTone as tone
 } from '../utils/backgroundLanes';
 
 const props = defineProps({
@@ -236,6 +242,9 @@ const lanes = ref([]);
 const nightWindow = ref('');
 const nightStart = ref(1);
 const nightEnd = ref(6);
+const night = ref({ open: false, skipped: false, nextAt: '' });
+const skipSaving = ref(false);
+const nightSkipText = computed(() => nightSkipLine(night.value));
 const wikiLintFix = ref(true);
 const actionError = ref('');
 const saving = reactive({});
@@ -261,6 +270,7 @@ function applyOverview(data) {
   nightWindow.value = data?.night_window || '';
   if (Number.isInteger(data?.night_start_hour)) nightStart.value = data.night_start_hour;
   if (Number.isInteger(data?.night_end_hour)) nightEnd.value = data.night_end_hour;
+  night.value = { open: Boolean(data?.night_open), skipped: Boolean(data?.night_skipped), nextAt: data?.night_next_at || '' };
   if (typeof data?.wiki_lint_fix === 'boolean') wikiLintFix.value = data.wiki_lint_fix;
   generatedAt.value = data?.generated_at || '';
 }
@@ -278,6 +288,21 @@ async function saveSetting(key, value) {
     actionError.value = err?.message || 'Zeitplan konnte nicht gespeichert werden.';
   } finally {
     saving[key] = false;
+  }
+}
+
+// Einmalig aussetzen: Die Nacht bestimmt der Server, danach gilt das Fenster von selbst wieder.
+async function toggleNightSkip() {
+  if (skipSaving.value) return;
+  skipSaving.value = true;
+  actionError.value = '';
+  try {
+    applyOverview(await setNightSkip(!night.value.skipped));
+    now.value = new Date();
+  } catch (err) {
+    actionError.value = err?.message || 'Das Nachtfenster konnte nicht geändert werden.';
+  } finally {
+    skipSaving.value = false;
   }
 }
 
@@ -410,6 +435,30 @@ onBeforeUnmount(stopPolling);
   line-height: 1.4;
   opacity: 0.72;
 }
+
+.night-window__skip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin-top: 6px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.night-window__skip-btn {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: rgb(var(--v-theme-primary));
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.night-window__skip-btn:hover:not(:disabled) { text-decoration: underline; }
+.night-window__skip-btn:disabled { opacity: 0.5; cursor: default; }
+.night-window__skip-btn:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; border-radius: 4px; }
 
 .night-window__controls {
   display: flex;

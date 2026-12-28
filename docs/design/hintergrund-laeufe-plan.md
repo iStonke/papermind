@@ -100,6 +100,7 @@ Neuer Abschnitt `background` in den globalen Einstellungen:
 ```text
 background.night_start_hour  = 1     (0–23)
 background.night_end_hour    = 6     (0–23, Fenster darf über Mitternacht gehen)
+background.night_skip_date   = null  (einmalig ausgesetztes Fenster: Tag, an dem es beginnt)
 background.case_summary      = "night"     night | immediate | off
 background.ocr_backfill      = "hourly"    hourly | night | off
 background.wiki_backfill     = "immediate" immediate | night
@@ -123,6 +124,7 @@ background.wiki_lint_fix     = true        Fakten ohne Beleg automatisch als „
 GET   /api/system/background            → Liste aller Läufe (admin-only)
 POST  /api/system/background/{key}/run  → „Jetzt ausführen“ (setzt requested_at)
 GET   /api/system/background/{key}/runs → Verlauf (Etappe 3)
+POST  /api/system/background/night-skip {skip} → laufendes bzw. nächstes Nachtfenster aussetzen/zurücknehmen
 PATCH /api/settings  {background: …}    → Zeitpläne (bestehender Weg)
 ```
 

@@ -2,6 +2,7 @@
 // Alltagssprache, Zustände als kurze Wörter. Ergebnis-Texte liefert der Server.
 
 const pad = (value) => String(value).padStart(2, '0');
+const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const clock = (date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 
 function dayDistance(date, now) {
@@ -79,6 +80,15 @@ export function overviewLabel(lanes = []) {
 /** Stunden 00–23 für das Nachtfenster: [{ value: 1, label: '01:00' }, …]. */
 export function hourOptions() {
   return Array.from({ length: 24 }, (_, hour) => ({ value: hour, label: `${pad(hour)}:00` }));
+}
+
+/** „Nächste Nacht ausgesetzt · wieder ab Mi., 30.12., 03:00 Uhr“ – leer, wenn nichts ausgesetzt ist. */
+export function nightSkipLine({ open, skipped, nextAt } = {}) {
+  if (!skipped) return '';
+  const date = new Date(nextAt);
+  const again = nextAt && !Number.isNaN(date.getTime())
+    ? `wieder ab ${WEEKDAYS[date.getDay()]}., ${pad(date.getDate())}.${pad(date.getMonth() + 1)}., ${clock(date)} Uhr` : '';
+  return [open ? 'Für heute beendet' : 'Nächste Nacht ausgesetzt', again].filter(Boolean).join(' · ');
 }
 
 /** Dauer eines Laufs: „unter 1 Min.“, „4 Min.“, „1 Std. 12 Min.“ – leer ohne Start. */

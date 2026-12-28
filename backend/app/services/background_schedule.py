@@ -3,12 +3,24 @@
 Alle schweren Läufe teilen ein Nachtfenster (Einstellung ``background.night_*_hour``,
 Ortszeit des Containers, darf über Mitternacht gehen). Fälligkeit zählt ab dem
 letzten Ende in der Datenbank, nicht ab Prozessstart.
+
+Ein einzelnes Fenster lässt sich aussetzen: ``background.night_skip_date`` nennt den Tag,
+an dem es beginnt. Vergangene Tage wirken nicht mehr, aufzuräumen ist deshalb nichts.
 """
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
+from typing import NamedTuple
 
 NIGHT_START_HOUR = 1
 NIGHT_END_HOUR = 6
-DEFAULT_WINDOW = (NIGHT_START_HOUR, NIGHT_END_HOUR)
+
+
+class NightWindow(NamedTuple):
+    start: int = NIGHT_START_HOUR
+    end: int = NIGHT_END_HOUR
+    skip: date | None = None  # Beginn-Tag des ausgesetzten Fensters
+
+
+DEFAULT_WINDOW = NightWindow()
 
 
 def local_now():
@@ -17,51 +29,76 @@ def local_now():
 
 
 def window_of(settings):
-    """(Anfang, Ende) des Nachtfensters aus den Einstellungen (oder ihrem Abschnitt „background“)."""
+    """Nachtfenster samt ausgesetzter Nacht aus den Einstellungen (oder ihrem Abschnitt „background“)."""
     background = getattr(settings, "background", settings)
     if background is None:
         return DEFAULT_WINDOW
-    return int(background.night_start_hour), int(background.night_end_hour)
+    return NightWindow(int(background.night_start_hour), int(background.night_end_hour),
+                       getattr(background, "night_skip_date", None))
 
 
 def window_text(window):
-    start, end = window
+    start, end = window[:2]
     return f"{start:02d}:00–{end:02d}:00 Uhr"
-
-
-def in_night_window(local, window=DEFAULT_WINDOW):
-    start, end = window
-    if start < end:
-        return start <= local.hour < end
-    return local.hour >= start or local.hour < end
 
 
 def _at(local, day_offset, hour):
     return datetime.combine(local.date() + timedelta(days=day_offset), time(hour), tzinfo=local.tzinfo)
 
 
-def current_window_start(local, window=DEFAULT_WINDOW):
-    """Beginn des Fensters, in dem ``local`` liegt – sonst None."""
-    start, end = window
-    if not in_night_window(local, window):
-        return None
-    if start < end or local.hour >= start:
+def _clock_window_start(local, window):
+    """Beginn des Fensters nach der Uhr, auch wenn es ausgesetzt ist – sonst None."""
+    start, end = window[:2]
+    if start < end:
+        return _at(local, 0, start) if start <= local.hour < end else None
+    if local.hour >= start:
         return _at(local, 0, start)
-    return _at(local, -1, start)
+    return _at(local, -1, start) if local.hour < end else None
+
+
+def _skipped_day(window):
+    return window[2] if len(window) > 2 else None
+
+
+def current_window_start(local, window=DEFAULT_WINDOW):
+    """Beginn des Fensters, in dem ``local`` liegt – sonst None (auch wenn es ausgesetzt ist)."""
+    begin = _clock_window_start(local, window)
+    return None if begin is None or begin.date() == _skipped_day(window) else begin
+
+
+def in_night_window(local, window=DEFAULT_WINDOW):
+    return current_window_start(local, window) is not None
 
 
 def current_window_end(local, window=DEFAULT_WINDOW):
     begin = current_window_start(local, window)
     if begin is None:
         return None
-    start, end = window
+    start, end = window[:2]
     return _at(begin, 0 if start < end else 1, end)
 
 
 def next_night_start(local, window=DEFAULT_WINDOW):
-    """Beginn des nächsten Nachtfensters nach ``local`` (heute oder morgen)."""
+    """Beginn des nächsten Nachtfensters nach ``local``; ein ausgesetztes wird übersprungen."""
     begin = _at(local, 0, window[0])
-    return begin if local < begin else begin + timedelta(days=1)
+    if local >= begin:
+        begin += timedelta(days=1)
+    return begin + timedelta(days=1) if begin.date() == _skipped_day(window) else begin
+
+
+def skippable_day(local, window=DEFAULT_WINDOW):
+    """Beginn-Tag des laufenden, sonst des bevorstehenden Fensters – unabhängig vom Aussetzen."""
+    plain = window[:2]
+    return (_clock_window_start(local, plain) or next_night_start(local, plain)).date()
+
+
+def night_state(local, window=DEFAULT_WINDOW):
+    """Für den Reiter „Hintergrund“: Ist das laufende bzw. bevorstehende Fenster ausgesetzt?"""
+    return {
+        "night_open": _clock_window_start(local, window) is not None,
+        "night_skipped": _skipped_day(window) == skippable_day(local, window),
+        "night_next_at": next_night_start(local, window),
+    }
 
 
 def is_due(mode, last_finished, *, local, window=DEFAULT_WINDOW, interval=None):

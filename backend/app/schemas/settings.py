@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import Annotated, Literal
 
@@ -614,6 +614,8 @@ def _check_night_window(start, end):
 class BackgroundSettingsRead(BaseModel):
     night_start_hour: int = Field(default=1, ge=0, le=23)
     night_end_hour: int = Field(default=6, ge=0, le=23)
+    # Einmalig ausgesetztes Nachtfenster (Tag, an dem es beginnt); setzt nur der Reiter „Hintergrund“.
+    night_skip_date: date | None = None
     case_summary: CaseSummarySchedule = "night"
     ocr_backfill: OcrBackfillSchedule = "hourly"
     wiki_backfill: WikiBackfillSchedule = "immediate"

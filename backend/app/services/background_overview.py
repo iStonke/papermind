@@ -152,9 +152,12 @@ def _wiki_backfill(row, settings, now):
     window = background_schedule.window_of(settings)
     waits_for_night = settings.background.wiki_backfill == "night" \
         and not background_schedule.in_night_window(local, window)
+    # Nur bei ausgesetzter Nacht mit Datum: sonst ist es ohnehin die nächste.
+    night_day = f"{background_schedule.next_night_start(local, window):%d.%m.}, " \
+        if background_schedule.night_state(local, window)["night_skipped"] else ""
     next_text = {
         "running": "läuft",
-        "waiting": f"wartet aufs Nachtfenster ab {window[0]:02d}:00 Uhr" if waits_for_night
+        "waiting": f"wartet aufs Nachtfenster ab {night_day}{window[0]:02d}:00 Uhr" if waits_for_night
         else "wartet, bis Importe erledigt sind",
         "paused": "pausiert",
     }.get(state, "wenn du ihn unter „Wissen“ startest")
@@ -308,6 +311,7 @@ def overview(db, *, now=None):
     window = background_schedule.window_of(settings)
     return {"lanes": lanes, "night_window": background_schedule.window_text(window),
             "night_start_hour": window[0], "night_end_hour": window[1],
+            **background_schedule.night_state(background_schedule.local_now(), window),
             "wiki_lint_fix": settings.background.wiki_lint_fix, "generated_at": now}
 
 

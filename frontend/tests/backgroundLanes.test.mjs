@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
-  durationText, formatWhen, hourOptions, lastLine, nextLine, overviewLabel, runResult, stateLabel, stateTone
+  durationText, formatWhen, hourOptions, lastLine, nextLine, nightSkipLine, overviewLabel, runResult, stateLabel, stateTone
 } from '../src/utils/backgroundLanes.js';
 
 const now = new Date(2026, 11, 18, 14, 0);
@@ -38,6 +38,14 @@ test('Nächster Lauf: Termin, Ereignis oder Fortschritt', () => {
     'Läuft gerade · 3 von 9 Dokumenten');
   assert.equal(nextLine({ state: 'paused', progress: '3 von 9 Dokumenten', next: { text: 'pausiert' } }, now),
     'Pausiert · 3 von 9 Dokumenten');
+});
+
+test('Ausgesetzte Nacht nennt den nächsten Beginn', () => {
+  const nextAt = at(30, 3);
+  assert.equal(nightSkipLine({ open: false, skipped: false, nextAt }), '');
+  assert.equal(nightSkipLine({ open: false, skipped: true, nextAt }), 'Nächste Nacht ausgesetzt · wieder ab Mi., 30.12., 03:00 Uhr');
+  assert.equal(nightSkipLine({ open: true, skipped: true, nextAt }), 'Für heute beendet · wieder ab Mi., 30.12., 03:00 Uhr');
+  assert.equal(nightSkipLine({ skipped: true }), 'Nächste Nacht ausgesetzt');
 });
 
 test('Zustände haben Wort und Lampenfarbe', () => {

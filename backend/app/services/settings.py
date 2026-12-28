@@ -196,6 +196,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "background": {
         "night_start_hour": 1,
         "night_end_hour": 6,
+        "night_skip_date": None,
         "case_summary": "night",
         "ocr_backfill": "hourly",
         "wiki_backfill": "immediate",
@@ -409,6 +410,27 @@ class SettingsService:
         patch_data = parsed_payload.model_dump(exclude_unset=True, mode="json")
         return self.update_settings_patch_data(patch_data)
 
+    def set_night_skip(self, skip: bool) -> AppSettingsRead:
+        """Laufendes bzw. bevorstehendes Nachtfenster einmalig aussetzen oder das zurücknehmen."""
+        from app.services import background_schedule as schedule
+
+        day = schedule.skippable_day(schedule.local_now(), schedule.window_of(self.get_settings())) if skip else None
+        return self.update_settings_patch_data({"background": {"night_skip_date": day.isoformat() if day else None}})
+
+    @staticmethod
+    def _follow_night_window(current: dict[str, Any], merged: dict[str, Any]) -> None:
+        """Neue Uhrzeiten: Ein ausgesetztes Fenster bleibt das laufende bzw. bevorstehende."""
+        from app.services import background_schedule as schedule
+
+        old = AppSettingsRead.model_validate(_merge_defaults(current)).background
+        new = _merge_defaults(merged)["background"]
+        hours = (new["night_start_hour"], new["night_end_hour"])
+        if old.night_skip_date is None or hours == (old.night_start_hour, old.night_end_hour):
+            return
+        local = schedule.local_now()
+        skipped = schedule.night_state(local, schedule.window_of(old))["night_skipped"]
+        merged["background"]["night_skip_date"] = schedule.skippable_day(local, hours).isoformat() if skipped else None
+
     def update_settings_patch_data(self, patch_data: dict[str, Any]) -> AppSettingsRead:
         if not patch_data:
             return self.get_settings()
@@ -416,6 +438,8 @@ class SettingsService:
         row = self._get_or_create_row(for_update=True)
         current = row.settings_json if isinstance(row.settings_json, dict) else {}
         merged = _deep_merge_dict(current, patch_data)
+        if {"night_start_hour", "night_end_hour"} & set(patch_data.get("background") or {}):
+            self._follow_night_window(current, merged)
         next_version = self._next_version(current)
         merged_meta = merged.get("meta") if isinstance(merged.get("meta"), dict) else {}
         merged["meta"] = {

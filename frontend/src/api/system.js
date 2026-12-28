@@ -19,6 +19,9 @@ export const getBackgroundOverview = () => apiGet('/api/system/background');
 /** POST /api/system/background/{key}/run – Hintergrundlauf „Jetzt ausführen“; liefert die Übersicht */
 export const runBackgroundLane = (key) => apiPost(`/api/system/background/${encodeURIComponent(key)}/run`, {});
 
+/** POST /api/system/background/night-skip – laufendes bzw. nächstes Nachtfenster aussetzen (oder zurücknehmen); liefert die Übersicht */
+export const setNightSkip = (skip) => apiPost('/api/system/background/night-skip', { skip });
+
 /** GET /api/system/background/{key}/runs – die letzten Läufe eines Hintergrundlaufs */
 export const getBackgroundHistory = (key) => apiGet(`/api/system/background/${encodeURIComponent(key)}/runs`);
 

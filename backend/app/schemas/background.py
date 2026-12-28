@@ -48,8 +48,15 @@ class BackgroundOverview(BaseModel):
     night_window: str
     night_start_hour: int
     night_end_hour: int
+    night_open: bool = False  # nach der Uhr im Fenster, auch wenn es ausgesetzt ist
+    night_skipped: bool = False  # laufendes bzw. bevorstehendes Fenster ausgesetzt
+    night_next_at: datetime | None = None
     wiki_lint_fix: bool = True
     generated_at: datetime
+
+
+class BackgroundNightSkip(BaseModel):
+    skip: bool
 
 
 class BackgroundRun(BaseModel):

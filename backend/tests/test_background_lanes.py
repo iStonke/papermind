@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
@@ -41,6 +41,63 @@ class NightWindowTest(unittest.TestCase):
         self.assertEqual(background_schedule.current_window_end(at(18, 23), window), at(19, 4))
         self.assertEqual(background_schedule.next_night_start(at(19, 3), window), at(19, 22))
         self.assertEqual(background_schedule.window_text(window), "22:00–04:00 Uhr")
+
+
+class NightSkipTest(unittest.TestCase):
+    tz = timezone(timedelta(hours=1))
+
+    def at(self, day, hour, minute=0):
+        return datetime(2026, 12, day, hour, minute, tzinfo=self.tz)
+
+    def test_only_the_skipped_night_is_left_out(self):
+        s = background_schedule
+        window = s.NightWindow(3, 6, date(2026, 12, 29))
+        self.assertFalse(s.in_night_window(self.at(29, 4), window))
+        self.assertTrue(s.in_night_window(self.at(30, 4), window))
+        self.assertEqual(s.next_night_start(self.at(28, 14), window), self.at(30, 3))
+        self.assertEqual(s.next_night_start(self.at(29, 4), window), self.at(30, 3))
+        self.assertEqual(s.next_night_start(self.at(29, 7), window), self.at(30, 3))
+        self.assertFalse(s.is_due("night", None, local=self.at(29, 4), window=window))
+        self.assertEqual(s.next_run("night", self.at(28, 4), local=self.at(28, 14), window=window), self.at(30, 3))
+        # Ausgelassene Arbeit ist in der Nacht danach fällig; Intervalle laufen unverändert.
+        self.assertTrue(s.is_due("night", self.at(28, 4), local=self.at(30, 3), window=window))
+        self.assertTrue(s.is_due("interval", self.at(29, 3), local=self.at(29, 4), window=window, interval=timedelta(hours=1)))
+
+    def test_state_expires_by_itself(self):
+        window = background_schedule.NightWindow(3, 6, date(2026, 12, 29))
+        state = lambda *when: background_schedule.night_state(self.at(*when), window)  # noqa: E731
+        self.assertEqual(state(28, 14), {"night_open": False, "night_skipped": True, "night_next_at": self.at(30, 3)})
+        self.assertEqual(state(29, 4), {"night_open": True, "night_skipped": True, "night_next_at": self.at(30, 3)})
+        self.assertEqual(state(29, 6), {"night_open": False, "night_skipped": False, "night_next_at": self.at(30, 3)})
+
+    def test_across_midnight_the_start_day_counts(self):
+        s = background_schedule
+        self.assertEqual(s.skippable_day(self.at(19, 3), (22, 4)), date(2026, 12, 18))
+        self.assertEqual(s.skippable_day(self.at(19, 5), (22, 4)), date(2026, 12, 19))
+        window = s.NightWindow(22, 4, date(2026, 12, 18))
+        self.assertFalse(s.in_night_window(self.at(18, 23), window))
+        self.assertFalse(s.in_night_window(self.at(19, 3), window))
+        self.assertTrue(s.in_night_window(self.at(19, 22), window))
+
+    def test_setting_the_skip_and_changing_the_hours(self):
+        from app.services.settings import DEFAULT_SETTINGS, SettingsService
+
+        service = SettingsService(mock.Mock())
+        row = SimpleNamespace(settings_json={**DEFAULT_SETTINGS, "background": {"night_start_hour": 3}}, updated_at=None)
+        with mock.patch.object(service, "_get_or_create_row", return_value=row), \
+                mock.patch.object(background_schedule, "local_now", return_value=self.at(28, 14)) as clock:
+            self.assertEqual(service.set_night_skip(True).background.night_skip_date, date(2026, 12, 29))
+            self.assertEqual(row.settings_json["background"]["night_skip_date"], "2026-12-29")
+            # Andere Zeitpläne lassen die Pause stehen; neue Uhrzeiten nehmen sie mit.
+            patched = service.update_settings({"background": {"wiki_lint": "off"}}).background
+            self.assertEqual(patched.night_skip_date, date(2026, 12, 29))
+            patched = service.update_settings({"background": {"night_start_hour": 22}}).background
+            self.assertEqual(patched.night_skip_date, date(2026, 12, 28))
+            self.assertIsNone(service.set_night_skip(False).background.night_skip_date)
+            service.set_night_skip(True)
+            # Abgelaufen: neue Uhrzeiten beleben die alte Pause nicht wieder.
+            clock.return_value = self.at(30, 14)
+            self.assertIsNone(service.update_settings({"background": {"night_start_hour": 3}}).background.night_skip_date)
 
 
 class DueTest(unittest.TestCase):
@@ -373,6 +430,17 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual((lanes_["wiki_lint"]["state"], lanes_["wiki_lint"]["next"]["text"]),
                          ("requested", background_overview.REQUESTED_TEXT))
         self.assertEqual(lanes_["wiki_backfill"]["next"]["text"], "wartet aufs Nachtfenster ab 01:00 Uhr")
+
+    def test_skipped_night_moves_every_night_lane(self):
+        settings = _settings(background=_background(wiki_backfill="night", ocr_backfill="night",
+                                                    night_skip_date=date(2026, 12, 19)))
+        lanes_ = self.render([
+            _row("ocr_backfill", last_finished_at=self.now), _row("wiki_lint", last_finished_at=self.now),
+            _row("wiki_backfill", state="waiting", last_summary={"processed": 0, "total": 4, "status": "queued"}),
+        ], settings=settings, pending=2)
+        for key in ("case_summary", "wiki_quotes", "ocr_backfill", "wiki_lint"):
+            self.assertEqual((lanes_[key]["next"]["at"].day, lanes_[key]["next"]["at"].hour), (20, 1), key)
+        self.assertEqual(lanes_["wiki_backfill"]["next"]["text"], "wartet aufs Nachtfenster ab 20.12., 01:00 Uhr")
 
     def test_request_run_checks_the_lane_and_its_prerequisites(self):
         from app.core.errors import BadRequestError, NotFoundError

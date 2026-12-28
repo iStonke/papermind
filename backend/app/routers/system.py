@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import require_admin
 from app.db import get_db
-from app.schemas.background import BackgroundHistory, BackgroundOverview, BackgroundWarnings
+from app.schemas.background import BackgroundHistory, BackgroundNightSkip, BackgroundOverview, BackgroundWarnings
 from app.schemas.common import ErrorResponse
 from app.schemas.system import (
     PowerActionRequest,
@@ -78,6 +78,21 @@ def get_background_history(key: str, db: Session = Depends(get_db, scope="functi
     from app.services.background_overview import history
 
     return BackgroundHistory.model_validate(history(db, key))
+
+
+@router.post(
+    "/background/night-skip",
+    response_model=BackgroundOverview,
+    summary="Laufendes bzw. bevorstehendes Nachtfenster einmalig aussetzen",
+)
+def set_background_night_skip(payload: BackgroundNightSkip, db: Session = Depends(get_db, scope="function")) -> BackgroundOverview:
+    """Welche Nacht gemeint ist, bestimmt die Uhr des Servers. Laufende Schritte werden
+    noch fertig; danach startet bis zum nächsten Fenster nichts Nächtliches mehr."""
+    from app.services.background_overview import overview
+    from app.services.settings import SettingsService
+
+    SettingsService(db).set_night_skip(payload.skip)
+    return BackgroundOverview.model_validate(overview(db))
 
 
 @router.post(
