@@ -72,20 +72,21 @@
 </template>
 
 <script setup>
-import { useRouter } from 'vue-router';
-
 import UserAvatar from './UserAvatar.vue';
 import { useAuthStore } from '../stores/auth.js';
 import { useUiStore } from '../stores/ui.js';
+import { leaveApp } from '../utils/authTransition.js';
 import { formatDateTime } from '../utils/dates';
 
-const router = useRouter();
 const auth = useAuthStore();
 const ui = useUiStore();
 
-async function onLogout() {
-  await auth.logout();
-  router.push('/login');
+/**
+ * Erst ausblenden, dann abmelden: Sonst zeigte die Seite noch kurz ihren
+ * geleerten Zustand. Zur Anmeldung wechselt AppRoot, sobald die Sitzung endet.
+ */
+function onLogout() {
+  return leaveApp(() => auth.logout());
 }
 </script>
 

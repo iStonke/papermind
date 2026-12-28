@@ -106,13 +106,14 @@
   letter-spacing: 0.01em;
 }
 
-/* Gleiches Seitenverhältnis wie in der Anmeldung (4:5), damit das Blatt beim
-   Übergang deckungsgleich landet. Der Rand verhindert, dass die Zeile wächst. */
+/* Kürzere Fassung der Figur (utils/figureShape.js), in der Höhe passend zum
+   Schriftzug. Der Rand verhindert, dass die Zeile wächst. */
 .sidebar-brand__mark {
+  --pm-figure-outline: 0;
   flex: none;
   width: 28px;
-  height: 35px;
-  margin: -5px -1px;
+  height: 28px;
+  margin: -1.5px -1px;
 }
 
 .sidebar-brand__name {

@@ -1,95 +1,86 @@
 import { nextTick } from 'vue';
 
 import { motionOff } from './expandPanel.js';
+import { createFlight } from './figureFlight.js';
 import { loadingFigureVisible } from './loadingScreen.js';
 
 const ACTIVE_CLASS = 'pm-auth-transition';
-const FLIGHT = { duration: 600, easing: 'cubic-bezier(.4, 0, .1, 1)', fill: 'both' };
 const SKIP_EVENTS = ['pointerdown', 'keydown'];
 /** Was auf der einen Seite abhebt, landet auf seinem Gegenstück. */
 const LOGIN = { mark: '.login__figure', name: '.login__name' };
 const LOADING = { mark: '.app-loading__figure', name: '.app-loading__name' };
 const APP = { mark: '.sidebar-brand__mark', name: '.sidebar-brand__name' };
 
+/** Bricht den laufenden Übergang ab: alles steht sofort an seinem Platz. */
+let endActive = null;
+let leaving = false;
+
 const wait = (ms) => new Promise((resolve) => { window.setTimeout(resolve, ms); });
 
-/** Wartet, bis die Zielfläche steht – höchstens `limit` ms (der Browser bricht nach 4 s ab). */
+/** Wartet, bis die Zielfläche steht – höchstens `limit` ms. */
 async function untilPresent(selector, limit = 1500) {
   const end = performance.now() + limit;
   while (!document.querySelector(selector) && performance.now() < end) await wait(16);
 }
 
-function visibleRect(selector) {
-  const rect = document.querySelector(selector)?.getBoundingClientRect();
-  return rect?.width && rect.height ? rect : null;
+/** !important: style.css hält #app sonst auf voller Deckkraft. */
+function fade(elements, opacity) {
+  for (const element of elements) {
+    if (opacity === null) element.style.removeProperty('opacity');
+    else element.style.setProperty('opacity', String(opacity), 'important');
+  }
 }
 
 /**
- * Wechsel zwischen Anmeldung und App: Blatt und Schriftzug gleiten in die Marke
- * der Seitenleiste und beim Abmelden zurück (Styles: theme/authTransition.css).
+ * Wechsel zwischen Anmeldung und App: Die alte Seite blendet aus, das Blatt
+ * bleibt stehen. Dann fliegt es in die Seitenleiste (beim Abmelden zurück),
+ * während die neue Seite einblendet. Den Flug zeichnet utils/figureFlight.js.
  *
- * Benannt wird nur das ausgehende Element; sein Gegenstück bleibt verborgen und
- * löst es erst bei der Landung ab. WebKit zeichnet ankommende benannte Elemente nicht, ein
- * gewöhnlicher Morph ließe das Logo dort bis zum Schluss verschwinden.
- *
- * Ohne Browser-Unterstützung oder bei ausgeschalteten Animationen wird direkt
- * gewechselt.
+ * Gewechselt wird, während nichts in Bewegung ist; der Aufbau der App lässt den
+ * Flug deshalb nicht stocken. Bewusst ohne View Transitions: Sie können nur
+ * strecken, nicht umformen, und WebKit zeichnet ankommende Elemente nicht.
  */
 async function runAuthTransition(navigate, from, to) {
-  if (!document.startViewTransition || motionOff()) return navigate();
+  endActive?.();
+  if (document.hidden || motionOff()) return navigate();
   const root = document.documentElement;
-  const parts = Object.keys(from);
-  for (const part of parts) {
-    const element = document.querySelector(from[part]);
-    if (element) element.style.viewTransitionName = `pm-auth-${part}`;
-  }
-  root.classList.add(ACTIVE_CLASS);
+  const page = document.getElementById('app');
+  const surface = document.querySelector('.papermind-app');
+  const old = [page, ...document.querySelectorAll('.v-overlay-container')].filter(Boolean);
+  const flight = createFlight(from, { home: to === LOGIN });
 
-  let navigation;
-  const targets = {};
-  const arrivals = [];
-  const transition = document.startViewTransition(async () => {
-    navigation = navigate();
-    await navigation;
+  if (surface) root.style.setProperty('--pm-auth-surface', getComputedStyle(surface).getPropertyValue('--pm-app-surface'));
+  root.classList.add(ACTIVE_CLASS);
+  const end = () => {
+    if (endActive !== end) return;
+    endActive = null;
+    // Wer es eilig hat, beendet den Übergang mit dem ersten Klick oder Tastendruck.
+    for (const type of SKIP_EVENTS) window.removeEventListener(type, end, true);
+    flight.land();
+    fade(old, null);
+    root.style.removeProperty('--pm-auth-surface');
+    root.classList.remove(ACTIVE_CLASS);
+  };
+  endActive = end;
+  leaving = to === LOGIN;
+  for (const type of SKIP_EVENTS) window.addEventListener(type, end, true);
+
+  await flight.rest((progress) => fade(old, 1 - progress));
+  let result;
+  try {
+    result = await navigate();
     await untilPresent(to.mark);
     await nextTick();
-    for (const part of parts) {
-      targets[part] = visibleRect(to[part]);
-      if (!targets[part]) continue;
-      const arrival = document.querySelector(to[part]).animate(
-        [{ opacity: 0 }, { opacity: 0, offset: 0.88 }, { opacity: 1, offset: 0.93 }, { opacity: 1 }],
-        { duration: FLIGHT.duration, fill: 'backwards' },
-      );
-      arrival.pause();
-      arrivals.push(arrival);
-    }
-  });
-
-  transition.ready.then(() => {
-    arrivals.forEach((arrival) => arrival.play());
-    for (const part of parts) {
-      const rect = targets[part];
-      // Ohne sichtbares Ziel (z. B. eingeklappte Leiste) blendet das Element nur aus.
-      if (!rect) continue;
-      root.animate(
-        { width: `${rect.width}px`, height: `${rect.height}px`, transform: `translate(${rect.left}px, ${rect.top}px)` },
-        { ...FLIGHT, pseudoElement: `::view-transition-group(pm-auth-${part})` },
-      );
-    }
-  }).catch(() => { /* z. B. verdeckter Tab: gewechselt wird trotzdem */ });
-
-  // Solange der Übergang läuft, nimmt die Seite keine Klicks an. Wer es eilig
-  // hat, beendet ihn deshalb mit dem ersten Klick oder Tastendruck.
-  const skip = () => transition.skipTransition();
-  for (const type of SKIP_EVENTS) window.addEventListener(type, skip, true);
-  transition.finished.catch(() => {}).finally(() => {
-    for (const type of SKIP_EVENTS) window.removeEventListener(type, skip, true);
-    arrivals.forEach((arrival) => arrival.cancel());
-    root.classList.remove(ACTIVE_CLASS);
-  });
-
-  await transition.updateCallbackDone.catch(() => {});
-  return navigation;
+  } catch (error) {
+    end();
+    throw error;
+  } finally {
+    leaving = false;
+  }
+  if (endActive !== end) return result;
+  fade(old.slice(1), null);
+  void flight.fly(to, (progress) => fade([page], progress)).then(end);
+  return result;
 }
 
 export const enterApp = (navigate) => runAuthTransition(navigate, LOGIN, APP);
@@ -102,4 +93,7 @@ export function revealApp(show) {
   if (running || !loadingFigureVisible()) return show();
   return runAuthTransition(show, LOADING, APP);
 }
-export const leaveApp = (navigate) => runAuthTransition(navigate, APP, LOGIN);
+/** App → Anmeldung. Läuft der Abschied schon (Abmelden im Kontomenü), wird nur gewechselt. */
+export function leaveApp(navigate) {
+  return leaving ? navigate() : runAuthTransition(navigate, APP, LOGIN);
+}

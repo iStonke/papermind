@@ -97,11 +97,16 @@
   --pm-rev-add:        #8d5406;
   --pm-rev-add-soft:   #f8f0e0;
 
-  /* Gesicht auf dem Anmeldebildschirm (LoginFigure.vue) */
-  --pm-figure-paper: #e3f1f3;
-  --pm-figure-fold:  #ffffff;
+  /* Dokumentfigur: Anmeldung, Ladescreen, Logo (LoginFigure.vue) */
+  --pm-figure-paper-top: #ffffff;
+  --pm-figure-paper:     #ecf6f7;
+  --pm-figure-paper-low: #c4dfe3;
+  --pm-figure-fold:      #bfe3e6;
+  --pm-figure-fold-edge: #50b2ba;
+  --pm-figure-glow:      #9cc7ce;
+  --pm-figure-shadow:    rgba(8, 51, 68, 0.26);
   --pm-figure-ink:   #083344;
-  --pm-figure-rule:  #bfd6db;
+  --pm-figure-rule:  #b9d5da;
   --pm-figure-text:  #006b75;
   --pm-login-field:  #eef3f4;
   --pm-login-error:  #a8322a;
@@ -227,11 +232,16 @@
   --pm-rev-add:        #dfae6b;
   --pm-rev-add-soft:   rgba(223, 174, 107, 0.16);
 
-  /* Gesicht auf dem Anmeldebildschirm (LoginFigure.vue) */
-  --pm-figure-paper: #dfecee;
-  --pm-figure-fold:  #9fc0c7;
+  /* Dokumentfigur: Anmeldung, Ladescreen, Logo (LoginFigure.vue) */
+  --pm-figure-paper-top: #f7fbfb;
+  --pm-figure-paper:     #e2eff1;
+  --pm-figure-paper-low: #b9d5da;
+  --pm-figure-fold:      #b3dadd;
+  --pm-figure-fold-edge: #45a3ab;
+  --pm-figure-glow:      #92bdc4;
+  --pm-figure-shadow:    rgba(0, 0, 0, 0.42);
   --pm-figure-ink:   #0b2a33;
-  --pm-figure-rule:  #b3cbd1;
+  --pm-figure-rule:  #b0ccd2;
   --pm-figure-text:  #00757f;
   --pm-login-field:  #2d383d;
   --pm-login-error:  #ffb4ab;
@@ -454,6 +464,8 @@
   color: var(--pm-sidebar-muted);
   opacity: 1;
 }
+/* Auf heller Leiste braucht das weiße Blatt seine Kontur. */
+.papermind-app.v-theme--light.pm-light-sidebar .sidebar-brand__mark { --pm-figure-outline: 1; }
 /* Zweifarbige Wortmarke auf heller Leiste: „Paper" als tiefes Türkis statt hartem
    Slate/Schwarz – bleibt in derselben Farbfamilie wie das türkise „Mind". */
 .papermind-app.v-theme--light.pm-light-sidebar .sidebar-brand__name {

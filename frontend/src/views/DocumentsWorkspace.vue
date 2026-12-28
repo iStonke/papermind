@@ -211,7 +211,7 @@
           <template #head>
             <div class="sidebar-head__top">
               <button type="button" class="sidebar-brand" aria-label="PaperMind – Startseite öffnen" @click="openConfiguredStartPage">
-                <span class="sidebar-brand__mark"><LoginFigure small mood="pleased" /></span>
+                <span class="sidebar-brand__mark"><LoginFigure small /></span>
                 <span class="sidebar-brand__name">Paper<span class="sidebar-brand__accent">Mind</span></span>
               </button>
               <button

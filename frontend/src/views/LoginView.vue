@@ -99,6 +99,10 @@
           </div>
         </form>
       </div>
+      <label v-if="isDev && !done" class="login__slow">
+        <input type="checkbox" :checked="devPreferences.slowTransitions" @change="setPreference('slowTransitions', $event.target.checked)" />
+        Zeitlupe
+      </label>
     </main>
   </v-app>
 </template>
@@ -111,6 +115,7 @@ import { useTheme } from 'vuetify';
 import { getBaseUrl } from '../api/client.js';
 import { fetchPasskeyConfig } from '../api/passkeys.js';
 import LoginFigure from '../components/LoginFigure.vue';
+import { useDevSettings } from '../composables/useDevSettings.js';
 import { useAuthStore } from '../stores/auth.js';
 import { useSettingsStore } from '../stores/settings.js';
 import { enterApp } from '../utils/authTransition.js';
@@ -120,6 +125,8 @@ import { figureMood, lookAtText, lookTowards } from '../utils/loginFigure.js';
 import { isPasskeyCancelled, passkeyAvailability } from '../utils/passkeys.js';
 import { markSidebarStartAfterLogin } from '../utils/sidebarSelection.js';
 
+const isDev = import.meta.env.DEV;
+const { preferences: devPreferences, setPreference } = useDevSettings();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
 const theme = useTheme();
@@ -591,6 +598,21 @@ async function submit() {
 .login .login__link:focus-visible { outline-offset: -2px; }
 .login__link--accent { color: var(--pm-accent-text); }
 .login__link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Nur im DEV: Flug zwischen Anmeldung und App langsam ansehen. */
+.login__slow {
+  position: fixed;
+  right: 24px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--pm-muted);
+  cursor: pointer;
+}
+.login__slow input { width: 18px; height: 18px; accent-color: var(--pm-accent); cursor: pointer; }
 
 /* Textwechsel: kurz aus-, weich wieder einblenden. */
 .login-swap-enter-active { transition: opacity .26s ease, transform .36s var(--glide); }

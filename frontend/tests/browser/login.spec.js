@@ -28,6 +28,50 @@ async function mockApi(page, { loginStatus = 200, theme = 'light', delay = 0 } =
   return state;
 }
 
+/** Zeichnet je Bild auf, wo das fliegende Blatt ist und was darunter zu sehen ist. */
+async function recordFlights(page) {
+  await page.addInitScript(() => {
+    window.flights = [];
+    let layer = null;
+    const box = (element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+    const watch = () => {
+      const now = document.querySelector('.pm-auth-flight');
+      if (now && now !== layer) window.flights.push([]);
+      layer = now;
+      const sheet = now?.querySelector('.figure__edge--sheet');
+      if (sheet) {
+        const target = document.querySelector('.login__figure, .app-loading__figure, .sidebar-brand__mark');
+        window.flights.at(-1).push({
+          ...box(sheet),
+          name: box(now.querySelector('.pm-auth-flight__name')),
+          page: Number(getComputedStyle(document.getElementById('app')).opacity),
+          at: target?.className.split(' ')[0],
+          doubled: target ? getComputedStyle(target).visibility === 'visible' : false,
+        });
+      }
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+}
+const landed = (page) => expect(page.locator('html')).not.toHaveClass(/pm-auth-transition/);
+const sheetBox = (page, place) => page.locator(`${place} .figure__edge--sheet`).evaluate((element) => {
+  const r = element.getBoundingClientRect();
+  return { x: r.x, y: r.y, w: r.width, h: r.height };
+});
+function expectFlight(frames, target) {
+  const last = frames.at(-1);
+  for (const key of ['x', 'y', 'w', 'h']) expect(Math.abs(last[key] - target[key]), key).toBeLessThan(3);
+  // Nie zwei Blätter zugleich, und der Schriftzug fährt nicht durchs Gesicht.
+  expect(frames.filter((f) => f.doubled && f.page > 0)).toEqual([]);
+  expect(frames.filter((f) => f.name.x < f.x + f.w - 2 && f.name.x + f.name.w > f.x + 2
+    && f.name.y < f.y + f.h * 0.9 && f.name.y + f.name.h > f.y)).toEqual([]);
+  // Gewechselt wird erst, wenn die alte Seite fort ist.
+  const change = frames.findIndex((f) => f.at !== frames[0].at);
+  expect(change).toBeGreaterThan(2);
+  expect(frames[change].page).toBeLessThan(0.2);
+}
+
 const figure = (page) => page.locator('.figure');
 const name = (page) => page.getByLabel('Benutzername oder E-Mail');
 const password = (page) => page.getByLabel('Passwort', { exact: true });
@@ -98,18 +142,7 @@ for (const theme of ['light', 'dark']) {
     await mockApi(page, { theme, delay: 200 });
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    // Festhalten, was der Browser nach dem Wechsel tatsächlich einblendet.
-    await page.addInitScript(() => {
-      window.revealed = [];
-      const start = document.startViewTransition.bind(document);
-      document.startViewTransition = (change) => {
-        const transition = start(change);
-        transition.updateCallbackDone.then(() => {
-          window.revealed.push(['.app-loading', '.sidebar-brand', '.login__figure'].find((s) => document.querySelector(s)));
-        });
-        return transition;
-      };
-    });
+    await recordFlights(page);
     await page.goto('/login');
     await name(page).fill('anna');
     await password(page).fill('geheim12');
@@ -119,15 +152,30 @@ for (const theme of ['light', 'dark']) {
     await expect(page).toHaveURL('/');
     await expect(page.locator('.sidebar-brand')).toBeVisible();
     await expect(page.locator('.papermind-app')).toHaveClass(new RegExp(`v-theme--${theme}`));
-    await expect(page.locator('html')).not.toHaveClass(/pm-auth-transition/);
-    expect(await page.evaluate(() => window.revealed)).toEqual(['.sidebar-brand']);
+    await landed(page);
+    expectFlight(await page.evaluate(() => window.flights[0]), await sheetBox(page, '.sidebar-brand__mark'));
+    await expect(page.locator('#app')).toHaveCSS('opacity', '1');
 
     await page.getByRole('button', { name: 'Konto', exact: true }).click();
+    await page.evaluate(() => {
+      // Die Startseite darf beim Ausblenden nicht schon geleert sein.
+      window.emptied = false;
+      const watch = () => {
+        const visible = Number(getComputedStyle(document.getElementById('app')).opacity) > 0;
+        if (visible && document.querySelector('.sidebar-brand') && !document.body.innerText.includes('Anna')) window.emptied = true;
+        requestAnimationFrame(watch);
+      };
+      watch();
+    });
     await page.getByText('Abmelden', { exact: true }).click();
     await expect(page).toHaveURL('/login');
     await expect(page.locator('.login')).toHaveClass(new RegExp(`v-theme--${theme}`));
     await expect(name(page)).toHaveValue('');
-    await expect.poll(() => page.evaluate(() => window.revealed)).toEqual(['.sidebar-brand', '.login__figure']);
+    await landed(page);
+    const flights = await page.evaluate(() => window.flights);
+    expect(flights).toHaveLength(2);
+    expectFlight(flights[1], await sheetBox(page, '.login__figure'));
+    expect(await page.evaluate(() => window.emptied)).toBe(false);
     expect(errors).toEqual([]);
   });
 }
@@ -191,13 +239,17 @@ test('on a slow connection the figure waits instead of a second loading screen',
 test('an impatient click ends the transition at once', async ({ page }) => {
   await mockApi(page);
   await page.goto('/login');
-  await page.addStyleTag({ content: '::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 20s !important; }' });
+  await page.getByLabel('Zeitlupe').check();
   await name(page).fill('anna');
   await password(page).fill('geheim12');
   await submit(page).click();
-  await expect.poll(() => page.evaluate(() => document.getAnimations().some((a) => a.effect?.pseudoElement?.startsWith('::view-transition')))).toBe(true);
+  await expect(page.locator('.pm-auth-flight')).toBeAttached();
+  await expect(page.locator('.sidebar-brand')).toBeAttached();
   await page.mouse.click(640, 400);
-  await expect(page.locator('html')).not.toHaveClass(/pm-auth-transition/, { timeout: 2000 });
+  await expect(page.locator('.pm-auth-flight')).toHaveCount(0, { timeout: 500 });
+  await landed(page);
+  await expect(page.locator('#app')).toHaveCSS('opacity', '1');
+  await expect(page.locator('.sidebar-brand__mark')).toBeVisible();
 });
 
 for (const mode of ['light', 'dark']) {
@@ -213,11 +265,7 @@ for (const mode of ['light', 'dark']) {
     let load;
     const held = new Promise((resolve) => { load = resolve; });
     await page.route('**/src/views/DocumentsWorkspace.vue*', async (route) => { await held; await route.continue(); });
-    await page.addInitScript(() => {
-      window.flights = 0;
-      const start = document.startViewTransition.bind(document);
-      document.startViewTransition = (update) => { window.flights += 1; return start(update); };
-    });
+    await recordFlights(page);
     await page.reload({ waitUntil: 'commit' });
     await expect(page.locator('.app-loading .figure')).toHaveClass(/is-reading/);
     await expect(page.locator('.app-loading__content')).toHaveCSS('opacity', '1');
@@ -225,6 +273,25 @@ for (const mode of ['light', 'dark']) {
     load();
     await expect(page.locator('.sidebar-brand')).toBeVisible();
     await expect(page.locator('.app-loading')).toHaveCount(0);
-    expect(await page.evaluate(() => window.flights)).toBe(1);
+    await landed(page);
+    const flights = await page.evaluate(() => window.flights);
+    expect(flights).toHaveLength(1);
+    expectFlight(flights[0], await sheetBox(page, '.sidebar-brand__mark'));
   });
 }
+
+test('the slow motion switch slows the flight down and is remembered', async ({ page }) => {
+  await mockApi(page);
+  await page.goto('/login');
+  await expect(page.getByLabel('Zeitlupe')).not.toBeChecked();
+  await page.getByLabel('Zeitlupe').check();
+  await page.reload();
+  await expect(page.getByLabel('Zeitlupe')).toBeChecked();
+  await name(page).fill('anna');
+  await password(page).fill('geheim12');
+  await submit(page).click();
+  await expect(page.locator('.pm-auth-flight')).toBeAttached();
+  await page.waitForTimeout(2500);
+  await expect(page.locator('.pm-auth-flight')).toBeAttached();
+  await landed(page);
+});

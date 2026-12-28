@@ -6,6 +6,8 @@ const defaults = Object.freeze({
   showEnvironmentIndicator: true,
   showOnboardingLauncher: true,
   autoOpenOnboarding: false,
+  /** Zeitlupe für den Flug zwischen Anmeldung und App. */
+  slowTransitions: false,
 });
 
 function loadPreferences() {

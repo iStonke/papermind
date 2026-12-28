@@ -1,7 +1,7 @@
 <template>
   <main class="app-loading papermind-app" :class="[`v-theme--${mode}`, { 'pm-no-animations': !animate }]" :aria-busy="!timedOut">
     <div class="app-loading__content" :style="{ animationDelay: `${APPEAR_DELAY - shownFor}ms` }">
-      <div class="app-loading__figure"><LoginFigure :mood="timedOut ? 'puzzled' : 'reading'" /></div>
+      <div class="app-loading__figure"><LoginFigure :mood="timedOut ? 'puzzled' : 'reading'" :progress=".6" /></div>
       <h1><span class="app-loading__name">Paper<span class="app-loading__accent">Mind</span></span></h1>
       <div role="status" aria-live="polite">
         <p v-if="!timedOut">Dein Arbeitsbereich wird vorbereitet …</p>

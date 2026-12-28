@@ -1,26 +1,25 @@
-/* Übergang Anmeldung ↔ App, siehe utils/authTransition.js (dort auch die Flugbahn).
-   Alles hängt an der Klasse, damit andere Seitenübergänge unberührt bleiben. */
-.pm-auth-transition::view-transition-group(pm-auth-mark),
-.pm-auth-transition::view-transition-group(pm-auth-name) {
-  z-index: 1;
-  animation-duration: 600ms;
+/* Übergang Anmeldung ↔ App, siehe utils/authTransition.js und utils/figureFlight.js. */
+/* Der Grund, auf dem die eine Seite aus- und die andere einblendet. */
+.pm-auth-transition,
+.pm-auth-transition body { background: var(--pm-auth-surface) !important; }
+
+.pm-auth-flight {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  overflow: hidden;
+  pointer-events: none;
 }
-/* Unterwegs voll sichtbar, erst kurz vor der Landung ins Gegenstück übergehen. */
-.pm-auth-transition::view-transition-old(pm-auth-mark),
-.pm-auth-transition::view-transition-old(pm-auth-name) {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  animation: pm-auth-land 600ms linear both;
+.pm-auth-flight > div { position: absolute; inset: 0; }
+.pm-auth-flight__name {
+  position: absolute;
+  top: 0;
+  left: 0;
+  line-height: 1;
+  white-space: nowrap;
+  transform-origin: 0 0;
 }
-/* Kleine Unterschiede in der Laufweite gleicht die Streckung aus. */
-.pm-auth-transition::view-transition-old(pm-auth-name) { object-fit: fill; }
-.pm-auth-transition::view-transition-old(root),
-.pm-auth-transition::view-transition-new(root) {
-  animation-duration: 460ms;
-  animation-timing-function: ease;
-}
-@keyframes pm-auth-land {
-  0%, 92% { opacity: 1; }
-  100% { opacity: 0; }
-}
+/* Das Ziel wartet verborgen; sein Atem beginnt erst mit der Landung. */
+.pm-auth-waiting { visibility: hidden; }
+.pm-auth-waiting .figure,
+.pm-auth-waiting .figure * { animation: none !important; transition: none !important; }
