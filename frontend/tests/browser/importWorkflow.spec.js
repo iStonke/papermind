@@ -1139,6 +1139,11 @@ test('floating import tools reveal on hover and keyboard focus', async ({ page }
   await page.mouse.move(0, 0);
   await expect(toolbar).toHaveCSS('opacity', '0');
   await revealImportTools(page);
+  const toolbarBox = await toolbar.boundingBox();
+  const pageBox = await page.locator('.isd-preview-image').boundingBox();
+  expect(toolbarBox.y).toBeGreaterThan(pageBox.y + pageBox.height / 2);
+  expect(toolbarBox.y + toolbarBox.height).toBeLessThanOrEqual(pageBox.y + pageBox.height);
+  await page.screenshot({ path: test.info().outputPath('import-toolbar.png') });
   await page.mouse.move(0, 0);
   await expect(toolbar).toHaveCSS('opacity', '0');
   await page.locator('.isd-preview-stage').focus();

@@ -5583,6 +5583,8 @@ button.isd-dropzone__action:active:not(:disabled) {
 }
 
 .isd-toolbar { --pdf-toolbar-group-gap: 6px; row-gap: 6px; }
+/* Unten innerhalb der Seite: der Seitenanfang (Betreff, Absender) bleibt lesbar. */
+.isd-preview-panel > .isd-toolbar { top: auto; bottom: 24px; }
 .isd-direct-tools, .isd-color-group { display: flex; align-items: center; flex: 0 0 auto; gap: 4px; }
 .isd-tool-btn {
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 28px; height: 26px;
