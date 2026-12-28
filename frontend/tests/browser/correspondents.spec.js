@@ -1382,10 +1382,14 @@ test('document type view has complete counts, pagination, animated groups and co
   await expect(groups.locator('.doc-groups__name')).toHaveText(['Beleg', 'Bescheinigung', 'Rechnung', 'Ohne Dokumenttyp']);
   await expect(groups.locator('.doc-groups__count')).toHaveText(['1 Dokument', '52 Dokumente', '1 Dokument', '1 Dokument']);
   const certificates = groups.nth(1);
+  // Vor dem Klick mithören: Unter Last ist die kurze Animation danach schon vorbei.
+  await certificates.locator('.doc-groups__reveal').evaluate(element => {
+    element.addEventListener('transitionrun', event => {
+      if (event.target === element && event.propertyName === 'grid-template-rows') element.dataset.animated = 'true';
+    });
+  });
   await certificates.locator('.doc-groups__heading').click();
-  expect(await certificates.locator('.doc-groups__reveal').evaluate(element =>
-    element.getAnimations().some(animation => animation.transitionProperty === 'grid-template-rows')
-  )).toBe(true);
+  await expect(certificates.locator('.doc-groups__reveal')).toHaveAttribute('data-animated', 'true');
   await expect(certificates.locator('.doc-groups__document')).toHaveCount(50);
   await expect(certificates.locator('.doc-groups__title').first()).toHaveText('Beitragsbescheinigung 52');
   await expect(certificates.locator('.doc-groups__type').first()).toHaveText('KMTV');
