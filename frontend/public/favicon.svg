@@ -1,8 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="PaperMind">
-  <rect width="64" height="64" rx="16" fill="#0e7490"/>
-  <path d="M19 12h20l10 10v30H19z" fill="#f8fafc"/>
-  <path d="M39 12v11h10" fill="#d9eef3"/>
-  <path d="M25 31h22v5H25zm0 10h15v5H25z" fill="#0e7490"/>
-  <path d="M19 12h20l10 10v30H19z" fill="none" stroke="#083344" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M39 12v11h10" fill="none" stroke="#083344" stroke-width="3" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" role="img" aria-label="PaperMind">
+  <!-- Kleine Dokumentfigur wie in der Seitenleiste (src/utils/figureShape.js), Gesicht für 16 px etwas kräftiger. -->
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2=".55" y2="1">
+      <stop offset="0" stop-color="#fff"/><stop offset=".52" stop-color="#ecf6f7"/><stop offset="1" stop-color="#c4dfe3"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2=".8" y2=".1">
+      <stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#bfe3e6"/><stop offset="1" stop-color="#50b2ba"/>
+    </linearGradient>
+    <clipPath id="sheet"><path d="M5.5 0H16L25 9V22.5a5.5 5.5 0 0 1 -5.5 5.5H5.5a5.5 5.5 0 0 1 -5.5 -5.5V5.5a5.5 5.5 0 0 1 5.5 -5.5z"/></clipPath>
+  </defs>
+  <g transform="translate(1.5 0)">
+    <path d="M5.5 0H16L25 9V22.5a5.5 5.5 0 0 1 -5.5 5.5H5.5a5.5 5.5 0 0 1 -5.5 -5.5V5.5a5.5 5.5 0 0 1 5.5 -5.5z" fill="url(#paper)"/>
+    <g clip-path="url(#sheet)" stroke="#083344" stroke-linejoin="round">
+      <path d="M16 0q0.466 3.414 0 6.052q-0.155 3.103 2.948 2.948q2.793 -0.31 6.052 0z" fill="url(#fold)" stroke="none"/>
+      <path d="M16 0q0.466 3.414 0 6.052q-0.155 3.103 2.948 2.948q2.793 -0.31 6.052 0" fill="none" stroke-width="1.7"/>
+      <path d="M5.5 0H16L25 9V22.5a5.5 5.5 0 0 1 -5.5 5.5H5.5a5.5 5.5 0 0 1 -5.5 -5.5V5.5a5.5 5.5 0 0 1 5.5 -5.5z" fill="none" stroke-width="3.8"/>
+    </g>
+    <ellipse cx="7.4" cy="13.8" rx="2.5" ry="3.5" fill="#083344"/>
+    <circle cx="8.10" cy="12.5" r="1" fill="#fff"/>
+    <ellipse cx="17.6" cy="13.8" rx="2.5" ry="3.5" fill="#083344"/>
+    <circle cx="18.30" cy="12.5" r="1" fill="#fff"/>
+    <path d="M6.3 20.4q6.2 5 12.4 0" fill="none" stroke="#006b75" stroke-width="2.7" stroke-linecap="round"/>
+  </g>
 </svg>
